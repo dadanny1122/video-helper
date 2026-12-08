@@ -16,3 +16,12 @@ ffmpeg_bin/
 /.github/dash_state.json
 /.github/site_status.json
 /.github/discord_manual_ids.json
+
+# Android PoC
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+android/app/src/webview/assets/video-helper.user.js
+android/app/src/webview/assets/mux.min.js

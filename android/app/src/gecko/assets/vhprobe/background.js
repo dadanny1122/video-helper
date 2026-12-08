@@ -1,0 +1,33 @@
+'use strict';
+// V-C：background 是唯一能叫原生的地方（docs/mobile/01 §7）
+const APP = 'videohelper';
+const native = msg => browser.runtime.sendNativeMessage(APP, msg).catch(e => ({ ok: false, error: String(e) }));
+
+browser.runtime.onMessage.addListener(async (m, sender) => {
+  // 只收自己的內容腳本（同一個擴充、來自分頁）
+  if (sender.id !== browser.runtime.id || !sender.tab) return { ok: false, error: 'sender' };
+  if (m && m.type === 'download' && m.trusted === true && typeof m.url === 'string') {
+    return native({ action: 'download.start', url: m.url, trusted: true });
+  }
+  if (m && m.type === 'selftest') {
+    // 防線第二層：就算有壞東西送到原生，原生也要拒絕。這些「應該全部被拒」，只有 ping 應該過
+    const cases = [
+      ['ping', { action: 'ping' }, true],
+      ['不在白名單的動作', { action: 'fs.read', path: '/sdcard' }, false],
+      ['http 網址', { action: 'download.start', url: 'http://dadanny1122.github.io/x', trusted: true }, false],
+      ['白名單外的網域', { action: 'download.start', url: 'https://evil.example/x.mp4', trusted: true }, false],
+      ['不是使用者點擊', { action: 'download.start', url: 'https://dadanny1122.github.io/video-helper/android/probe.txt', trusted: false }, false],
+      ['不是物件', 'download.start', false],
+    ];
+    const out = [];
+    for (const [name, msg, expect] of cases) {
+      const r = await native(msg);
+      out.push({ name, expect, got: !!(r && r.ok), pass: !!(r && r.ok) === expect, error: r && r.error });
+    }
+    // 換錯的 nativeApp 名稱
+    const wrong = await browser.runtime.sendNativeMessage('other-app', { action: 'ping' }).then(r => r, e => ({ ok: false, error: String(e) }));
+    out.push({ name: '錯的 nativeApp', expect: false, got: !!(wrong && wrong.ok), pass: !(wrong && wrong.ok), error: wrong && wrong.error });
+    return { ok: true, cases: out };
+  }
+  return { ok: false, error: 'unknown' };
+});

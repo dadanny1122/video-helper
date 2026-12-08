@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "VH Probe (V-C isolation test)",
+  "version": "0.1.0",
+  "description": "Video Helper Android PoC: tests that web pages cannot reach native code.",
+  "browser_specific_settings": { "gecko": { "id": "vh-probe@app" } },
+  "permissions": ["nativeMessaging", "geckoViewAddons"],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [{
+    "matches": ["https://dadanny1122.github.io/video-helper/android/*"],
+    "js": ["content.js"],
+    "run_at": "document_start"
+  }]
+}

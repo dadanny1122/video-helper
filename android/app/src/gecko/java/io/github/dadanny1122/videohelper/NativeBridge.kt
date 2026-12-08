@@ -1,0 +1,64 @@
+package io.github.dadanny1122.videohelper
+
+import android.app.Activity
+import org.json.JSONObject
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.WebExtension
+import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * V-C：Android 原生端的守門員（docs/mobile/01 §7）
+ * 1. 只有內建擴充 vh-probe@app 拿得到（setMessageDelegate 只設在它身上；外部擴充、網頁都沒有 Native Messaging）
+ * 2. 只收 background（ENV_TYPE_EXTENSION），內容腳本直接送一律拒絕
+ * 3. 動作白名單＋參數檢查；其他全部拒絕並記錄
+ */
+object NativeBridge {
+    const val APP = "videohelper"
+    private val ALLOWED = setOf("ping", "download.start")
+    private val DOWNLOAD_HOSTS = setOf("dadanny1122.github.io")   // PoC：只有測試頁；正式版讀 nexus/net/sites.json
+    private val log = ArrayDeque<String>()
+    private var accepted = 0
+    private var rejected = 0
+
+    fun delegate(a: Activity) = object : WebExtension.MessageDelegate {
+        override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
+            val (ok, why, reply) = check(nativeApp, message, sender)
+            record(ok, why, sender)
+            return GeckoResult.fromValue(reply)
+        }
+    }
+
+    private fun check(app: String, message: Any, s: WebExtension.MessageSender): Triple<Boolean, String, Any> {
+        fun no(why: String) = Triple(false, why, JSONObject().put("ok", false).put("error", why) as Any)
+        if (app != APP) return no("nativeApp 不對：$app")
+        if (s.webExtension.id != MainActivity.PROBE_ID) return no("不是內建擴充：${s.webExtension.id}")
+        if (s.environmentType != WebExtension.MessageSender.ENV_TYPE_EXTENSION) return no("不是 background（內容腳本不能直接叫原生）")
+        val m = message as? JSONObject ?: return no("格式不是物件")
+        val action = m.optString("action")
+        if (action !in ALLOWED) return no("動作不在白名單：${action.take(40)}")
+        return when (action) {
+            "ping" -> Triple(true, "ping", JSONObject().put("ok", true).put("pong", true))
+            else -> {
+                val url = m.optString("url")
+                val u = runCatching { URI(url) }.getOrNull() ?: return no("網址壞了")
+                if (u.scheme != "https") return no("只收 https")
+                if (u.host !in DOWNLOAD_HOSTS) return no("網域不在白名單：${u.host}")
+                if (!m.optBoolean("trusted")) return no("不是使用者真的點擊")
+                Triple(true, "download.start ${u.host}", JSONObject().put("ok", true).put("queued", true))
+            }
+        }
+    }
+
+    @Synchronized private fun record(ok: Boolean, why: String, s: WebExtension.MessageSender) {
+        if (ok) accepted++ else rejected++
+        val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        log.addFirst("$t ${if (ok) "✅ 接受" else "⛔ 拒絕"}｜$why｜來源 env=${s.environmentType}")
+        while (log.size > 60) log.removeLast()
+        Metrics.log("bridge", JSONObject().put("ok", ok).put("why", why).put("env", s.environmentType))
+    }
+
+    @Synchronized fun summary() = "接受 $accepted｜拒絕 $rejected\n\n" + log.joinToString("\n")
+}
