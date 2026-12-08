@@ -26,12 +26,21 @@ android {
         }
     }
 
+    // PoC 測試簽章：CI 產生一把固定的金鑰（存在 Actions 快取，不進 git），每次打包簽章一樣 → 手機可以直接覆蓋更新
+    // 正式版另外用 GitHub Secrets 的金鑰（Go 之後才做）
+    signingConfigs {
+        create("poc") {
+            storeFile = file(System.getenv("VH_POC_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
+            storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")   // PoC：只給自己測，正式版改用 Secrets 的金鑰
+            signingConfig = signingConfigs.getByName(if (System.getenv("VH_POC_KEYSTORE") != null) "poc" else "debug")
         }
     }
     compileOptions {
