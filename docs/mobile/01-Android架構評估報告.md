@@ -241,14 +241,22 @@ P1 先做的原因：幾乎不寫程式就能確認「Gecko 引擎跑現有腳�
 
 ---
 
-## 11. 要你決定的事（審核時回覆）
+## 11. 決策紀錄（2026-12-09 使用者正式確認）
 
-1. **同意 §0 的推薦與分段**（先 P0＋P1 的 G0 基準線，再 P2～P5）嗎？
-2. **PoC-W（WebView 對照組）要不要做**？做的話放 P5；不做可以省 1 次 PR，但就沒有實測數字可比。
-3. **uBlock Origin**：G0 預設就裝，還是讓使用者自己選？
-4. **App 名稱與套件名**：建議 `Video Helper`／`io.github.dadanny1122.videohelper`。
+| # | 決策 | 內容 |
+|---|---|---|
+| D1 | 範圍 | **先做 P0＋P1**，完成架構盤點、API 相容性分析、基準測試後，交正式技術評估報告（測試數據、已知限制、風險、成本、**Go／No-Go 建議**）；**使用者確認前不進入完整 Android 瀏覽器開發**，不得跳過技術驗證 |
+| D2 | WebView 對照組 | **要做，但只做精簡 PoC**（不做完整瀏覽器）；同一台 Pixel、同網站、同條件，比 APK 體積、RAM、CPU、電池、啟動速度、Userscript 相容性、廣告攔截、下載能力 → 併入 P1（`webview` flavor），不等 P5 |
+| D3 | uBlock Origin | **提供官方版（AMO 簽章），預設不啟用，由使用者自己選擇安裝／啟用**；要驗證 GeckoView 相容性、擴充簽章、授權（GPLv3，App 不修改、不重新打包，只從 AMO 安裝）、權限管理；保留以後安裝其他相容 WebExtensions 的能力 |
+| D4 | 名稱 | App Name：**Video Helper**；Application ID：**io.github.dadanny1122.videohelper**（WebView 對照組用 `.webview` 後綴，兩個可以同時裝在 Pixel 上比較） |
 
----
+### 追加驗收要求
+
+| 編號 | 要求 | P1 怎麼驗 |
+|---|---|---|
+| **V-A** | **實際證明**現有 Video Helper Userscript 核心功能能透過 WebExtension 相容層執行 | Gecko：GeckoView 裡的 Violentmonkey（WebExtension）跑原版腳本；WebView：精簡 GM 相容層跑原版腳本。核心功能逐項打勾：盾牌／攔截數、`pageHooked`（document-start 掛勾）、找畫質、MP4 下載（帶 Referer）、設定保存、老闆鍵 |
+| **V-B** | **實際驗證** uBlock Origin（不是只看 API 有沒有） | 從 AMO 安裝 → 檢查簽章狀態、權限清單、版本 → 在測試頁和三個網站確認真的擋到（uBO 的計數＋網路請求被取消）→ 停用後確認恢復 |
+| **V-C** | 測試網頁、Extension、Android Native 之間的權限隔離 | 內建測試擴充 `vh-probe@app`＋公開測試頁：網頁嘗試直接呼叫擴充 API、偽造訊息給內容腳本、送不在白名單的動作、送壞參數 → 原生端紀錄必須是「全部拒絕」；只有使用者真的點擊（`isTrusted`）的合法動作被接受。WebView 用同一頁比對 |
 
 ## 參考資料
 
