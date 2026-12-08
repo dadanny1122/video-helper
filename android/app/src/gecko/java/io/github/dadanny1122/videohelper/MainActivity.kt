@@ -1,36 +1,251 @@
 package io.github.dadanny1122.videohelper
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ContentValues
 import android.os.Bundle
+import android.provider.MediaStore
 import android.widget.PopupMenu
+import android.widget.Toast
+import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
+import org.mozilla.geckoview.WebResponse
+import java.util.concurrent.Executors
 
+/**
+ * P1 PoC-G0（GeckoView 基準線）：docs/mobile/01-Android架構評估報告.md
+ * - 極簡瀏覽器（多分頁只為了讓擴充能開新分頁／彈出頁）
+ * - 從 AMO 安裝 Violentmonkey、uBlock Origin（使用者自己按、看權限再同意：D3）
+ * - 擴充清單：簽章狀態、版本、權限、啟用／停用（V-B）
+ * - 內建測試擴充 vh-probe@app ＋ NativeBridge 白名單（V-C）
+ * - 網頁／擴充的下載 → 存到「下載」
+ */
 class MainActivity : Activity() {
     private lateinit var shell: Shell
     private lateinit var view: GeckoView
-    private val session = GeckoSession()
+    private val tabs = mutableListOf<GeckoSession>()
+    private var current: GeckoSession? = null
+    private val io = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        shell = Shell(this, { session.loadUri(it) }) { anchor ->
-            PopupMenu(this, anchor).apply {
-                menu.add("上一頁").setOnMenuItemClickListener { session.goBack(); true }
-                menu.add("重新整理").setOnMenuItemClickListener { session.reload(); true }
-                show()
-            }
-        }
+        val rt = runtime(this)
+        shell = Shell(this, { current?.loadUri(it) }) { anchor -> showMenu(anchor) }
         view = GeckoView(this)
         shell.setContent(view)
         setContentView(shell.root)
-        session.open(runtime(this))
-        view.setSession(session)
-        session.loadUri(Shell.HOME)
+
+        val ctl = rt.webExtensionController
+        ctl.promptDelegate = InstallPrompts()
+        ctl.setAddonManagerDelegate(object : WebExtensionController.AddonManagerDelegate {
+            override fun onReady(extension: WebExtension) = wire(extension)
+            override fun onInstalled(extension: WebExtension) = wire(extension)
+            override fun onEnabled(extension: WebExtension) = wire(extension)
+        })
+        ctl.list().accept({ list -> list?.forEach { wire(it) } }, {})
+        // V-C：內建測試擴充（不用簽章、可用 Native Messaging；只有它拿得到 NativeBridge）
+        ctl.ensureBuiltIn(PROBE_URI, PROBE_ID).accept({ ext ->
+            ext?.let { it.setMessageDelegate(NativeBridge.delegate(this), NativeBridge.APP); wire(it) }
+        }, { e -> toast("vh-probe 安裝失敗：$e") })
+
+        newTab(intent?.dataString ?: Shell.HOME)
+    }
+
+    // ---------- 分頁 ----------
+    private fun newTab(url: String?): GeckoSession {
+        val s = GeckoSession()
+        s.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) { if (session === current) shell.url.setText(url) }
+        }
+        s.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) = saveDownload(response)
+            override fun onCloseRequest(session: GeckoSession) = closeTab(session)
+        }
+        s.promptDelegate = Prompts(this)
+        s.open(runtime(this))
+        tabs += s
+        show(s)
+        url?.let { s.loadUri(it) }
+        return s
+    }
+
+    private fun show(s: GeckoSession) {
+        current = s
+        view.releaseSession()
+        view.setSession(s)
+    }
+
+    private fun closeTab(s: GeckoSession) {
+        tabs.remove(s); s.close()
+        if (current === s) { if (tabs.isEmpty()) newTab(Shell.HOME) else show(tabs.last()) }
+    }
+
+    // ---------- 擴充：開分頁、彈出頁、下載 ----------
+    private fun wire(ext: WebExtension) {
+        ext.tabDelegate = object : WebExtension.TabDelegate {
+            override fun onNewTab(source: WebExtension, details: WebExtension.CreateTabDetails): GeckoResult<GeckoSession> =
+                GeckoResult.fromValue(newTab(null))
+            override fun onOpenOptionsPage(source: WebExtension) { source.metaData.optionsPageUrl?.let { newTab(it) } }
+        }
+        ext.setActionDelegate(object : WebExtension.ActionDelegate {
+            override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession> =
+                GeckoResult.fromValue(newTab(null))
+            override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession> =
+                GeckoResult.fromValue(newTab(null))
+        })
+    }
+
+    /** 網頁或擴充（例如 Violentmonkey 的 GM_download 退回下載連結）觸發的下載 → 存到「下載」 */
+    private fun saveDownload(r: WebResponse) {
+        val name = (r.headers["Content-Disposition"]?.substringAfter("filename=", "")?.trim('"', ' ', ';')
+            ?.takeIf { it.isNotEmpty() } ?: r.uri.substringAfterLast('/').substringBefore('?').ifEmpty { "download.bin" })
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
+        val body = r.body ?: run { toast("下載失敗：沒有內容"); return }
+        toast("⬇ 下載中：$name")
+        io.execute {
+            val t0 = System.currentTimeMillis()
+            try {
+                val cv = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/VideoHelper")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)!!
+                var n = 0L
+                contentResolver.openOutputStream(uri)!!.use { out -> body.use { n = it.copyTo(out) } }
+                cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); contentResolver.update(uri, cv, null, null)
+                Metrics.log("download", JSONObject().put("name", name).put("bytes", n).put("ms", System.currentTimeMillis() - t0).put("status", r.statusCode))
+                runOnUiThread { toast("✅ 已存到 下載/VideoHelper：$name（${n / 1024} KB）") }
+            } catch (e: Exception) {
+                runOnUiThread { toast("❌ 下載失敗：${e.message}") }
+            }
+        }
+    }
+
+    // ---------- 選單 ----------
+    private fun showMenu(anchor: android.view.View) {
+        PopupMenu(this, anchor).apply {
+            menu.add("上一頁").setOnMenuItemClickListener { current?.goBack(); true }
+            menu.add("重新整理").setOnMenuItemClickListener { current?.reload(); true }
+            menu.add("分頁（${tabs.size}）…").setOnMenuItemClickListener { pickTab(); true }
+            menu.add("關閉這個分頁").setOnMenuItemClickListener { current?.let { closeTab(it) }; true }
+            menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
+            menu.add("安裝 Violentmonkey（AMO）").setOnMenuItemClickListener { installAmo("violentmonkey"); true }
+            menu.add("安裝 uBlock Origin（AMO，選用）").setOnMenuItemClickListener { installAmo("ublock-origin"); true }
+            menu.add("安裝 Video Helper 腳本").setOnMenuItemClickListener { current?.loadUri(USERSCRIPT); true }
+            menu.add("V-C 隔離測試頁").setOnMenuItemClickListener { current?.loadUri(ISOLATION_PAGE); true }
+            menu.add("原生紀錄（V-C）").setOnMenuItemClickListener { showLog(); true }
+            show()
+        }
+    }
+
+    private fun pickTab() {
+        val names = tabs.mapIndexed { i, _ -> "分頁 ${i + 1}" + if (tabs[i] === current) "（目前）" else "" }.toTypedArray()
+        AlertDialog.Builder(this).setItems(names) { _, i -> show(tabs[i]) }.show()
+    }
+
+    private fun installAmo(slug: String) {
+        // 只從 AMO 官方下載已簽章的 xpi；install() 會檢查 Mozilla 簽章（未簽章的裝不進去）
+        val url = "https://addons.mozilla.org/firefox/downloads/latest/$slug/latest.xpi"
+        toast("從 AMO 下載 $slug …")
+        runtime(this).webExtensionController.install(url).accept(
+            { ext -> ext?.let { wire(it); toast("✅ 已安裝 ${it.metaData.name} ${it.metaData.version}") } },
+            { e -> toast("❌ 安裝失敗：$e") })
+    }
+
+    private fun extensions() {
+        val ctl = runtime(this).webExtensionController
+        ctl.list().accept({ list ->
+            val exts = list.orEmpty()
+            val items = exts.map { e ->
+                val m = e.metaData
+                "${m.name} ${m.version}\n${if (m.enabled) "✅ 啟用" else "⬜ 停用"}｜簽章：${signed(m.signedState)}｜${if (e.isBuiltIn) "內建" else "外部"}"
+            }.toTypedArray()
+            AlertDialog.Builder(this).setTitle("擴充功能（${exts.size}）").setItems(items) { _, i -> extDetail(exts[i]) }
+                .setNegativeButton("關閉", null).show()
+        }, {})
+    }
+
+    private fun extDetail(e: WebExtension) {
+        val m = e.metaData
+        val ctl = runtime(this).webExtensionController
+        val info = "id：${e.id}\n版本：${m.version}\n簽章：${signed(m.signedState)}\n停用原因旗標：${m.disabledFlags}\n" +
+            "必要權限：${m.requiredPermissions.joinToString()}\n網站權限：${m.requiredOrigins.joinToString()}\n" +
+            "選用權限（已給）：${m.grantedOptionalPermissions.joinToString()}\n來源：${m.amoListingUrl ?: e.location}"
+        val b = AlertDialog.Builder(this).setTitle(m.name).setMessage(info)
+        if (!e.isBuiltIn) {
+            b.setPositiveButton(if (m.enabled) "停用" else "啟用") { _, _ ->
+                (if (m.enabled) ctl.disable(e, WebExtensionController.EnableSource.USER) else ctl.enable(e, WebExtensionController.EnableSource.USER))
+                    .accept({ toast(if (m.enabled) "已停用" else "已啟用") }, { err -> toast("失敗：$err") })
+            }
+            b.setNeutralButton("移除") { _, _ -> ctl.uninstall(e).accept({ toast("已移除") }, { err -> toast("失敗：$err") }) }
+        }
+        m.optionsPageUrl?.let { u -> b.setNegativeButton("設定頁") { _, _ -> newTab(u) } }
+        b.show()
+    }
+
+    private fun signed(s: Int) = when (s) {
+        WebExtension.SignedStateFlags.SIGNED -> "Mozilla 已簽章"
+        WebExtension.SignedStateFlags.PRIVILEGED -> "Mozilla 特權簽章"
+        WebExtension.SignedStateFlags.SYSTEM -> "系統"
+        WebExtension.SignedStateFlags.MISSING -> "沒有簽章"
+        WebExtension.SignedStateFlags.PRELIMINARY -> "初步審查"
+        else -> "未知（$s）"
+    }
+
+    private fun showLog() {
+        val t = NativeBridge.summary()
+        AlertDialog.Builder(this).setTitle("原生紀錄（V-C）").setMessage(t)
+            .setPositiveButton("複製") { _, _ ->
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("vh", t))
+            }.setNegativeButton("關閉", null).show()
+    }
+
+    /** 安裝擴充前一定給使用者看權限（D3），使用者同意才裝 */
+    private inner class InstallPrompts : WebExtensionController.PromptDelegate {
+        override fun onInstallPromptRequest(extension: WebExtension, permissions: Array<String>, origins: Array<String>, dataCollectionPermissions: Array<String>): GeckoResult<WebExtension.PermissionPromptResponse> {
+            val r = GeckoResult<WebExtension.PermissionPromptResponse>()
+            runOnUiThread {
+                AlertDialog.Builder(this@MainActivity).setTitle("安裝 ${extension.metaData.name}？")
+                    .setMessage("簽章：${signed(extension.metaData.signedState)}\n\n權限：\n${permissions.joinToString("\n")}\n\n網站：\n${origins.joinToString("\n")}")
+                    .setPositiveButton("安裝") { _, _ -> r.complete(WebExtension.PermissionPromptResponse(true, false, false)) }
+                    .setNegativeButton("取消") { _, _ -> r.complete(WebExtension.PermissionPromptResponse(false, false, false)) }
+                    .setOnCancelListener { r.complete(WebExtension.PermissionPromptResponse(false, false, false)) }
+                    .show()
+            }
+            return r
+        }
+        override fun onUpdatePrompt(extension: WebExtension, newPermissions: Array<String>, newOrigins: Array<String>, newDataCollectionPermissions: Array<String>): GeckoResult<AllowOrDeny> =
+            GeckoResult.fromValue(AllowOrDeny.DENY)   // PoC：更新要新權限一律先拒絕（之後做成問使用者）
+    }
+
+    private fun toast(s: String) = runOnUiThread { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
+
+    override fun onBackPressed() {
+        val s = current
+        if (s != null) s.goBack() else super.onBackPressed()
     }
 
     companion object {
+        const val PROBE_ID = "vh-probe@app"
+        const val PROBE_URI = "resource://android/assets/vhprobe/"
+        const val USERSCRIPT = "https://raw.githubusercontent.com/dadanny1122/video-helper/main/video-helper.user.js"
+        const val ISOLATION_PAGE = "https://dadanny1122.github.io/video-helper/android/isolation.html"
         private var rt: GeckoRuntime? = null
-        fun runtime(a: Activity): GeckoRuntime = rt ?: GeckoRuntime.create(a.applicationContext).also { rt = it }
+        fun runtime(a: Activity): GeckoRuntime = rt ?: GeckoRuntime.create(
+            a.applicationContext,
+            GeckoRuntimeSettings.Builder()
+                .consoleOutput(true)
+                .remoteDebuggingEnabled(true)   // PoC：讓電腦版 Firefox 的 about:debugging 檢查擴充（要開 USB 偵錯才有效）
+                .build()
+        ).also { rt = it }
     }
 }

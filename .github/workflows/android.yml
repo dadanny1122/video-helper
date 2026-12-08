@@ -5,9 +5,9 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js']
   pull_request:
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js']
   workflow_dispatch:
 
 permissions:
@@ -36,6 +36,16 @@ jobs:
           path: ~/.android/debug.keystore
           key: vh-android-debug-keystore-v1
 
+      # V-A：WebView 相容層＋原版腳本在模擬 WebView 裡跑（Playwright）
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '22'
+      - name: GM shim test (WebView compat layer + real userscript)
+        run: |
+          npm install --no-save playwright@1.48.2
+          npx playwright install --with-deps chromium
+          node .github/android_shim_test.js video-helper.user.js
+
       - name: Find GeckoView release
         id: gv
         run: |
@@ -47,6 +57,18 @@ jobs:
           done
           echo "::error::找不到 GeckoView 穩定版"; exit 1
 
+      # WebView 對照組要把原版腳本和 mux.js 包進 APK；mux.js 照腳本 @require 的 sha256 核對
+      - name: Bundle userscript and mux.js (webview)
+        run: |
+          set -e
+          d=android/app/src/webview/assets
+          cp video-helper.user.js "$d/"
+          req=$(grep -m1 '@require .*mux.min.js' video-helper.user.js | awk '{print $3}')
+          url=${req%%#*}; want=${req##*sha256=}
+          curl -fsSL "$url" -o "$d/mux.min.js"
+          got=$(sha256sum "$d/mux.min.js" | cut -d' ' -f1)
+          [ "$got" = "$want" ] || { echo "::error::mux.js 指紋不對 $got != $want"; exit 1; }
+          echo "::notice title=mux.js::$url sha256 OK"
       - name: Build release APKs (gecko + webview)
         working-directory: android
         run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}

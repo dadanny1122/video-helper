@@ -22,3 +22,6 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+
+android/app/src/webview/assets/video-helper.user.js
+android/app/src/webview/assets/mux.min.js
