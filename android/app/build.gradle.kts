@@ -1,13 +1,10 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "io.github.dadanny1122.videohelper"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.dadanny1122.videohelper"
@@ -43,8 +40,6 @@ android {
     }
     buildFeatures { buildConfig = true }
 }
-
-kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 val geckoArtifact = providers.gradleProperty("geckoviewArtifact").get()
 val geckoVersion = providers.gradleProperty("geckoviewVersion").get()
