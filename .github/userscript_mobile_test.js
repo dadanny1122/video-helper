@@ -3,6 +3,7 @@
 // - 下載面板沒有「送到電腦版／交給節點／稍後下載」，每行有「⬇ 下載」；按了會帶 Referer 下載
 // - 下載前先檢查影片開頭，伺服器回錯誤頁就不存檔
 // - 手機老闆鍵：三指點一下、快速點兩下盾牌
+// - v3.29.0：老闆鍵「蓋假畫面」（再按一次回來）、切出去自動暫停、預設靜音
 // - 對照組：電腦模式還是有「送到電腦版」
 // 用法：node .github/userscript_mobile_test.js video-helper.user.js
 'use strict';
@@ -18,9 +19,14 @@ const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=de
 <body style="margin:0"><div id="player"><video></video></div><div style="height:2000px"></div></body></html>`;
 
 // bad＝true：影片伺服器回 403 錯誤頁（模擬手機 Firefox 下載只拿到 213 B）
-const initScript = ({ bad, boss }) => `(() => {
+const initScript = ({ bad, boss, store: extra }) => `(() => {
   window.__dl = []; window.__xhr = [];
-  const store = ${JSON.stringify(boss ? { settings: { bossKey: true }, bossUrl: 'https://safe.example/' } : {})};
+  // 假的播放狀態（測試網頁的 <video> 沒有真的影片）：play()／pause() 只改 paused
+  const st = new WeakMap();
+  Object.defineProperty(HTMLMediaElement.prototype, 'paused', { configurable: true, get() { return st.get(this) !== false; } });
+  HTMLMediaElement.prototype.play = function () { st.set(this, false); this.dispatchEvent(new Event('play')); return Promise.resolve(); };
+  HTMLMediaElement.prototype.pause = function () { st.set(this, true); };
+  const store = ${JSON.stringify(extra || (boss ? { settings: { bossKey: true }, bossUrl: 'https://safe.example/' } : {}))};
   window.GM_getValue = (k, d) => (k in store ? store[k] : d);
   window.GM_setValue = (k, v) => { store[k] = v; };
   window.GM_registerMenuCommand = () => {};
@@ -132,6 +138,42 @@ async function open(b, device, opts) {
     }
     await p.waitForURL(/safe\.example/, { timeout: 4000 }).catch(() => {});
     ok(/safe\.example/.test(p.url()), `手機老闆鍵：${how} → 跳到安全網頁`);
+    await ctx.close();
+  }
+
+  // ---- 3b. v3.29.0：蓋假畫面模式、切出去自動暫停、預設靜音 ----
+  {
+    const { ctx, p, errors } = await open(b, phone, { store: {
+      settings: { bossKey: true, leavePause: true, startMuted: true }, bossMode: 'cover', bossUrl: 'https://safe.example/' } });
+    const tri = () => p.evaluate(() => {
+      const mk = n => [...Array(n)].map((_, i) => new Touch({ identifier: i, target: document.body, clientX: 100 + i * 40, clientY: 300 }));
+      window.dispatchEvent(new TouchEvent('touchstart', { touches: mk(3), changedTouches: mk(3) }));
+      window.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: mk(3) }));
+    });
+    // 預設靜音：第一次播放被靜音；自己打開聲音後再播放不會又被靜音
+    ok(await p.evaluate(() => { const v = document.querySelector('video'); v.muted = false; v.play(); return v.muted; }), '預設靜音：第一次播放先靜音');
+    ok(await p.evaluate(() => { const v = document.querySelector('video'); v.muted = false; v.pause(); v.play(); return !v.muted; }), '預設靜音：自己打開聲音後不會再被靜音');
+    // 蓋假畫面：三指點一下 → 蓋上、暫停、網址不變；再點一次 → 掀開、繼續播放、聲音還原
+    await tri(); await p.waitForTimeout(300);
+    const c1 = await p.evaluate(() => ({ cover: [...document.querySelectorAll('div.vh-ui')].some(d => /未命名文件/.test(d.textContent) && getComputedStyle(d).position === 'fixed' && d.offsetHeight > 500),
+      paused: document.querySelector('video').paused, title: document.title }));
+    ok(c1.cover && c1.paused, '蓋假畫面：蓋上了、影片暫停');
+    ok(c1.title === '未命名文件', '蓋假畫面：分頁標題變「未命名文件」');
+    ok(!/safe\.example/.test(p.url()), '蓋假畫面：沒有跳走（再按一次可以回來）');
+    await tri(); await p.waitForTimeout(300);
+    const c2 = await p.evaluate(() => ({ cover: [...document.querySelectorAll('div.vh-ui')].some(d => /未命名文件/.test(d.textContent) && d.offsetHeight > 500),
+      paused: document.querySelector('video').paused, muted: document.querySelector('video').muted, title: document.title }));
+    ok(!c2.cover && !c2.paused && !c2.muted, '蓋假畫面：再點一次掀開、繼續播放、聲音照原本');
+    ok(c2.title !== '未命名文件', '蓋假畫面：標題換回來');
+    // 切出去自動暫停
+    const lp = await p.evaluate(() => {
+      const v = document.querySelector('video'); v.play();
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      return v.paused;
+    });
+    ok(lp, '切出去自動暫停：切到別的 App 時影片暫停');
+    ok(!errors.length, '老闆鍵新功能：沒有網頁錯誤 ' + errors.join(' '));
     await ctx.close();
   }
 
