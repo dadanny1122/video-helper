@@ -1,0 +1,152 @@
+// 手機版測試（腳本 v3.28.0，M1）：用 Playwright 模擬 Pixel 手機
+// - 盾牌、⬇ 按鈕、下載面板都在螢幕裡
+// - 下載面板沒有「送到電腦版／交給節點／稍後下載」，每行有「⬇ 下載」；按了會帶 Referer 下載
+// - 下載前先檢查影片開頭，伺服器回錯誤頁就不存檔
+// - 手機老闆鍵：三指點一下、快速點兩下盾牌
+// - 對照組：電腦模式還是有「送到電腦版」
+// 用法：node .github/userscript_mobile_test.js video-helper.user.js
+'use strict';
+const fs = require('fs');
+const { chromium, devices } = require('playwright');
+const src = fs.readFileSync(process.argv[2] || 'video-helper.user.js', 'utf8');
+let fails = 0;
+const ok = (c, m) => { console.log((c ? '✅ ' : '❌ ') + m); if (!c) fails++; };
+
+const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>t</title>
+<script>var flashvars_1 = { video_title: 'test video', mediaDefinitions: [
+  { format: 'mp4', videoUrl: 'https://www.pornhub.com/video/get_media?s=x' } ] };</script></head>
+<body style="margin:0"><div id="player"><video></video></div><div style="height:2000px"></div></body></html>`;
+
+// bad＝true：影片伺服器回 403 錯誤頁（模擬手機 Firefox 下載只拿到 213 B）
+const initScript = ({ bad, boss }) => `(() => {
+  window.__dl = []; window.__xhr = [];
+  const store = ${JSON.stringify(boss ? { settings: { bossKey: true }, bossUrl: 'https://safe.example/' } : {})};
+  window.GM_getValue = (k, d) => (k in store ? store[k] : d);
+  window.GM_setValue = (k, v) => { store[k] = v; };
+  window.GM_registerMenuCommand = () => {};
+  window.GM_xmlhttpRequest = o => {
+    window.__xhr.push({ url: o.url, method: o.method || 'GET', headers: o.headers || {} });
+    setTimeout(() => {
+      if (/get_media/.test(o.url)) return o.onload({ status: 200, responseText: '', response: JSON.stringify([{ quality: '240', videoUrl: 'https://ev.phncdn.com/v/240.mp4' }]) });
+      if (o.method === 'HEAD') return o.onload({ status: 200, responseHeaders: 'content-length: 12345678' });
+      if (${bad}) {
+        const t = new TextEncoder().encode('<?xml version="1.0"?><Error><Code>AccessDenied</Code></Error>');
+        return o.onload({ status: 403, responseHeaders: 'content-type: application/xml', response: t.buffer });
+      }
+      const b = new Uint8Array(32); b.set([0x66, 0x74, 0x79, 0x70], 4);
+      return o.onload({ status: 206, responseHeaders: 'content-type: video/mp4', response: b.buffer });
+    }, 0);
+    return { abort() {} };
+  };
+  window.GM_download = o => { window.__dl.push({ url: o.url, headers: o.headers || {} }); setTimeout(() => o.onload && o.onload(), 0); };
+  window.GM_setClipboard = () => {};
+  window.GM_info = { script: { version: '9.9.9' }, scriptHandler: 'Violentmonkey' };
+  window.unsafeWindow = window; window.muxjs = {};
+  window.confirm = () => true; window.alert = () => {};
+})();\n` + src;
+
+const inView = (box, vw, vh) => box && box.x >= 0 && box.y >= 0 && box.x + box.width <= vw + 0.5 && box.y + box.height <= vh + 0.5;
+
+async function open(b, device, opts) {
+  const ctx = await b.newContext({ ...device, locale: 'zh-TW' });
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on('pageerror', e => errors.push(String(e)));
+  await ctx.route('**/*', r => {
+    const h = new URL(r.request().url()).hostname;
+    if (/get_media/.test(r.request().url())) return r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ quality: '240', videoUrl: 'https://ev.phncdn.com/v/240.mp4' }]) });
+    if (h === 'www.pornhub.com') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: PAGE });
+    if (h === 'safe.example') return r.fulfill({ contentType: 'text/html', body: '<title>safe</title>safe' });
+    return r.abort();
+  });
+  await p.addInitScript(initScript(opts));
+  await p.goto('https://www.pornhub.com/view_video.php?viewkey=abc');
+  await p.waitForTimeout(1500);
+  return { ctx, p, errors };
+}
+
+(async () => {
+  const b = await chromium.launch();
+  const phone = devices['Pixel 7'];
+  const { width: vw, height: vh } = phone.viewport;
+
+  // ---- 1. 手機：版面＋下載 ----
+  {
+    const { ctx, p, errors } = await open(b, phone, { bad: false });
+    const btn = p.locator('div.vh-ui > div', { hasText: /^⬇ 下載$/ }).first();
+    ok(inView(await btn.boundingBox(), vw, vh), '手機：右下 ⬇ 按鈕整顆在螢幕裡');
+    const shield = p.locator('div.vh-ui', { hasText: '🛡' }).first();
+    if (await shield.count()) ok(inView(await shield.boundingBox(), vw, vh), '手機：盾牌在螢幕裡');
+    await btn.tap();
+    await p.waitForTimeout(800);
+    const panel = btn.locator('xpath=following-sibling::div[1]');
+    const text = await panel.innerText();
+    ok(/240p/.test(text), '手機：下載面板有 240p');
+    ok(!/送到電腦版|交給節點|稍後下載/.test(text), '手機：沒有「送到電腦版／交給節點／稍後下載」');
+    ok(inView(await panel.boundingBox(), vw, vh), '手機：下載面板在螢幕裡（沒有超出左右）');
+    const dl = panel.locator('span', { hasText: '⬇ 下載' }).first();
+    ok(await dl.count() === 1, '手機：每行有「⬇ 下載」按鈕');
+    const db = await dl.boundingBox();
+    ok(db && db.height >= 32, `手機：「⬇ 下載」夠大好按（高 ${db && db.height.toFixed(0)}px）`);
+    await dl.tap();
+    await p.waitForTimeout(800);
+    const dls = await p.evaluate(() => window.__dl);
+    ok(dls.length === 1 && dls[0].url.endsWith('240.mp4'), '手機：按「⬇ 下載」開始下載 240p');
+    ok(dls[0] && /pornhub\.com\/view_video/.test(dls[0].headers.Referer || ''), '手機：下載帶 Referer（從這個網頁來的）');
+    const probe = (await p.evaluate(() => window.__xhr)).find(x => x.headers.Range);
+    ok(probe && /^bytes=0-/.test(probe.headers.Range), '下載前先抓開頭檢查是不是影片');
+    ok(/下載完成/.test(await panel.innerText()), '手機：顯示下載完成');
+    ok(!errors.length, '手機：沒有網頁錯誤 ' + errors.join(' '));
+    await ctx.close();
+  }
+
+  // ---- 2. 伺服器回錯誤頁：不存檔、顯示原因 ----
+  {
+    const { ctx, p, errors } = await open(b, phone, { bad: true });
+    const btn = p.locator('div.vh-ui > div', { hasText: /^⬇ 下載$/ }).first();
+    await btn.tap(); await p.waitForTimeout(800);
+    const panel = btn.locator('xpath=following-sibling::div[1]');
+    await panel.locator('span', { hasText: '⬇ 下載' }).first().tap();
+    await p.waitForTimeout(800);
+    ok((await p.evaluate(() => window.__dl)).length === 0, '錯誤頁：沒有存檔');
+    const t = await panel.innerText();
+    ok(/網站拒絕下載/.test(t) && /403/.test(t) && /AccessDenied/.test(t), '錯誤頁：顯示狀態碼和伺服器回的字');
+    ok(await panel.locator('Error, Code').count() === 0, '錯誤頁：伺服器的字當純文字顯示（沒變成 HTML）');
+    ok(!errors.length, '錯誤頁：沒有網頁錯誤 ' + errors.join(' '));
+    await ctx.close();
+  }
+
+  // ---- 3. 手機老闆鍵 ----
+  for (const how of ['三指點一下', '快速點兩下盾牌']) {
+    const { ctx, p } = await open(b, phone, { bad: false, boss: true });
+    if (how === '三指點一下') {
+      await p.evaluate(() => {
+        const mk = (n) => [...Array(n)].map((_, i) => new Touch({ identifier: i, target: document.body, clientX: 100 + i * 40, clientY: 300 }));
+        const fire = (type, touches, changed) => window.dispatchEvent(new TouchEvent(type, { touches, changedTouches: changed, bubbles: true }));
+        fire('touchstart', mk(3), mk(3));
+        fire('touchend', [], mk(3));
+      });
+    } else {
+      const shield = p.locator('div.vh-ui', { hasText: '🛡' }).first();
+      await shield.tap(); await p.waitForTimeout(150); await shield.tap();
+    }
+    await p.waitForURL(/safe\.example/, { timeout: 4000 }).catch(() => {});
+    ok(/safe\.example/.test(p.url()), `手機老闆鍵：${how} → 跳到安全網頁`);
+    await ctx.close();
+  }
+
+  // ---- 4. 對照組：電腦還是有「送到電腦版」，盾牌單點不會跳走 ----
+  {
+    const { ctx, p } = await open(b, { viewport: { width: 1280, height: 800 } }, { bad: false, boss: true });
+    const btn = p.locator('div.vh-ui > div', { hasText: /^⬇ 下載$/ }).first();
+    await btn.click(); await p.waitForTimeout(800);
+    const text = await btn.locator('xpath=following-sibling::div[1]').innerText();
+    ok(/送到電腦版/.test(text) && /稍後下載/.test(text), '電腦：還是有「送到電腦版」「稍後下載」');
+    ok(!/safe\.example/.test(p.url()), '電腦：沒有亂跳走');
+    await ctx.close();
+  }
+
+  await b.close();
+  console.log(fails ? `❌ ${fails} 項沒過` : '✅ 全部通過');
+  process.exit(fails ? 1 : 0);
+})();
