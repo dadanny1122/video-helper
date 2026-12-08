@@ -1,0 +1,92 @@
+name: Android PoC
+
+# docs/mobile/01-Android架構評估報告.md：P0（骨架）＋P1（GeckoView 基準線＋WebView 對照組）
+# 只打包測試用 APK（附 SHA-256），不發布 Release；正式發布等 Go／No-Go 決定後再做
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6.4.1
+        with:
+          gradle-version: '8.14.3'
+      # PoC 用固定的 debug 簽章：每次打包簽章一樣，Pixel 上可以直接覆蓋安裝（正式版改用 Secrets）
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ~/.android/debug.keystore
+          key: vh-android-debug-keystore-v1
+
+      - name: Find GeckoView release
+        id: gv
+        run: |
+          set -e
+          base=https://maven.mozilla.org/maven2/org/mozilla/geckoview
+          for a in geckoview-arm64-v8a geckoview; do
+            v=$(curl -fsSL "$base/$a/maven-metadata.xml" | sed -n 's:.*<release>\(.*\)</release>.*:\1:p' || true)
+            if [ -n "$v" ]; then echo "artifact=$a" >> "$GITHUB_OUTPUT"; echo "version=$v" >> "$GITHUB_OUTPUT"; echo "::notice title=GeckoView::$a $v"; exit 0; fi
+          done
+          echo "::error::找不到 GeckoView 穩定版"; exit 1
+
+      - name: Build release APKs (gecko + webview)
+        working-directory: android
+        run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+
+      - name: APK size and SHA-256
+        run: |
+          set -e
+          AA=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -1)/apkanalyzer
+          mkdir -p out
+          for f in gecko webview; do
+            apk=$(ls android/app/build/outputs/apk/$f/release/*.apk | head -1)
+            cp "$apk" "out/videohelper-$f-poc.apk"
+            fs=$("$AA" apk file-size "$apk"); ds=$("$AA" apk download-size "$apk")
+            sha=$(sha256sum "$apk" | cut -d' ' -f1)
+            echo "$f file=$fs download=$ds sha256=$sha" | tee -a out/sizes.txt
+            echo "::notice title=APK $f::檔案 $(awk "BEGIN{printf \"%.1f\", $fs/1048576}") MB｜下載 $(awk "BEGIN{printf \"%.1f\", $ds/1048576}") MB｜SHA-256 $sha"
+          done
+          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+
+      # 把 GeckoView 擴充相關 API 的真實簽名印出來（程式照這個寫，不靠猜；也記在評估報告）
+      - name: Inspect GeckoView API
+        run: |
+          set -e
+          aar=$(find ~/.gradle/caches/modules-2 -name "${{ steps.gv.outputs.artifact }}-*.aar" | head -1)
+          echo "AAR: $aar ($(du -h "$aar" | cut -f1))"
+          mkdir -p gvx && unzip -q -o "$aar" classes.jar -d gvx
+          {
+            for c in WebExtensionController 'WebExtensionController$PromptDelegate' 'WebExtensionController$AddonManagerDelegate' \
+                     WebExtension 'WebExtension$MessageDelegate' 'WebExtension$Port' 'WebExtension$PortDelegate' 'WebExtension$TabDelegate' \
+                     'WebExtension$SessionTabDelegate' 'WebExtension$ActionDelegate' 'WebExtension$DownloadDelegate' 'WebExtension$DownloadInitData' \
+                     'WebExtension$MetaData' 'WebExtension$PermissionPromptResponse' 'WebExtension$InstallException' 'WebExtension$SignedStateFlags' \
+                     'WebExtension$DisabledFlags' 'GeckoSession$ContentDelegate' 'GeckoSession$NavigationDelegate' 'GeckoSession$ProgressDelegate' \
+                     GeckoRuntimeSettings 'GeckoRuntimeSettings$Builder' WebResponse WebRequest; do
+              echo "===== $c"; javap -cp gvx/classes.jar "org.mozilla.geckoview.$c" 2>&1 || true
+            done
+          } > out/geckoview-api.txt
+          wc -l out/geckoview-api.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: videohelper-android-poc
+          path: out/
+          retention-days: 14
