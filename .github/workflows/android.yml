@@ -46,16 +46,15 @@ jobs:
           npx playwright install --with-deps chromium
           node .github/android_shim_test.js video-helper.user.js
 
-      - name: Find GeckoView release
+      - name: GeckoView version (pinned) and newer release check
         id: gv
         run: |
           set -e
-          base=https://maven.mozilla.org/maven2/org/mozilla/geckoview
-          for a in geckoview-arm64-v8a geckoview; do
-            v=$(curl -fsSL "$base/$a/maven-metadata.xml" | sed -n 's:.*<release>\(.*\)</release>.*:\1:p' || true)
-            if [ -n "$v" ]; then echo "artifact=$a" >> "$GITHUB_OUTPUT"; echo "version=$v" >> "$GITHUB_OUTPUT"; echo "::notice title=GeckoView::$a $v"; exit 0; fi
-          done
-          echo "::error::找不到 GeckoView 穩定版"; exit 1
+          a=$(sed -n 's/^geckoviewArtifact=//p' android/gradle.properties); v=$(sed -n 's/^geckoviewVersion=//p' android/gradle.properties)
+          echo "artifact=$a" >> "$GITHUB_OUTPUT"; echo "version=$v" >> "$GITHUB_OUTPUT"
+          latest=$(curl -fsSL "https://maven.mozilla.org/maven2/org/mozilla/geckoview/$a/maven-metadata.xml" | sed -n 's:.*<release>\(.*\)</release>.*:\1:p' || true)
+          echo "::notice title=GeckoView::使用 $a $v（最新穩定版 ${latest:-查不到}）"
+          if [ -n "$latest" ] && [ "$latest" != "$v" ]; then echo "::warning title=GeckoView 有新版::$latest（安全更新要跟上，改 android/gradle.properties）"; fi
 
       # WebView 對照組要把原版腳本和 mux.js 包進 APK；mux.js 照腳本 @require 的 sha256 核對
       - name: Bundle userscript and mux.js (webview)
