@@ -22,7 +22,6 @@ android {
         create("webview") {
             dimension = "engine"
             applicationIdSuffix = ".webview"
-            resValue("string", "app_name", "VH WebView")
         }
     }
 
