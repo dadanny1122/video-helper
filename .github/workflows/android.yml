@@ -62,7 +62,7 @@ jobs:
             fs=$("$AA" apk file-size "$apk"); ds=$("$AA" apk download-size "$apk")
             sha=$(sha256sum "$apk" | cut -d' ' -f1)
             echo "$f file=$fs download=$ds sha256=$sha" | tee -a out/sizes.txt
-            echo "::notice title=APK $f::檔案 $(awk "BEGIN{printf \"%.1f\", $fs/1048576}") MB｜下載 $(awk "BEGIN{printf \"%.1f\", $ds/1048576}") MB｜SHA-256 $sha"
+            echo "::notice title=APK $f::檔案 $(awk "BEGIN{printf \"%.2f\", $fs/1048576}") MB｜下載 $(awk "BEGIN{printf \"%.2f\", $ds/1048576}") MB｜SHA-256 $sha"
           done
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
 
@@ -84,6 +84,7 @@ jobs:
             done
           } > out/geckoview-api.txt
           wc -l out/geckoview-api.txt
+          echo '::group::GeckoView API'; cat out/geckoview-api.txt; echo '::endgroup::'
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:

@@ -39,6 +39,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig = true }
+    // 原生程式庫壓縮存放：APK 檔案小很多（GeckoView 的 libxul.so 很大），代價是安裝時要解壓一次
+    // P0 實測：不壓縮＝檔案 190 MB／下載 89 MB；壓縮的數字見 CI
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 val geckoArtifact = providers.gradleProperty("geckoviewArtifact").get()
