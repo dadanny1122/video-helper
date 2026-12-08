@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "io.github.dadanny1122.videohelper"
     compileSdk = 37
+    compileSdkMinor = 2   // GeckoView 162 要 37.2
 
     defaultConfig {
         applicationId = "io.github.dadanny1122.videohelper"
