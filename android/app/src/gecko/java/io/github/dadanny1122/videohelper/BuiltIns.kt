@@ -31,7 +31,8 @@ object VhReady {
 
     fun mark(m: JSONObject) {
         info = JSONObject().put("ok", m.optBoolean("ok")).put("version", m.optString("version").take(40))
-            .put("matches", m.optInt("matches")).put("ms", m.optLong("ms")).put("error", m.optString("error").take(200))
+            .put("matches", m.optInt("matches")).put("ms", m.optLong("ms"))
+            .put("error", if (m.isNull("error")) "" else m.optString("error").take(200))   // 沒錯誤時是 JSON null，不要顯示成「null」
         at = System.currentTimeMillis()
     }
 
