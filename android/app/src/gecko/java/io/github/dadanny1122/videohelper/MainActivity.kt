@@ -59,8 +59,7 @@ class MainActivity : Activity() {
     }
 
     // ---------- 分頁 ----------
-    private fun newTab(url: String?): GeckoSession {
-        val s = GeckoSession()
+    private fun configure(s: GeckoSession) {
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) { if (session === current) shell.url.setText(url) }
         }
@@ -69,10 +68,34 @@ class MainActivity : Activity() {
             override fun onCloseRequest(session: GeckoSession) = closeTab(session)
         }
         s.promptDelegate = Prompts(this)
+    }
+
+    private fun newTab(url: String?): GeckoSession {
+        val s = GeckoSession()
+        configure(s)
         s.open(runtime(this))
         tabs += s
         show(s)
         url?.let { s.loadUri(it) }
+        return s
+    }
+
+    /**
+     * 擴充要開新分頁／彈出頁（例如暴力猴的安裝確認頁、設定頁）：
+     * 交給 GeckoView 的分頁「不能先打開」，GeckoView 會自己打開並載入擴充的頁面；
+     * 先打開的話會變成空白 about:blank（2026-12-09 Pixel 實測）。等它打開了再顯示。
+     */
+    private fun adoptTab(): GeckoSession {
+        val s = GeckoSession()
+        configure(s)
+        tabs += s
+        val h = android.os.Handler(mainLooper)
+        var tries = 0
+        h.post(object : Runnable {
+            override fun run() {
+                if (s.isOpen) show(s) else if (++tries < 50) h.postDelayed(this, 100)
+            }
+        })
         return s
     }
 
@@ -91,14 +114,14 @@ class MainActivity : Activity() {
     private fun wire(ext: WebExtension) {
         ext.tabDelegate = object : WebExtension.TabDelegate {
             override fun onNewTab(source: WebExtension, details: WebExtension.CreateTabDetails): GeckoResult<GeckoSession> =
-                GeckoResult.fromValue(newTab(null))
+                GeckoResult.fromValue(adoptTab())
             override fun onOpenOptionsPage(source: WebExtension) { source.metaData.optionsPageUrl?.let { newTab(it) } }
         }
         ext.setActionDelegate(object : WebExtension.ActionDelegate {
             override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession> =
-                GeckoResult.fromValue(newTab(null))
+                GeckoResult.fromValue(adoptTab())
             override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession> =
-                GeckoResult.fromValue(newTab(null))
+                GeckoResult.fromValue(adoptTab())
         })
     }
 
