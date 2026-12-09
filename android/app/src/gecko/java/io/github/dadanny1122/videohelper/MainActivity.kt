@@ -146,7 +146,7 @@ class MainActivity : Activity() {
             override fun onPageStart(session: GeckoSession, url: String) { if (session === current) shell.url.setText(url) }
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean?) {
+            override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
                 if (url == null) return
                 pageUrl[session] = url
                 if (session === current) shell.url.setText(url)
