@@ -31,6 +31,8 @@ class MainActivity : Activity() {
     private lateinit var shell: Shell
     private lateinit var view: GeckoView
     private val tabs = mutableListOf<GeckoSession>()
+    private val pageUrl = mutableMapOf<GeckoSession, String>()      // 每個分頁真正載入的網址（不是網址列打的字）
+    private val canBack = mutableMapOf<GeckoSession, Boolean>()
     private var current: GeckoSession? = null
     private val io = Executors.newSingleThreadExecutor()
 
@@ -65,6 +67,10 @@ class MainActivity : Activity() {
             ext?.let { it.setMessageDelegate(Spike.delegate(), NativeBridge.APP); wire(it) }
         }, { e -> toast("vh-spike 安裝失敗：$e") })
 
+        // Android 16 起（targetSdk 36）預設「預測返回」，不再呼叫 onBackPressed → 返回鍵直接離開 App（P2-3 實機發現）
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBackOrExit() }
+        }
         openFirst(intent?.dataString ?: Shell.HOME)
     }
 
@@ -101,8 +107,10 @@ class MainActivity : Activity() {
     private fun scriptMenu() {
         if (!vhOn()) { toast("Video Helper 內建版沒開（選單 →「Video Helper 內建版」）"); return }
         if (!VhPort.connected) { toast("內建版還沒連上，等一下再試"); return }
-        VhPort.requestMenu(shell.url.text.toString()) { tab, names ->
-            if (tab < 0 || names.isEmpty()) { toast("這個網頁沒有腳本選單"); return@requestMenu }
+        val url = current?.let { pageUrl[it] } ?: shell.url.text.toString()
+        VhPort.requestMenu(url) { tab, names, how ->
+            NativeBridge.note("腳本選單：${if (names.isEmpty()) "找不到" else "${names.size} 項"}（$how）")
+            if (tab < 0 || names.isEmpty()) { toast("這個網頁沒有腳本選單（原因記在「原生紀錄」）"); return@requestMenu }
             AlertDialog.Builder(this).setTitle("腳本選單").setItems(names.toTypedArray()) { _, i -> VhPort.invoke(tab, i) }
                 .setNegativeButton("關閉", null).show()
         }
@@ -136,6 +144,14 @@ class MainActivity : Activity() {
     private fun configure(s: GeckoSession) {
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) { if (session === current) shell.url.setText(url) }
+        }
+        s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean?) {
+                if (url == null) return
+                pageUrl[session] = url
+                if (session === current) shell.url.setText(url)
+            }
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { canBack[session] = canGoBack }
         }
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) = saveDownload(response)
@@ -183,7 +199,7 @@ class MainActivity : Activity() {
     }
 
     private fun closeTab(s: GeckoSession) {
-        tabs.remove(s); s.close()
+        tabs.remove(s); pageUrl.remove(s); canBack.remove(s); s.close()
         if (current === s) { if (tabs.isEmpty()) newTab(Shell.HOME) else show(tabs.last()) }
     }
 
@@ -340,10 +356,18 @@ class MainActivity : Activity() {
 
     private fun toast(s: String) = runOnUiThread { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
 
-    override fun onBackPressed() {
+    /** 返回鍵：能回上一頁就回；不能就關掉這個分頁；只剩一個分頁才離開 App */
+    private fun goBackOrExit() {
         val s = current
-        if (s != null) s.goBack() else super.onBackPressed()
+        when {
+            s != null && canBack[s] == true -> s.goBack()
+            s != null && tabs.size > 1 -> closeTab(s)
+            else -> finish()
+        }
     }
+
+    @Deprecated("Android 13 以前用這個；之後用 OnBackInvokedCallback（onCreate 註冊）")
+    override fun onBackPressed() = goBackOrExit()
 
     companion object {
         const val PREF_VH = "builtin_vh"

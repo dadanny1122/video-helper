@@ -46,7 +46,7 @@ object VhReady {
  */
 object VhPort {
     private var port: WebExtension.Port? = null
-    private val pending = mutableMapOf<Int, (Int, List<String>) -> Unit>()
+    private val pending = mutableMapOf<Int, (Int, List<String>, String) -> Unit>()
     private var seq = 0
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -63,7 +63,9 @@ object VhPort {
                 val arr = m.optJSONArray("names")
                 val names = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.opt(it) as? String }.take(50).map { it.take(120) }
                 val tab = m.optInt("tabId", -1)
-                main.post { cb(tab, names) }
+                // 怎麼找到分頁的（active／url／recent／none）＋診斷資料：找不到時寫進原生紀錄，方便查原因
+                val how = m.optString("how").take(20) + (m.optJSONObject("dbg")?.let { " " + it.toString().take(300) } ?: "")
+                main.post { cb(tab, names, how) }
             }
             override fun onDisconnect(port: WebExtension.Port) { if (this@VhPort.port === port) this@VhPort.port = null }
         })
@@ -73,12 +75,12 @@ object VhPort {
     val connected get() = port != null
 
     /** 問 background 目前分頁的腳本選單；1.5 秒沒回就當沒有（cb 收到 tabId=-1） */
-    fun requestMenu(url: String, cb: (Int, List<String>) -> Unit) {
-        val p = port ?: return cb(-1, emptyList())
+    fun requestMenu(url: String, cb: (Int, List<String>, String) -> Unit) {
+        val p = port ?: return cb(-1, emptyList(), "沒有長連線")
         val id = synchronized(this) { ++seq }
         synchronized(this) { pending[id] = cb }
         p.postMessage(JSONObject().put("type", "menu.get").put("url", url.take(2048)).put("req", id))
-        main.postDelayed({ synchronized(this) { pending.remove(id) }?.invoke(-1, emptyList()) }, 1500)
+        main.postDelayed({ synchronized(this) { pending.remove(id) }?.invoke(-1, emptyList(), "1.5 秒沒回應") }, 1500)
     }
 
     fun invoke(tabId: Int, index: Int) {

@@ -66,13 +66,16 @@ function hostOk(url) {
 // ---- 腳本選單：每個分頁只記最上層框框的 ----
 const menus = new Map();                         // tabId → { names, url, at }
 const clipTimes = new Map();                     // tabId → [時間…]
+const hsReq = new Map();                         // tabId → 握手驗證次數（找不到選單時給 App 看，方便查原因）
 const stripHash = u => String(u || '').split('#')[0];
+// 比對網址：不管 #、結尾的 /（App 網址列和瀏覽器給的網址可能差這些）
+const normUrl = u => { try { const x = new URL(u); return x.origin + x.pathname.replace(/\/+$/, '') + x.search; } catch (e) { return stripHash(u); } };
 
 async function onContent(m, sender) {
   if (!cfg || sender.id !== browser.runtime.id || !sender.tab || !hostOk(sender.url || '')) return { ok: false };
   const tab = sender.tab.id;
   const top = sender.frameId === 0;
-  if (m.t === 'hs') return { key: HS_KEY };      // relay 驗證握手用（relay 是擴充自己的程式）
+  if (m.t === 'hs') { hsReq.set(tab, (hsReq.get(tab) || 0) + 1); return { key: HS_KEY }; }   // relay 驗證握手用（relay 是擴充自己的程式）
   if (m.t === 'reset') { if (top) menus.delete(tab); return { ok: true }; }
   if (m.t === 'set') {
     if (typeof m.k !== 'string' || !m.k || m.k.length > LIMITS.key || SECRET_KEYS.includes(m.k)) return { ok: false };
@@ -87,7 +90,7 @@ async function onContent(m, sender) {
   if (m.t === 'menu') {
     if (!top || !Array.isArray(m.names) || m.names.length > LIMITS.menu) return { ok: false };
     const names = m.names.filter(n => typeof n === 'string').map(n => n.slice(0, LIMITS.menuName));
-    menus.set(tab, { names, url: stripHash(sender.url), at: Date.now() });
+    menus.set(tab, { names, url: normUrl(sender.url), at: Date.now() });
     return { ok: true };
   }
   if (m.t === 'clip') {
@@ -102,26 +105,32 @@ async function onContent(m, sender) {
   return { ok: false };
 }
 browser.runtime.onMessage.addListener(onContent);
-browser.tabs.onRemoved.addListener(tab => { menus.delete(tab); clipTimes.delete(tab); });
+browser.tabs.onRemoved.addListener(tab => { menus.delete(tab); clipTimes.delete(tab); hsReq.delete(tab); });
 
 // ---- 跟 App 的長連線：App 要選單、使用者點了選單 ----
 let port = null, portTries = 0;
+// 找「App 現在畫面上那個分頁」：先看瀏覽器說哪個是目前分頁；不行就比網址；再不行就用最近一次註冊選單的分頁
 async function pickTab(url) {
+  let active = null;
   try {
-    const [active] = await browser.tabs.query({ active: true });
-    if (active && menus.has(active.id)) return active.id;
+    const tabs = await browser.tabs.query({ active: true });
+    active = tabs.map(t => t.id);
+    for (const t of tabs) if (menus.has(t.id)) return { tab: t.id, how: 'active', active };
   } catch (e) {}
-  const want = stripHash(url);
+  const want = normUrl(url);
   let best = null;
-  for (const [id, e] of menus) if (e.url === want && (!best || e.at > menus.get(best).at)) best = id;
-  return best;
+  for (const [id, e] of menus) if (e.url === want && (best == null || e.at > menus.get(best).at)) best = id;
+  if (best != null) return { tab: best, how: 'url', active };
+  for (const [id, e] of menus) if (Date.now() - e.at < 600000 && (best == null || e.at > menus.get(best).at)) best = id;
+  return { tab: best, how: best != null ? 'recent' : 'none', active };
 }
 async function onPort(m) {
   if (!m || typeof m !== 'object' || !port) return;
   if (m.type === 'menu.get') {
-    const tab = await pickTab(m.url);
-    const e = tab != null ? menus.get(tab) : null;
-    port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? tab : -1, names: e ? e.names : [] });
+    const p = await pickTab(m.url);
+    const e = p.tab != null ? menus.get(p.tab) : null;
+    port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how,
+                       dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()] } });
   } else if (m.type === 'menu.invoke') {
     const e = menus.get(m.tabId);
     if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {

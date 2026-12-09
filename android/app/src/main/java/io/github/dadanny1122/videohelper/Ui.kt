@@ -24,6 +24,17 @@ class Shell(val activity: Activity, onGo: (String) -> Unit, onMenu: (View) -> Un
     private val menu = Button(activity).apply { text = "⋮"; setOnClickListener { onMenu(it) } }
 
     init {
+        // Android 15 起 App 畫面預設延伸到狀態列底下 → ⋮ 被狀態列蓋住點不到（P2-1／P2-3 實機發現）：留出系統列的空間
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            insets
+        }
         val bar = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         bar.addView(url, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(menu, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))

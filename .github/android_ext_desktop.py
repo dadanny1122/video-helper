@@ -203,6 +203,12 @@ def main():
         en_before = any('Diagnose' in n for n in names_before)
         switched = bool(names_after) and any('Diagnose' in n for n in names_after) != en_before
         ok('存設定後馬上重新整理也讀得到（切換語言）', li >= 0 and switched, f'前：{names_before[:2]}｜後：{names_after[:2]}')
+        # 同一頁的盾牌也要跟選單同一種語言（P2-3 實機：選單變了、盾牌沒變）
+        shield = wd.js("return [...document.querySelectorAll('.vh-ui')].map(e => e.innerText).join(' | ').slice(0, 300);") or ''
+        menu_en = any('Diagnose' in n for n in names_after)
+        shield_en = 'Blocked' in shield
+        shield_zh = '已攔截' in shield
+        ok('切換語言後盾牌跟選單同一種語言', (menu_en and shield_en) or (not menu_en and shield_zh), f'選單英文={menu_en}｜盾牌：{shield[:80]}')
 
         r = visit('http://cn.pornhub.com/')
         ok('cn.pornhub.com 有跑', r['ui'] > 0)

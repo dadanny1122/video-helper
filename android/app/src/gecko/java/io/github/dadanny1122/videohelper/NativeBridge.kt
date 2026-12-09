@@ -96,5 +96,12 @@ object NativeBridge {
         Metrics.log("bridge", JSONObject().put("ok", ok).put("why", why).put("env", s.environmentType))
     }
 
+    /** App 自己的紀錄（不算接受／拒絕），例如腳本選單找不到的原因 */
+    @Synchronized fun note(text: String) {
+        val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        log.addFirst("$t ℹ $text")
+        while (log.size > 60) log.removeLast()
+    }
+
     @Synchronized fun summary() = "接受 $accepted｜拒絕 $rejected\n\n" + log.joinToString("\n")
 }
