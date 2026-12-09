@@ -23,7 +23,7 @@ const T = {};
 const sandbox = { globalThis: null, __VH_TEST__: T, URL, fetch: () => new Promise(() => {}), setTimeout, console,
   crypto: require('crypto').webcrypto,
   browser: { runtime: { id: 'video-helper@app', getManifest: () => manifest, getURL: x => x, onMessage: { addListener() {} },
-                        sendNativeMessage: (app, m) => { T.native.push(m); return Promise.resolve('{"ok":true}'); }, connectNative() { throw new Error('no'); } },
+                        sendNativeMessage: (app, m) => { T.native.push(m); return Promise.resolve('{"ok":true}'); }, connectNative() { const q = { posted: [], onMessage: { addListener(f) { q.rx = f; } }, onDisconnect: { addListener() {} }, postMessage(o) { q.posted.push(o); } }; T.port = q; return q; } },
              tabs: { onRemoved: { addListener() {} }, query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() },
              storage: { local: { get: () => Promise.resolve({}), set: o => { T.stored = o; return Promise.resolve(); } } },
              contentScripts: { register: o => { T.regs.push(o); return Promise.resolve({ unregister() {} }); } } } };
@@ -64,6 +64,37 @@ const bg = async () => {
 };
 
 // relay 單元測試（Node 模擬 Firefox 的 exportFunction／cloneInto）：亂來的呼叫不能害真正的相容層握不到手
+// GeckoView 能傳給 App 的訊息形狀（GeckoBundle）：陣列裡不能放陣列、同一個陣列不能混不同型別
+// （P2-3 實機：回覆裡有一個「陣列的陣列」→ GeckoView 整則丟掉，App 只看到「5 秒沒回應」）
+function bundleProblem(v, path = '') {
+  if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) return null;
+  if (Array.isArray(v)) {
+    if (v.some(Array.isArray)) return path + '：陣列裡放陣列';
+    const kinds = new Set(v.map(x => (x === null ? 'null' : typeof x)));
+    kinds.delete('null');
+    if (kinds.size > 1) return path + '：陣列混了不同型別 ' + [...kinds].join('/');
+    for (let i = 0; i < v.length; i++) { const p = bundleProblem(v[i], path + '[' + i + ']'); if (p) return p; }
+    return null;
+  }
+  if (typeof v === 'object') {
+    for (const [k, x] of Object.entries(v)) { if (x === undefined) continue; const p = bundleProblem(x, path + '.' + k); if (p) return p; }
+    return null;
+  }
+  return path + '：不支援的型別 ' + typeof v;
+}
+const portTest = async () => {
+  T.connect();
+  const q = T.port;
+  ok(q && q.posted.some(m => m.type === 'hello'), 'background：開長連線並打招呼');
+  await T.onContent({ t: 'menu', names: ['a', 'b'] }, { id: 'video-helper@app', tab: { id: 9 }, frameId: 0, url: 'https://www.xvideos.com/' });
+  await T.onContent({ t: 'hs' }, { id: 'video-helper@app', tab: { id: 9 }, frameId: 0, url: 'https://www.xvideos.com/' });
+  await q.rx({ type: 'menu.get', url: 'https://www.xvideos.com', req: 5 });
+  const r = q.posted.find(m => m.type === 'menu.list' && m.req === 5);
+  ok(r && r.tabId === 9 && r.names.length === 2 && r.how === 'url', `background：App 問選單 → 用網址找到分頁（${r && r.how}）`);
+  const bad = q.posted.concat(T.native).map(m => bundleProblem(m, m.type || m.action)).filter(Boolean);
+  ok(bad.length === 0, '送給 App 的每一則都是 GeckoView 傳得了的形狀' + (bad.length ? '：' + bad.join('；') : ''));
+};
+
 const relayTest = async () => {
   const page = {};
   const sent = [];
@@ -100,6 +131,7 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
   await page.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
   await bg();
   await relayTest();
+  await portTest();
   // 假的 relay：模擬擴充留的一次性握手函式，記下相容層送出的每一則訊息
   const fakeRelay = `window.__msgs = []; window.__hsProof = null;
     window.__videoHelperHs = function (recv, proof) { window.__hsProof = proof; window.__recv = recv; delete window.__videoHelperHs;

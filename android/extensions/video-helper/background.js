@@ -152,9 +152,11 @@ async function onPort(m) {
       try { p = await pickTab(m.url); } catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
       const e = p.tab != null ? menus.get(p.tab) : null;
       console.log('[VHPort] bg tx', m.req, 'names=' + (e ? e.names.length : 0), p.how, 'menus=' + menus.size);
+      // GeckoView 傳給 App 的訊息只能是簡單的形狀（P2-3 實機：陣列裡放陣列 → 整則被丟掉「Invalid event data property」）
+      // → 診斷資料一律先轉成一段文字
       port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how, ms: Date.now() - t0,
-                         dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()], rx: stats.rx, rej: stats.rej,
-                                lastRej: stats.lastRej, relay: stats.relay, portRx: stats.portRx } });
+                         dbg: JSON.stringify({ active: p.active, menuTabs: [...menus.keys()], hs: Object.fromEntries(hsReq),
+                                               rx: stats.rx, rej: stats.rej, lastRej: stats.lastRej, relay: stats.relay, portRx: stats.portRx }) });
     } else if (m.type === 'menu.invoke') {
       const e = menus.get(m.tabId);
       if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {
@@ -199,4 +201,4 @@ function connect() {
 })();
 
 // 給自動測試用（不會被網頁叫到：網頁沒有擴充 API）
-if (typeof globalThis.__VH_TEST__ === 'object') Object.assign(globalThis.__VH_TEST__, { snapshotCode, onContent, hostOk, setCfg: c => { cfg = c; } });
+if (typeof globalThis.__VH_TEST__ === 'object') Object.assign(globalThis.__VH_TEST__, { snapshotCode, onContent, hostOk, onPort, connect, setCfg: c => { cfg = c; } });
