@@ -97,6 +97,17 @@ class MainActivity : Activity() {
         })
     }
 
+    /** 腳本的 GM_registerMenuCommand（暴力猴選單那些）→ 這裡列出來，點了送回網頁 */
+    private fun scriptMenu() {
+        if (!vhOn()) { toast("Video Helper 內建版沒開（選單 →「Video Helper 內建版」）"); return }
+        if (!VhPort.connected) { toast("內建版還沒連上，等一下再試"); return }
+        VhPort.requestMenu(shell.url.text.toString()) { tab, names ->
+            if (tab < 0 || names.isEmpty()) { toast("這個網頁沒有腳本選單"); return@requestMenu }
+            AlertDialog.Builder(this).setTitle("腳本選單").setItems(names.toTypedArray()) { _, i -> VhPort.invoke(tab, i) }
+                .setNegativeButton("關閉", null).show()
+        }
+    }
+
     private fun toggleVh() {
         val on = !vhOn()
         val ctl = runtime(this).webExtensionController
@@ -163,6 +174,9 @@ class MainActivity : Activity() {
     }
 
     private fun show(s: GeckoSession) {
+        // 告訴擴充哪個分頁是「目前的」（tabs.query({active:true})；腳本選單靠它找分頁）
+        runCatching { current?.let { runtime(this).webExtensionController.setTabActive(it, false) } }
+        runCatching { runtime(this).webExtensionController.setTabActive(s, true) }
         current = s
         view.releaseSession()
         view.setSession(s)
@@ -224,6 +238,7 @@ class MainActivity : Activity() {
             menu.add("分頁（${tabs.size}）…").setOnMenuItemClickListener { pickTab(); true }
             menu.add("關閉這個分頁").setOnMenuItemClickListener { current?.let { closeTab(it) }; true }
             menu.add("Video Helper 內建版（測試中）：${if (vhOn()) "開" else "關"}").setOnMenuItemClickListener { toggleVh(); true }
+            menu.add("腳本選單…").setOnMenuItemClickListener { scriptMenu(); true }
             menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
             menu.add("安裝 Violentmonkey（AMO）").setOnMenuItemClickListener { installAmo("violentmonkey"); true }
             menu.add("安裝 uBlock Origin（AMO，選用）").setOnMenuItemClickListener { installAmo("ublock-origin"); true }

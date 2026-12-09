@@ -20,14 +20,20 @@ const ok = (c, m) => { console.log((c ? '✅ ' : '❌ ') + m); if (!c) fails++; 
 
 // 1. background 的快照程式碼（在 Node 裡載入 background.js，假的 browser 物件）
 const T = {};
-const sandbox = { globalThis: null, __VH_TEST__: T, fetch: () => new Promise(() => {}), setTimeout, console,
-  browser: { runtime: { getManifest: () => manifest, getURL: x => x, sendNativeMessage: () => Promise.resolve() },
-             storage: { local: { get: () => Promise.resolve({}) } }, contentScripts: { register: () => Promise.resolve({ unregister() {} }) } } };
+const sandbox = { globalThis: null, __VH_TEST__: T, URL, fetch: () => new Promise(() => {}), setTimeout, console,
+  crypto: require('crypto').webcrypto,
+  browser: { runtime: { id: 'video-helper@app', getManifest: () => manifest, getURL: x => x, onMessage: { addListener() {} },
+                        sendNativeMessage: (app, m) => { T.native.push(m); return Promise.resolve('{"ok":true}'); }, connectNative() { throw new Error('no'); } },
+             tabs: { onRemoved: { addListener() {} }, query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() },
+             storage: { local: { get: () => Promise.resolve({}), set: o => { T.stored = o; return Promise.resolve(); } } },
+             contentScripts: { register: o => { T.regs.push(o); return Promise.resolve({ unregister() {} }); } } } };
+T.native = []; T.regs = [];
 sandbox.globalThis = sandbox;
 vm.runInNewContext(fs.readFileSync(path.join(dir, 'background.js'), 'utf8'), sandbox);
-const snap = T.snapshotCode({ settings: { disguise: true }, bridgeToken: 'SECRET-PAIR', fb_tokens: ['SECRET-FB'], mobile_mode: 'on' });
+const KEY = 'a'.repeat(64);
+const snap = T.snapshotCode({ settings: { disguise: true }, bridgeToken: 'SECRET-PAIR', fb_tokens: ['SECRET-FB'], mobile_mode: 'auto' }, KEY);
 ok(!/SECRET/.test(snap), '快照不含祕密（bridgeToken、fb_tokens）');
-ok(/disguise/.test(snap) && /mobile_mode/.test(snap), '快照含一般設定');
+ok(/disguise/.test(snap) && /mobile_mode/.test(snap) && snap.includes(KEY), '快照含一般設定和握手密語');
 
 // 2. 打包內容
 ok(manifest.version === cfg.fullVersion && /^\d+\.\d+\.\d+\.\d+$/.test(manifest.version), `manifest 版本 ${manifest.version}`);
@@ -35,8 +41,30 @@ ok(cfg.matches.every(m => manifest.permissions.includes(m)), `網站權限＝腳
 ok(!manifest.permissions.includes('<all_urls>') && !manifest.permissions.includes('*://*/*'), '沒有「所有網站」權限');
 ok(bundle.indexOf('const GM_info') < bundle.indexOf('// ==UserScript=='), '相容層在腳本前面');
 
+// background 收訊息的檢查（sender 由瀏覽器給，這裡模擬）
+const bg = async () => {
+  T.setCfg(cfg);
+  const S = (url, frameId = 0) => ({ id: 'video-helper@app', tab: { id: 7 }, frameId, url });
+  const ph = 'https://www.pornhub.com/view_video.php?viewkey=x';
+  ok((await T.onContent({ t: 'hs' }, S(ph))).key && (await T.onContent({ t: 'hs' }, S(ph))).key.length === 64, 'background：自己的網站拿得到握手密語');
+  ok(!(await T.onContent({ t: 'hs' }, S('https://evil.example/'))).key, 'background：不在清單的網站拿不到密語');
+  ok(!(await T.onContent({ t: 'hs' }, { id: 'other@ext', tab: { id: 7 }, frameId: 0, url: ph })).key, 'background：別的擴充送的不理');
+  ok((await T.onContent({ t: 'set', k: 'lang', v: '"en"' }, S(ph))).ok && T.stored && T.stored.gm.lang === 'en', 'background：存設定');
+  ok(T.regs.length > 0 && T.regs[T.regs.length - 1].js[0].code.includes('"lang":"en"'), 'background：存設定後快照立刻換新');
+  ok(!(await T.onContent({ t: 'set', k: 'bridgeToken', v: '"x"' }, S(ph))).ok, 'background：祕密的鍵不收');
+  ok(!(await T.onContent({ t: 'set', k: 'x', v: 'x'.repeat(300000) }, S(ph))).ok, 'background：太大的值不收');
+  ok(!(await T.onContent({ t: 'set', k: 'x', v: '{bad' }, S(ph))).ok, 'background：不是 JSON 不收');
+  ok(!(await T.onContent({ t: 'menu', names: ['a'] }, S(ph, 3))).ok, 'background：iframe 的選單不收');
+  ok((await T.onContent({ t: 'menu', names: ['a', 'b'] }, S(ph))).ok, 'background：最上層的選單收');
+  let okClip = 0;
+  for (let i = 0; i < 35; i++) if ((await T.onContent({ t: 'clip', text: 'hi' }, S(ph))).ok) okClip++;
+  const nClip = T.native.filter(m => m.action === 'clipboard.set').length;
+  ok(okClip === 30 && nClip === 30, `background：剪貼簿每分鐘最多 30 次（實際 ${okClip}、送給 App ${nClip}）`);
+  ok(!(await T.onContent({ t: 'clip', text: 'x'.repeat(20000) }, { ...S(ph), tab: { id: 8 } })).ok, 'background：剪貼簿太長不收');
+};
+
 const PAGE = `<!doctype html><html><head><title>原本的標題</title><script>
-window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__,
+window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__, hs: typeof __vhHs,
                   run: typeof __vhRun, secret: Object.keys(window).join(',').includes('SECRET-' + 'PAIR') };
 var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 </script></head><body><div id="player"><video></video></div></body></html>`;
@@ -45,8 +73,15 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
   const browser = await chromium.launch();
   const page = await (await browser.newContext()).newPage();
   await page.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
-  await page.addInitScript({ content: snap + '\n' + bundle });
+  await bg();
+  // 假的 relay：模擬擴充留的一次性握手函式，記下相容層送出的每一則訊息
+  const fakeRelay = `window.__msgs = []; window.__hsProof = null;
+    window.__vhHs = function (recv, proof) { window.__hsProof = proof; window.__recv = recv; delete window.__vhHs;
+      return raw => window.__msgs.push(raw); };`;
+  await page.addInitScript({ content: fakeRelay + '\n' + snap + '\n' + bundle });
+  page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });
   const errors = [];
+  const dialogs = [];
   page.on('pageerror', e => errors.push(String(e)));
 
   const visit = async url => {
@@ -68,6 +103,18 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
      `網頁看不到 GM_*／設定（${JSON.stringify(ph.leak)}）`);
   ok(ph.leak && ph.leak.snap === 'undefined' && ph.snapNow === 'undefined', '網頁看不到快照（讀完就拿掉）');
   ok(!ph.leak.secret && !ph.secretInDom, '網頁找不到祕密');
+  ok(ph.leak.hs === 'undefined', '握手函式在網頁開始跑之前就被拿走');
+  const ch = await page.evaluate(() => ({ proof: window.__hsProof, msgs: window.__msgs.slice() }));
+  ok(ch.proof === KEY, '握手帶了快照裡的密語');
+  ok(ch.msgs.length > 0 && ch.msgs.every(m => typeof m === 'string'), `相容層送出的都是文字（${ch.msgs.length} 則）`);
+  const menu = ch.msgs.map(m => JSON.parse(m)).filter(m => m.t === 'menu').pop();
+  ok(menu && menu.names.some(n => /診斷|Diagnose/.test(n)) && menu.names.length >= 5, `腳本選單送出 ${menu ? menu.names.length : 0} 項`);
+  const mi = menu ? menu.names.findIndex(n => /手機模式|Phone mode/.test(n)) : -1;
+  await page.evaluate(i => window.__recv({ t: 'menu.invoke', i }), mi);
+  await page.waitForTimeout(500);
+  const sets = (await page.evaluate(() => window.__msgs.slice())).map(m => JSON.parse(m)).filter(m => m.t === 'set');
+  ok(sets.some(m => m.k === 'mobile_mode' && m.v === '"on"'), '點腳本選單「手機模式」→ 送出存設定 mobile_mode=on');
+  ok(dialogs.some(d => /手機模式|Phone mode/.test(d)), '腳本選單的動作有執行（跳出提示）');
 
   const cn = await visit('https://cn.pornhub.com/');
   ok(cn.ui > 0, 'cn.pornhub.com（台灣會被轉到這裡）也有跑');

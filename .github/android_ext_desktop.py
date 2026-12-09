@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""P2-2 桌面 Firefox 測試：把打包好的內建擴充（video-helper@app）暫時裝進桌面 Firefox，
-用本機代理伺服器假裝成 Pornhub 等網站，確認：
-- background 動態註冊「設定快照＋page-bundle.js」成功，腳本真的在網頁裡跑
-- 網頁看不到 GM_*、快照；不在清單的網站不跑
+"""P2-2／P2-3 桌面 Firefox 測試：把打包好的內建擴充（video-helper@app）暫時裝進桌面 Firefox，
+用本機代理伺服器假裝成 Pornhub 等網站、用 .github/android_native_stub.py 假裝成 App，確認：
+- background 動態註冊「設定快照＋page-bundle.js」成功，腳本真的在網頁裡跑、回報 App（ext.ready）
+- 網頁看不到 GM_*、快照、握手函式；不在清單的網站不跑
+- P2-3：App 問腳本選單拿得到；點了選單會執行；腳本存的設定（GM_setValue）重新整理後還在
 桌面 Firefox 不是 GeckoView：這裡是程式正確性的參考，手機以 Pixel 實機為準。
 用法：python3 -I .github/android_ext_desktop.py android/app/src/gecko/assets/videohelper
 """
 import http.server
 import importlib.util
 import io
+import re
+import tempfile
 import json
 import os
 import shutil
@@ -45,7 +48,48 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+STUB = os.path.join(ROOT, '.github', 'android_native_stub.py')
+
+
+def stub_log(d):
+    try:
+        with open(os.path.join(d, 'in.jsonl'), encoding='utf-8') as f:
+            return [json.loads(x) for x in f if x.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def stub_cmd(d, o):
+    with open(os.path.join(d, 'cmd.jsonl'), 'a', encoding='utf-8') as f:
+        f.write(json.dumps(o, ensure_ascii=False) + '\n')
+
+
+def stub_wait(d, pred, sec=10):
+    end = time.time() + sec
+    while time.time() < end:
+        hit = [x for x in stub_log(d) if pred(x)]
+        if hit:
+            return hit[-1]
+        time.sleep(0.2)
+    return None
+
+
 class WD(S.WebDriver):
+    def alert_text(self, sec=5):
+        end = time.time() + sec
+        while time.time() < end:
+            try:
+                return self.call('GET', f'/session/{self.sid}/alert/text')
+            except Exception:
+                time.sleep(0.2)
+        return None
+
+    def alert_accept(self):
+        try:
+            self.call('POST', f'/session/{self.sid}/alert/accept', {})
+        except Exception:
+            pass
+
     def start_proxy(self, port):
         prefs = {
             'network.proxy.type': 1, 'network.proxy.http': '127.0.0.1', 'network.proxy.http_port': port,
@@ -77,8 +121,16 @@ def main():
     pp = S.free_port()
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', pp), Proxy)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    # 假 App：Native Messaging host 設定檔（Linux 桌面 Firefox 讀 ~/.mozilla/native-messaging-hosts/）
+    stub_dir = tempfile.mkdtemp(prefix='vh-stub-')
+    hosts = os.path.expanduser('~/.mozilla/native-messaging-hosts')
+    os.makedirs(hosts, exist_ok=True)
+    with open(os.path.join(hosts, 'videohelper.json'), 'w', encoding='utf-8') as f:
+        json.dump({'name': 'videohelper', 'description': 'Video Helper test stub', 'path': STUB, 'type': 'stdio',
+                   'allowed_extensions': ['video-helper@app']}, f)
     dp = S.free_port()
-    proc = subprocess.Popen([gd, '--port', str(dp), '--log', 'error'], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([gd, '--port', str(dp), '--log', 'error'], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+                            env=dict(os.environ, VH_STUB_DIR=stub_dir))
     wd = WD(dp)
     for _ in range(50):
         try:
@@ -97,7 +149,7 @@ def main():
     def visit(url, wait=3):
         wd.go(url)
         time.sleep(wait)
-        return wd.js("""return { ui: document.querySelectorAll('.vh-ui').length, title: document.title,
+        return wd.js("""return { ui: document.querySelectorAll('.vh-ui').length, title: document.title, hs: typeof window.__vhHs,
                                   leak: window.__leak || null, snapNow: typeof window.__VH_SNAP__ };""")
 
     try:
@@ -109,8 +161,49 @@ def main():
         r = visit('http://www.pornhub.com/view_video.php?viewkey=test')
         ok('腳本在 Pornhub 假網頁有跑', r['ui'] > 0, f"{r['ui']} 個介面元素")
         leak = r['leak'] or {}
-        ok('網頁看不到 GM_*、設定、快照', all(leak.get(k) == 'undefined' for k in ('gmInfo', 'gmGet', 'snap', 'cfg')) and r['snapNow'] == 'undefined', json.dumps(leak))
+        ok('網頁看不到 GM_*、設定、快照、握手函式', all(leak.get(k) == 'undefined' for k in ('gmInfo', 'gmGet', 'snap', 'cfg', 'hs')) and r['snapNow'] == 'undefined' and r['hs'] == 'undefined', json.dumps(leak))
         ok('沒開分頁偽裝時標題不變', r['title'] == '原本的標題', r['title'])
+        ready = stub_wait(stub_dir, lambda x: x['kind'] == 'msg' and x['m'].get('action') == 'ext.ready')
+        ok('回報 App：ext.ready', bool(ready and ready['m'].get('ok')), json.dumps(ready and ready['m'], ensure_ascii=False))
+        ok('跟 App 的長連線', bool(stub_wait(stub_dir, lambda x: x['kind'] == 'port' and x['m'].get('type') == 'hello')))
+
+        # P2-3：App 問腳本選單 → 點「手機模式」→ 重新整理 → 再點一次，值要接著變（設定有存起來、快照有換新）
+        url = 'http://www.pornhub.com/view_video.php?viewkey=test'
+        req = [0]
+
+        def menu():
+            req[0] += 1
+            n = req[0]
+            stub_cmd(stub_dir, {'type': 'menu.get', 'url': url, 'req': n})
+            x = stub_wait(stub_dir, lambda x: x['kind'] == 'port' and x['m'].get('type') == 'menu.list' and x['m'].get('req') == n, 5)
+            return (x['m']['tabId'], x['m']['names']) if x else (-1, [])
+
+        def invoke(pattern):
+            tab, names = menu()
+            i = next((k for k, v in enumerate(names) if re.search(pattern, v)), -1)
+            if i >= 0:
+                stub_cmd(stub_dir, {'type': 'menu.invoke', 'tabId': tab, 'i': i})
+            return tab, names, i
+
+        tab, names, i = invoke(r'手機模式|Phone mode')
+        ok('App 拿得到腳本選單', tab >= 0 and len(names) >= 5, f'分頁 {tab}，{len(names)} 項：{names[:4]}')
+        a1 = wd.alert_text()
+        wd.alert_accept()
+        ok('點選單會執行（手機模式 → 開）', bool(a1) and bool(re.search(r'[:：]\s*(on|開)\b', a1)), repr(a1))
+        visit(url)
+        _, _, _ = invoke(r'手機模式|Phone mode')
+        a2 = wd.alert_text()
+        wd.alert_accept()
+        ok('設定重新整理後還在（再點一次 → 關）', bool(a2) and bool(re.search(r'[:：]\s*(off|關)\b', a2)), repr(a2))
+
+        # 存完設定「馬上」重新整理（腳本的切換語言就是這樣）：本機假網頁幾乎 0 延遲，是最難的情況
+        _, names_before, li = invoke(r'English|中文')
+        time.sleep(4)
+        _, names_after = menu()
+        en_before = any('Diagnose' in n for n in names_before)
+        switched = bool(names_after) and any('Diagnose' in n for n in names_after) != en_before
+        ok('存設定後馬上重新整理也讀得到（切換語言）', li >= 0 and switched, f'前：{names_before[:2]}｜後：{names_after[:2]}')
+
         r = visit('http://cn.pornhub.com/')
         ok('cn.pornhub.com 有跑', r['ui'] > 0)
         r = visit('http://xhamster2.com/')
@@ -121,6 +214,13 @@ def main():
         wd.quit()
         proc.terminate()
         srv.shutdown()
+        print('::group::假 App 收到的訊息')
+        for x in stub_log(stub_dir):
+            m = x['m']
+            if isinstance(m, dict) and m.get('type') == 'menu.list':
+                m = {**m, 'names': m.get('names', [])[:3] + ['…']}
+            print(json.dumps({'kind': x['kind'], 'm': m}, ensure_ascii=False)[:300])
+        print('::endgroup::')
     if fails:
         print(f"::error::P2-2 桌面 Firefox 測試沒過：{'、'.join(fails)}")
         return 1
