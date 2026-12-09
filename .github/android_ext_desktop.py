@@ -28,7 +28,7 @@ S = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(S)
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>原本的標題</title><script>
-window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__ };
+window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__, hs: typeof __vhHs };
 var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 </script></head><body><div id="player"><video></video></div></body></html>""".encode()
 
