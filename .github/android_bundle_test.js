@@ -63,8 +63,33 @@ const bg = async () => {
   ok(!(await T.onContent({ t: 'clip', text: 'x'.repeat(20000) }, { ...S(ph), tab: { id: 8 } })).ok, 'background：剪貼簿太長不收');
 };
 
+// relay 單元測試（Node 模擬 Firefox 的 exportFunction／cloneInto）：亂來的呼叫不能害真正的相容層握不到手
+const relayTest = async () => {
+  const page = {};
+  const sent = [];
+  const rs = { console, setTimeout, addEventListener() {}, JSON,
+    exportFunction: f => f, cloneInto: x => x,
+    document: { addEventListener() {} },
+    browser: { runtime: { sendMessage: m => { sent.push(m); return Promise.resolve(m.t === 'hs' ? { key: KEY } : { ok: true }); },
+                          onMessage: { addListener() {} } } } };
+  rs.window = { wrappedJSObject: page, top: null };
+  rs.window.top = rs.window;
+  vm.runInNewContext(fs.readFileSync(path.join(dir, 'relay.js'), 'utf8'), rs);
+  ok(typeof page.__videoHelperHs === 'function', 'relay：留了握手函式（新名字 __videoHelperHs）');
+  ok(page.__videoHelperHs(() => {}) === null && page.__videoHelperHs(() => {}, 'x') === null, 'relay：沒帶密語／格式不對 → 不理');
+  ok(typeof page.__videoHelperHs === 'function', 'relay：亂來的呼叫之後握手函式還在（不會害真正的相容層）');
+  const got = [];
+  const send = page.__videoHelperHs(m => got.push(m), KEY);
+  ok(typeof send === 'function' && page.__videoHelperHs === undefined, 'relay：帶對密語 → 握手成功、函式收回');
+  send(JSON.stringify({ t: 'menu', names: ['a'] }));
+  send({ t: 'menu', names: ['不是文字'] });
+  await new Promise(r => setTimeout(r, 20));
+  ok(sent.some(m => m.t === 'hs') && sent.filter(m => m.t === 'menu').length === 1, 'relay：驗證通過後才轉送，而且只轉送文字訊息');
+  ok(page.__videoHelperHs === undefined || page.__videoHelperHs(() => {}, KEY) === null, 'relay：只能握一次');
+};
+
 const PAGE = `<!doctype html><html><head><title>原本的標題</title><script>
-window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__, hs: typeof __vhHs,
+window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__, hs: typeof __videoHelperHs,
                   run: typeof __vhRun, secret: Object.keys(window).join(',').includes('SECRET-' + 'PAIR') };
 var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 </script></head><body><div id="player"><video></video></div></body></html>`;
@@ -74,9 +99,10 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
   const page = await (await browser.newContext()).newPage();
   await page.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
   await bg();
+  await relayTest();
   // 假的 relay：模擬擴充留的一次性握手函式，記下相容層送出的每一則訊息
   const fakeRelay = `window.__msgs = []; window.__hsProof = null;
-    window.__vhHs = function (recv, proof) { window.__hsProof = proof; window.__recv = recv; delete window.__vhHs;
+    window.__videoHelperHs = function (recv, proof) { window.__hsProof = proof; window.__recv = recv; delete window.__videoHelperHs;
       return raw => window.__msgs.push(raw); };`;
   await page.addInitScript({ content: fakeRelay + '\n' + snap + '\n' + bundle });
   page.on('dialog', d => { dialogs.push(d.message()); d.accept(); });

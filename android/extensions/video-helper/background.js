@@ -140,19 +140,24 @@ async function pickTab(url) {
 }
 async function onPort(m) {
   if (!m || typeof m !== 'object' || !port) return;
-  if (m.type === 'menu.get') {
-    let p;
-    try { p = await Promise.race([pickTab(m.url), sleep(800).then(() => ({ tab: null, how: 'timeout', active: null }))]); }
-    catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
-    const e = p.tab != null ? menus.get(p.tab) : null;
-    port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how,
-                       dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()], rx: stats.rx, rej: stats.rej,
-                              lastRej: stats.lastRej, relay: stats.relay } });
-  } else if (m.type === 'menu.invoke') {
-    const e = menus.get(m.tabId);
-    if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {
-      browser.tabs.sendMessage(m.tabId, { t: 'menu.invoke', i: m.i }, { frameId: 0 }).catch(() => {});
+  try {
+    if (m.type === 'menu.get') {
+      let p;
+      try { p = await Promise.race([pickTab(m.url), sleep(800).then(() => ({ tab: null, how: 'timeout', active: null }))]); }
+      catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
+      const e = p.tab != null ? menus.get(p.tab) : null;
+      port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how,
+                         dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()], rx: stats.rx, rej: stats.rej,
+                                lastRej: stats.lastRej, relay: stats.relay } });
+    } else if (m.type === 'menu.invoke') {
+      const e = menus.get(m.tabId);
+      if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {
+        browser.tabs.sendMessage(m.tabId, { t: 'menu.invoke', i: m.i }, { frameId: 0 }).catch(() => {});
+      }
     }
+  } catch (e) {
+    // 一定要回：App 那邊才不會只看到「1.5 秒沒回應」
+    try { if (m.type === 'menu.get') port.postMessage({ type: 'menu.list', req: m.req, tabId: -1, names: [], how: 'error:' + String(e).slice(0, 120) }); } catch (e2) {}
   }
 }
 function connect() {

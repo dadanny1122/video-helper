@@ -19,7 +19,7 @@ const __VH_SNAP = (() => {
 })();
 const __vhStore = (__VH_SNAP.v && typeof __VH_SNAP.v === 'object') ? __VH_SNAP.v : {};
 
-// 跟 relay（ISOLATED）握手：relay 先跑、留了一次性函式 __vhHs；我們帶密語證明自己是相容層
+// 跟 relay（ISOLATED）握手：relay 先跑、留了函式 __videoHelperHs；我們帶密語證明自己是相容層
 const __vhMenu = [];
 const __vhRecv = msg => {
   try {
@@ -31,8 +31,8 @@ const __vhRecv = msg => {
 };
 const __vhSend = (() => {
   try {
-    const hs = window.__vhHs;
-    try { delete window.__vhHs; } catch (e) {}
+    const hs = window.__videoHelperHs;
+    try { delete window.__videoHelperHs; } catch (e) {}
     if (typeof hs === 'function' && typeof __VH_SNAP.key === 'string') {
       const s = hs(__vhRecv, __VH_SNAP.key);
       return typeof s === 'function' ? s : null;

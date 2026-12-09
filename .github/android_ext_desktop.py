@@ -28,7 +28,7 @@ S = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(S)
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>原本的標題</title><script>
-window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__, hs: typeof __vhHs };
+window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeof __VH_SNAP__, cfg: typeof __VH_CFG__, hs: typeof __videoHelperHs };
 var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 </script></head><body><div id="player"><video></video></div></body></html>""".encode()
 
@@ -149,7 +149,7 @@ def main():
     def visit(url, wait=3):
         wd.go(url)
         time.sleep(wait)
-        return wd.js("""return { ui: document.querySelectorAll('.vh-ui').length, title: document.title, hs: typeof window.__vhHs,
+        return wd.js("""return { ui: document.querySelectorAll('.vh-ui').length, title: document.title, hs: typeof window.__videoHelperHs,
                                   leak: window.__leak || null, snapNow: typeof window.__VH_SNAP__ };""")
 
     try:
@@ -157,6 +157,10 @@ def main():
         print(f"Firefox {caps.get('browserVersion')}")
         addon_id = wd.install(xpi(ext))
         ok('安裝內建擴充', addon_id == 'video-helper@app', str(addon_id))
+        # 同時裝 P2-1 的驗證擴充（也在 Pornhub 的網頁世界跑程式）：P2-3 實機就是它先呼叫同名握手函式，
+        # 害真正的相容層握不到手。現在要證明「別的擴充也在跑」時一切照常
+        other = wd.install(S.xpi())
+        ok('同時裝另一個也在網頁世界跑程式的擴充', other == 'vh-spike@app', str(other))
         time.sleep(2)                                     # background 註冊內容腳本
         r = visit('http://www.pornhub.com/view_video.php?viewkey=test')
         ok('腳本在 Pornhub 假網頁有跑', r['ui'] > 0, f"{r['ui']} 個介面元素")
