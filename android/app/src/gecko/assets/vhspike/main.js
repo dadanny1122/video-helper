@@ -50,7 +50,9 @@
     if (typeof send !== 'function') return rej(new Error('沒有通道'));
     const id = ++seq;
     pending.set(id, res);
-    try { send({ id, type, data }); } catch (e) { pending.delete(id); return rej(e); }
+    // 網頁 → 擴充只送「一段文字」（JSON）：桌面 Firefox 實測擴充讀不到網頁世界的二進位物件（Permission denied），
+    // 而且只收文字也比較安全（擴充不用去碰網頁的物件）
+    try { send(JSON.stringify({ id, type, b64: data || null })); } catch (e) { pending.delete(id); return rej(e); }
     setTimeout(() => { if (pending.delete(id)) rej(new Error('5 秒沒回應')); }, 5000);
   });
 
@@ -61,8 +63,10 @@
     save();
     // V3＋V4b：MAIN → ISOLATED → background → 回來，64KB 二進位
     try {
-      const ab = new Uint8Array(65536).map((_, i) => i & 255).buffer;
-      const r = await call('echo', ab);
+      const u = new Uint8Array(65536).map((_, i) => i & 255);
+      let bin = '';
+      for (let i = 0; i < u.length; i += 8192) bin += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+      const r = await call('echo', btoa(bin));
       const d = r && r.data;
       rec.echoType = Object.prototype.toString.call(d);
       rec.echoOk = !!d && d.byteLength === 65536 && new Uint8Array(d)[300] === (300 & 255);

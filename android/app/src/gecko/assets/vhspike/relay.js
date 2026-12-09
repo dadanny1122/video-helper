@@ -25,12 +25,18 @@
     } catch (e) { R.deliverErr = String(e); }
   };
 
-  // MAIN 送來的請求：先把網頁世界的物件複製成自己世界的（不直接用網頁的物件）
-  const fromMain = function (req) {
+  // MAIN 送來的請求：只收一段文字（typeof 檢查不會執行網頁的程式），自己解析
+  const fromMain = function (raw) {
     let id, type, data = null;
     try {
+      if (typeof raw !== 'string' || raw.length > 200000) { R.rejected = (R.rejected || 0) + 1; return; }
+      const req = JSON.parse(raw);
       id = Number(req.id); type = String(req.type);
-      if (req.data) data = new Uint8Array(req.data).slice().buffer;
+      if (typeof req.b64 === 'string') {
+        const s = atob(req.b64); const u = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+        data = u.buffer;
+      }
     } catch (e) { R.copyErr = String(e); return; }
     if (!['echo', 'bigbuf'].includes(type)) return;      // 只轉送認得的類型
     browser.runtime.sendMessage({ type, data })
