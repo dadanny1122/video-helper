@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private val pool = Executors.newFixedThreadPool(4)
     private val prefs by lazy { getSharedPreferences("gm", MODE_PRIVATE) }
     private var script: ScriptHandler? = null
+    private var userAgent = ""   // 背景執行緒不能碰 WebView → 在主執行緒先記下來（Pixel 實測：下載時當掉）
     private var dirty = true
     private var menuNames = listOf<String>()
     private var menuProxy: JavaScriptReplyProxy? = null
@@ -73,6 +74,7 @@ class MainActivity : Activity() {
             webViewClient = Client()
             webChromeClient = Dialogs()   // 沒有這個，網頁的 confirm() 一律回「取消」→ 腳本下載前的確認會失敗
         }
+        userAgent = web.settings.userAgentString
         shell = Shell(this, { go(it) }) { anchor -> showMenu(anchor) }
         shell.setContent(web)
         setContentView(shell.root)
@@ -139,7 +141,7 @@ class MainActivity : Activity() {
         c.requestMethod = m.optString("method", "GET").uppercase().takeIf { it in setOf("GET", "HEAD", "POST") } ?: "GET"
         val to = m.optInt("timeout", 0).takeIf { it > 0 } ?: 20000
         c.connectTimeout = to; c.readTimeout = to
-        c.setRequestProperty("User-Agent", web.settings.userAgentString)
+        c.setRequestProperty("User-Agent", userAgent)
         m.optString("referer").takeIf { it.startsWith("https://") }?.let { c.setRequestProperty("Referer", it) }   // v3.27.1：沒 Referer 會拿到錯誤頁
         m.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> if (k.lowercase() !in setOf("host", "cookie")) c.setRequestProperty(k, h.getString(k)) } }
         android.webkit.CookieManager.getInstance().getCookie(u.toString())?.let { c.setRequestProperty("Cookie", it) }
