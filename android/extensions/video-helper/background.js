@@ -85,7 +85,7 @@ const allHosts = () => cfg.xhr.sites.flatMap(s => s.media.concat(s.page)).concat
 
 // 診斷：每種結果幾次（只記數字：2xx／4xx、不允許的原因、逾時、錯誤）
 function reply(sender, msg, why) {
-  const k = why ? 'deny:' + why : msg.error ? (msg.timeout ? 'timeout' : 'err') : 's' + String(msg.status || 0).charAt(0) + 'xx';
+  const k = why === 'toobig' ? 'toobig' : why ? 'deny:' + why : msg.error ? (msg.timeout ? 'timeout' : 'err') : 's' + String(msg.status || 0).charAt(0) + 'xx';
   stats.xhr[k] = (stats.xhr[k] || 0) + 1;
   browser.tabs.sendMessage(sender.tab.id, Object.assign({ t: 'xhr.done' }, msg), { frameId: sender.frameId }).catch(() => {});
 }
@@ -128,8 +128,10 @@ async function doXhr(m, sender) {
       ac.abort();
       return reply(sender, { id, error: '不允許：轉址到 ' + hostOf(res.url) }, 'redirect');
     }
+    // 只有真的要收內容時才看大小；HEAD 只問大小、沒有內容，大檔案也要照實回答
+    // （P2-4 實機：Pornhub 每個畫質都超過 64MB，HEAD 全被這行擋掉 → 大小未知）
     const len = Number(res.headers.get('content-length') || 0);
-    if (len > XHR.maxBytes) { ac.abort(); return reply(sender, { id, error: '檔案太大（' + len + ' bytes）' }); }
+    if (method !== 'HEAD' && len > XHR.maxBytes) { ac.abort(); return reply(sender, { id, error: '檔案太大（' + len + ' bytes）' }, 'toobig'); }
     let buf = new ArrayBuffer(0);
     if (method !== 'HEAD' && res.body) {
       const reader = res.body.getReader();
@@ -139,7 +141,7 @@ async function doXhr(m, sender) {
         const { done, value } = await reader.read();
         if (done) break;
         n += value.byteLength;
-        if (n > XHR.maxBytes) { ac.abort(); return reply(sender, { id, error: '檔案太大（超過 ' + XHR.maxBytes + ' bytes）' }); }
+        if (n > XHR.maxBytes) { ac.abort(); return reply(sender, { id, error: '檔案太大（超過 ' + XHR.maxBytes + ' bytes）' }, 'toobig'); }
         parts.push(value);
       }
       const all = new Uint8Array(n);

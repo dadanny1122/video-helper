@@ -142,6 +142,9 @@ const xhrTest = async () => {
   ok(r.denied && /host-not-allowed/.test(r.error), 'xhr：不允許的網址根本不送出、直接回錯誤');
   r = await run({ t: 'xhr', id: 3, url: 'https://ev.phncdn.com/big.mp4' }, () => Promise.resolve(new Response('x', { headers: { 'content-length': String(100 * 1024 * 1024) } })));
   ok(/太大/.test(r.error || ''), 'xhr：超過 64MB 不收');
+  r = await run({ t: 'xhr', id: 31, method: 'HEAD', url: 'https://ev.phncdn.com/big.mp4' },
+                () => Promise.resolve(new Response(null, { status: 200, headers: { 'content-length': String(400 * 1024 * 1024) } })));
+  ok(!r.error && r.status === 200 && /content-length: 419430400/.test(r.headers || ''), `xhr：HEAD 問大檔案（400MB）的大小照實回答（P2-4 實機）（${r.error || 'OK'}）`);
   r = await run({ t: 'xhr', id: 4, url: 'https://ev.phncdn.com/r' }, () => Promise.resolve({ url: 'https://evil.example/landing', status: 200, statusText: '', headers: new Headers(), body: null }));
   ok(/轉址/.test(r.error || ''), 'xhr：被轉址到別的網站 → 結果不交給網頁');
   let fb = null;
