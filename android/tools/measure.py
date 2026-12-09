@@ -51,7 +51,8 @@ def procs(pkg, with_webview):
         if len(p) < 2:
             continue
         pid, name = p[0], p[1]
-        if name.startswith(pkg) or (with_webview and WEBVIEW_PROC.search(name)):
+        # 只算「名稱等於套件名」或「套件名:子程序」；以前用 startswith 會把 .webview 算進 gecko（2026-12-09 實測）
+        if name == pkg or name.startswith(pkg + ":") or (with_webview and WEBVIEW_PROC.search(name)):
             out[pid] = name
     return out
 
@@ -86,7 +87,9 @@ def cold_start(component, url, pkg):
 
 
 def battery_uid_mah(pkg):
-    uid = re.search(r"userId=(\d+)", sh(f"dumpsys package {pkg}"))
+    # Android 17 的 dumpsys package 沒有 userId= 了 → 改用 cmd package list packages -U（2026-12-09 實測）
+    uid = re.search(rf"package:{re.escape(pkg)} uid:(\d+)", sh(f"cmd package list packages -U {pkg}")) or \
+        re.search(r"userId=(\d+)", sh(f"dumpsys package {pkg}"))
     stats = sh(f"dumpsys batterystats --charged {pkg}")
     if not uid:
         return None
@@ -137,8 +140,8 @@ def measure(name, url, seconds, interactive):
         "seconds": seconds,
         "cpu_seconds": round(cpu, 2),
         "cpu_percent_one_core": round(100 * cpu / seconds, 1),
-        "pss_kb_app": sum(v for k, v in mem.items() if k.startswith(pkg)),
-        "pss_kb_webview_procs": sum(v for k, v in mem.items() if not k.startswith(pkg)),
+        "pss_kb_app": sum(v for k, v in mem.items() if k == pkg or k.startswith(pkg + ":")),
+        "pss_kb_webview_procs": sum(v for k, v in mem.items() if not (k == pkg or k.startswith(pkg + ":"))),
         "processes": mem,
         "temp_start_c": temp0, "temp_end_c": temperature(),
         "vhmetrics": [json.loads(l.split("VHMetrics:", 1)[1]) for l in adb("logcat", "-d", "-s", "VHMetrics:I", check=False).splitlines() if "VHMetrics:" in l][-50:],
