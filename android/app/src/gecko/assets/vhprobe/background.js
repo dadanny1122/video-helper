@@ -1,7 +1,11 @@
 'use strict';
 // V-C：background 是唯一能叫原生的地方（docs/mobile/01 §7）
 const APP = 'videohelper';
-const native = msg => browser.runtime.sendNativeMessage(APP, msg).catch(e => ({ ok: false, error: String(e) }));
+// 原生回 JSON 文字；超過 5 秒沒回應也算失敗（Pixel 實測：送給不存在的 nativeApp 會一直沒回應）
+const withTimeout = p => Promise.race([p, new Promise(r => setTimeout(() => r({ ok: false, error: '5 秒沒回應（視為拒絕）' }), 5000))]);
+const parse = r => { if (typeof r === 'string') { try { return JSON.parse(r); } catch (e) { return { ok: false, error: 'bad reply' }; } } return r; };
+const nativeTo = (app, msg) => withTimeout(browser.runtime.sendNativeMessage(app, msg).then(parse, e => ({ ok: false, error: String(e) })));
+const native = msg => nativeTo(APP, msg);
 
 browser.runtime.onMessage.addListener(async (m, sender) => {
   // 只收自己的內容腳本（同一個擴充、來自分頁）
@@ -25,7 +29,7 @@ browser.runtime.onMessage.addListener(async (m, sender) => {
       out.push({ name, expect, got: !!(r && r.ok), pass: !!(r && r.ok) === expect, error: r && r.error });
     }
     // 換錯的 nativeApp 名稱
-    const wrong = await browser.runtime.sendNativeMessage('other-app', { action: 'ping' }).then(r => r, e => ({ ok: false, error: String(e) }));
+    const wrong = await nativeTo('other-app', { action: 'ping' });
     out.push({ name: '錯的 nativeApp', expect: false, got: !!(wrong && wrong.ok), pass: !(wrong && wrong.ok), error: wrong && wrong.error });
     return { ok: true, cases: out };
   }
