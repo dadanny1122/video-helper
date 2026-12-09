@@ -3,23 +3,65 @@
   "name": "VH Spike (P2-1 verification)",
   "version": "0.1.0",
   "description": "Video Helper Android P2-1: measures MAIN world timing, handshake, snapshots, background requests. Test only.",
-  "browser_specific_settings": { "gecko": { "id": "vh-spike@app" } },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "vh-spike@app"
+    }
+  },
   "permissions": [
-    "nativeMessaging", "geckoViewAddons", "storage", "tabs", "webNavigation", "webRequest", "webRequestBlocking", "scripting",
-    "https://httpbin.org/*", "https://postman-echo.com/*", "https://dadanny1122.github.io/*",
-    "*://*.pornhub.com/*", "*://*.xvideos.com/*", "http://127.0.0.1/*"
+    "nativeMessaging",
+    "geckoViewAddons",
+    "storage",
+    "tabs",
+    "webNavigation",
+    "webRequest",
+    "webRequestBlocking",
+    "scripting",
+    "https://httpbin.org/*",
+    "https://postman-echo.com/*",
+    "https://dadanny1122.github.io/*",
+    "*://*.pornhub.com/*",
+    "*://*.xvideos.com/*",
+    "http://127.0.0.1/*"
   ],
-  "background": { "scripts": ["background.js"] },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
   "content_scripts": [
     {
-      "matches": ["https://httpbin.org/*", "https://postman-echo.com/*", "https://dadanny1122.github.io/video-helper/manual/*",
-                  "*://*.pornhub.com/*", "*://*.xvideos.com/*", "http://127.0.0.1/vh-spike/*"],
-      "js": ["relay.js"], "run_at": "document_start", "all_frames": true
+      "matches": [
+        "https://httpbin.org/*",
+        "https://postman-echo.com/*",
+        "https://dadanny1122.github.io/video-helper/manual/*",
+        "*://*.pornhub.com/*",
+        "*://*.xvideos.com/*",
+        "http://127.0.0.1/vh-spike/*",
+        "https://dadanny1122.github.io/video-helper/practice/*"
+      ],
+      "js": [
+        "relay.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
     },
     {
-      "matches": ["https://httpbin.org/*", "https://postman-echo.com/*", "https://dadanny1122.github.io/video-helper/manual/*",
-                  "*://*.pornhub.com/*", "*://*.xvideos.com/*", "http://127.0.0.1/vh-spike/*"],
-      "js": ["main.js"], "run_at": "document_start", "all_frames": true, "world": "MAIN"
+      "matches": [
+        "https://httpbin.org/*",
+        "https://postman-echo.com/*",
+        "https://dadanny1122.github.io/video-helper/manual/*",
+        "*://*.pornhub.com/*",
+        "*://*.xvideos.com/*",
+        "http://127.0.0.1/vh-spike/*",
+        "https://dadanny1122.github.io/video-helper/practice/*"
+      ],
+      "js": [
+        "early.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
     }
   ]
 }

@@ -5,7 +5,7 @@
 const APP = 'videohelper';
 const MATCHES = browser.runtime.getManifest().content_scripts[0].matches;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const STATE = { api: null, snap: null, snap2: null, pages: [], net: [], v7: [], errors: [] };
+const STATE = { api: null, snap: null, snap2: null, pages: [], net: [], v7: [], errors: [], bgStart: Date.now(), snapReadyMs: null };
 
 async function report(kind, data) {
   const msg = { action: 'spike.report', kind, data };
@@ -53,7 +53,8 @@ async function registerSnap() {
   const code = `window.__VH_SNAP__ = ${JSON.stringify({ n: snapN, at: Date.now() })};`;
   try {
     if (snapReg) { await snapReg.unregister(); snapReg = null; }
-    snapReg = await browser.contentScripts.register({ matches: MATCHES, js: [{ code }], runAt: 'document_start', allFrames: true, world: 'MAIN' });
+    // 快照和 main.js 放同一筆註冊（快照在前）：桌面 Firefox 實測「動態註冊的比 manifest 的晚跑」，分開註冊會讀不到
+    snapReg = await browser.contentScripts.register({ matches: MATCHES, js: [{ code }, { file: 'main.js' }], runAt: 'document_start', allFrames: true, world: 'MAIN' });
     STATE.snap = { ok: true, n: snapN };
   } catch (e) { STATE.snap = { ok: false, n: snapN, error: String(e) }; }
 }
@@ -147,8 +148,9 @@ browser.runtime.onMessage.addListener(async (m, sender) => {
   if (m.type === 'v7') { const r = { url: m.url, rec: m.rec }; STATE.v7.push(r); report('v7', r); return { ok: true }; }
   if (m.type === 'page') {
     const r = { url: m.url, senderUrl: (sender.url || '').slice(0, 200), tabId: sender.tab.id, frameId: sender.frameId, main: m.main, relay: m.relay, pageSaw: m.pageSaw, snapNow: snapN };
+    r.msSinceBgStart = Date.now() - STATE.bgStart;
     STATE.pages.push(r);
-    report('page', r);
+    report(STATE.pages.length === 1 ? 'cold' : 'page', r);   // App 開啟後的第一頁另外標記（冷啟動）
     await registerSnap();                            // 下一次載入要看到新數字
     const host = wantsNet(sender.url || '');
     if (host) netTest(new URL(sender.url).origin, host);
@@ -160,6 +162,7 @@ browser.runtime.onMessage.addListener(async (m, sender) => {
 (async () => {
   try { await inventory(); } catch (e) { STATE.errors.push('inventory ' + e); }
   await registerSnap();
+  STATE.snapReadyMs = Date.now() - STATE.bgStart;      // background 啟動到動態腳本註冊好要多久（冷啟動第一頁會不會漏）
   await registerSnap2();
-  report('state', { snap: STATE.snap, snap2: STATE.snap2 });
+  report('state', { snap: STATE.snap, snap2: STATE.snap2, snapReadyMs: STATE.snapReadyMs });
 })();

@@ -186,6 +186,10 @@ def main():
 
     pages = r['pages']
     mains = [p.get('main') or {} for p in pages]
+    print('::group::原始紀錄（每頁 MAIN／ISOLATED）')
+    for p in pages:
+        print(json.dumps({'url': p.get('url'), 'main': p.get('main'), 'relay': p.get('relay'), 'pageSaw': p.get('pageSaw')}, ensure_ascii=False))
+    print('::endgroup::')
 
     def check(name, ok, detail):
         print(f"{'✅' if ok else '❌'} {name}：{detail}")
@@ -193,8 +197,9 @@ def main():
         if not ok:
             fails.append(name)
 
-    check('V1 MAIN 比網頁早', len(mains) >= 3 and all(m.get('scriptsBefore') == 0 and not m.get('pageMarker') for m in mains),
-          f"{[m.get('scriptsBefore') for m in mains]}")
+    check('V1 MAIN 比網頁早', len(mains) >= 3 and all(m.get('scriptsBefore') == 0 and not m.get('pageMarker') for m in mains)
+          and all((m.get('early') or {}).get('scriptsBefore') == 0 for m in mains),
+          f"動態={[m.get('scriptsBefore') for m in mains]}｜固定={[(m.get('early') or {}).get('scriptsBefore') for m in mains]}｜註冊花 {r.get('snapReadyMs')} ms")
     snaps = [((m.get('snap') or {}).get('n')) for m in mains]
     check('V2 動態快照', all(isinstance(n, int) for n in snaps) and all(b > a for a, b in zip(snaps, snaps[1:]))
           and all(m.get('snapGone') for m in mains) and all((p.get('pageSaw') or {}).get('snap') == 'undefined' for p in pages),

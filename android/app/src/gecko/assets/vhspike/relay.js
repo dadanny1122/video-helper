@@ -85,7 +85,16 @@
     };
     tick();
   };
-  // 等 MAIN 的往返測試做完（load 後 2.5 秒），最多等 12 秒
-  addEventListener('load', () => setTimeout(report, 2500), { once: true });
-  setTimeout(report, 12000);
+  // 等 MAIN 的測試做完（rec.done），最多等到 load 後 15 秒
+  const waitDone = () => {
+    let n = 0;
+    const poll = () => {
+      const m = readMain();
+      if ((m && m.done) || ++n > 50) return report();
+      setTimeout(poll, 300);
+    };
+    poll();
+  };
+  addEventListener('load', waitDone, { once: true });
+  setTimeout(report, 25000);
 })();

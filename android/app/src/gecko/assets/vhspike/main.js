@@ -1,5 +1,6 @@
 'use strict';
 // P2-1 驗證（docs/mobile/03 §9）：MAIN world（網頁本身的執行環境）這一邊
+// 由 background 動態註冊，跟設定快照放在同一筆註冊裡（快照在前）→ 驗證順序有保證
 // 只記錄數字，不改網頁行為。結果存成字串放在 window.__VH_REC_JSON__，給 relay.js（ISOLATED）讀
 (() => {
   const rec = {
@@ -12,6 +13,8 @@
     scriptsBefore: document.scripts ? document.scripts.length : -1,
     pageMarker: typeof window.__VH_PAGE_FIRST__ !== 'undefined',
   };
+  try { rec.early = window.__VH_EARLY__ ? JSON.parse(window.__VH_EARLY__) : null; } catch (e) { rec.early = { err: String(e) }; }
+  try { delete window.__VH_EARLY__; } catch (e) {}
   // V2：background 動態註冊的「設定快照」有沒有比我們早到
   try { rec.snap = window.__VH_SNAP__ ? JSON.parse(JSON.stringify(window.__VH_SNAP__)) : null; } catch (e) { rec.snapErr = String(e); }
   try { delete window.__VH_SNAP__; } catch (e) {}
@@ -52,8 +55,10 @@
   });
 
   const run = async () => {
+    rec.ranAt = Math.round(performance.now());
     rec.hsGone = !('__vhHs' in window);
     rec.hsReady = typeof send === 'function';
+    save();
     // V3＋V4b：MAIN → ISOLATED → background → 回來，64KB 二進位
     try {
       const ab = new Uint8Array(65536).map((_, i) => i & 255).buffer;
@@ -62,6 +67,7 @@
       rec.echoType = Object.prototype.toString.call(d);
       rec.echoOk = !!d && d.byteLength === 65536 && new Uint8Array(d)[300] === (300 & 255);
     } catch (e) { rec.echoErr = String(e && e.message || e); }
+    save();
     // V4b：background → MAIN 1MB（GM_xmlhttpRequest 回傳影片片段的情況）
     try {
       const t = performance.now();
@@ -71,6 +77,7 @@
       rec.bigOk = !!d && d.byteLength === 1048576 && new Uint8Array(d)[1048575] === 255;
       rec.bigMs = Math.round(performance.now() - t);
     } catch (e) { rec.bigErr = String(e && e.message || e); }
+    rec.done = true;
     save();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, { once: true });

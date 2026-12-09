@@ -29,7 +29,7 @@ object Spike {
     private const val VER1 = "resource://android/assets/vhspike-ver1/"
     private const val VER2 = "resource://android/assets/vhspike-ver2/"
 
-    private val KEEP = setOf("api", "state", "ver")    // 擴充啟動時送的，不在驗證期間也要留著
+    private val KEEP = setOf("api", "state", "ver", "cold")    // 擴充啟動時送的（含 App 開啟後第一頁），不在驗證期間也要留著
     private val reports = mutableListOf<JSONObject>()
     private val downloads = mutableListOf<JSONObject>()
     private val steps = JSONArray()
@@ -86,7 +86,7 @@ object Spike {
                 override fun run() { if (cond()) next(true) else if (now() - t0 > ms) next(false) else h.postDelayed(this, 300) }
             })
         }
-        fun pageSince(i: Int, prefix: String) = { since(i, "page").any { it.optJSONObject("data")?.optString("url")?.startsWith(prefix) == true } }
+        fun pageSince(i: Int, prefix: String) = { (since(i, "page") + since(i, "cold")).any { it.optJSONObject("data")?.optString("url")?.startsWith(prefix) == true } }
 
         // (標題, 網址, 等什麼, 最多等幾毫秒)
         data class Step(val name: String, val url: String, val cond: (Int) -> () -> Boolean, val ms: Long)
@@ -171,12 +171,19 @@ object Spike {
         sb.append("P2-1 驗證結果｜${br?.optString("name") ?: "?"} ${br?.optString("version") ?: ""}\n")
         sb.append("（✅ 通過　❌ 不通過　⚠ 沒資料／測試不成立）\n\n")
 
-        val pages = all("page").mapNotNull { it.optJSONObject("data") }
-        // V1
-        val v1 = pages.map { p -> p.optString("url").substringAfter("://").substringBefore('/') to (p.optJSONObject("main")?.optInt("scriptsBefore", -9) ?: -9) }
+        val pages = (all("page") + all("cold").filter { it.optLong("t") >= startedAt }).sortedBy { it.optLong("t") }.mapNotNull { it.optJSONObject("data") }
+        // V1：動態註冊（快照＋main.js 同一筆）和固定註冊（early.js）各自注入時網頁已經有幾個 <script>
+        fun host(p: JSONObject) = p.optString("url").substringAfter("://").substringBefore('/')
+        val v1 = pages.map { p -> Triple(host(p), p.optJSONObject("main")?.optInt("scriptsBefore", -9) ?: -9, p.optJSONObject("main")?.optJSONObject("early")?.optInt("scriptsBefore", -9) ?: -9) }
         val v1ok = v1.isNotEmpty() && v1.all { it.second == 0 }
-        sb.append("${mark(if (v1.isEmpty()) null else v1ok)} V1 MAIN 比網頁程式早：${v1.count { it.second == 0 }}/${v1.size} 頁\n")
-        v1.forEach { sb.append("    ${it.first}：注入時已有 ${it.second} 個 script\n") }
+        sb.append("${mark(if (v1.isEmpty()) null else v1ok)} V1 MAIN 比網頁程式早（動態註冊）：${v1.count { it.second == 0 }}/${v1.size} 頁；固定註冊 ${v1.count { it.third == 0 }}/${v1.size}\n")
+        v1.forEach { sb.append("    ${it.first}：動態 ${it.second}、固定 ${it.third}（-9＝沒跑）\n") }
+        // V2b：App 一開啟的第一頁，動態註冊來不來得及
+        all("cold").lastOrNull()?.optJSONObject("data")?.let { c ->
+            val m = c.optJSONObject("main")
+            val st0 = all("state").lastOrNull()?.optJSONObject("data")
+            sb.append("${mark(m != null && m.optInt("scriptsBefore", -9) == 0)} V2b App 開啟後第一頁（${host(c)}）：動態腳本${if (m == null) "沒跑到" else "有跑，注入時 ${m.optInt("scriptsBefore")} 個 script"}；擴充啟動後 ${c.optLong("msSinceBgStart")} ms 才回報；註冊花 ${st0?.opt("snapReadyMs")} ms\n")
+        }
         // V2
         val snaps = pages.map { it.optJSONObject("main")?.optJSONObject("snap")?.optInt("n", -1) ?: -1 }
         val v2ok = snaps.size >= 2 && snaps.all { it > 0 } && snaps.zipWithNext().all { (x, y) -> y > x }
