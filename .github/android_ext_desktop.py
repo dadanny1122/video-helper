@@ -51,6 +51,10 @@ class WD(S.WebDriver):
             'network.proxy.type': 1, 'network.proxy.http': '127.0.0.1', 'network.proxy.http_port': port,
             'network.proxy.no_proxies_on': '', 'network.proxy.allow_hijacking_localhost': True,
             'dom.security.https_first': False, 'dom.security.https_only_mode': False,
+            # pornhub.com 在瀏覽器內建的「一律 HTTPS」清單（HSTS preload）：關掉才會走我們的 http 假網頁；
+            # https 也指到我們的代理（不支援 CONNECT → 連不出去），保證測試不會碰到真網站
+            'network.stricttransportsecurity.preloadlist': False,
+            'network.proxy.ssl': '127.0.0.1', 'network.proxy.ssl_port': port,
         }
         caps = {'capabilities': {'alwaysMatch': {'browserName': 'firefox',
                 'moz:firefoxOptions': {'args': ['-headless'], 'prefs': prefs}}}}
