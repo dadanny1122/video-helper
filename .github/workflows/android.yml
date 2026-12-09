@@ -5,9 +5,9 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py']
   pull_request:
-    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py']
   workflow_dispatch:
 
 permissions:
@@ -18,23 +18,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # P2-1：同一份驗證擴充先在桌面 Firefox 跑一次（確認程式本身寫對；手機結果另外看 Pixel 實機）
-  spike-desktop:
+  # P2：內建擴充的自動測試（打包工具單元測試、Chromium 跑打包結果、桌面 Firefox 裝真的擴充）
+  # 桌面 Firefox 不是 GeckoView：這裡確認程式寫對；手機行為以 Pixel 實機為準
+  ext-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - name: Syntax check (spike extension)
-        run: for f in android/app/src/gecko/assets/vhspike*/*.js; do node --check "$f"; done
-      - name: P2-1 desktop Firefox reference run
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with:
+          node-version: '22'
+      - name: Syntax check
+        run: for f in android/app/src/gecko/assets/vhspike*/*.js android/extensions/*/*.js; do node --check "$f"; done
+      - name: mux.js (pinned by the userscript's @require sha256)
+        run: |
+          set -e
+          req=$(grep -m1 '@require .*mux.min.js' video-helper.user.js | awk '{print $3}')
+          url=${req%%#*}; want=${req##*sha256=}
+          curl -fsSL "$url" -o /tmp/mux.min.js
+          [ "$(sha256sum /tmp/mux.min.js | cut -d' ' -f1)" = "$want" ] || { echo "::error::mux.js 指紋不對"; exit 1; }
+      - name: Extension version lock
+        run: python3 -I android/tools/bundle_ext.py check-lock
+      - name: Packaging unit tests
+        run: python3 -I .github/android_ext_test.py /tmp/mux.min.js
+      - name: Build built-in extension
+        run: python3 -I android/tools/bundle_ext.py build --mux /tmp/mux.min.js
+      - name: Bundle test (Chromium)
+        run: |
+          npm install --no-save playwright@1.48.2
+          npx playwright install --with-deps chromium
+          node .github/android_bundle_test.js android/app/src/gecko/assets/videohelper
+      - name: Built-in extension in desktop Firefox
         run: |
           firefox --version || true
-          python3 -I .github/android_spike_desktop.py out/spike-desktop.json
+          python3 -I .github/android_ext_desktop.py android/app/src/gecko/assets/videohelper
+      - name: P2-1 spike in desktop Firefox (reference)
+        run: python3 -I .github/android_spike_desktop.py out/spike-desktop.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
-          name: p2-spike-desktop
-          path: out/
+          name: p2-ext-tests
+          path: |
+            out/
+            android/app/src/gecko/assets/videohelper/bundle.lock.json
           retention-days: 14
 
   build:
@@ -96,6 +122,10 @@ jobs:
           got=$(sha256sum "$d/mux.min.js" | cut -d' ' -f1)
           [ "$got" = "$want" ] || { echo "::error::mux.js 指紋不對 $got != $want"; exit 1; }
           echo "::notice title=mux.js::$url sha256 OK"
+      - name: Build built-in extension (gecko)
+        run: |
+          python3 -I android/tools/bundle_ext.py check-lock
+          python3 -I android/tools/bundle_ext.py build --mux android/app/src/webview/assets/mux.min.js
       - name: Build release APKs (gecko + webview)
         working-directory: android
         run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
