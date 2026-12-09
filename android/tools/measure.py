@@ -44,6 +44,12 @@ def installed(pkg):
     return f"package:{pkg}" in sh(f"pm list packages {pkg}")
 
 
+def is_own(name, pkg):
+    # 只算這個 App 自己的程序：名稱等於套件名，或「套件名:子程序」。
+    # 不能用 startswith(pkg)：WebView 版套件名「….videohelper.webview」也以 Gecko 版的開頭。
+    return name == pkg or name.startswith(pkg + ":")
+
+
 def procs(pkg, with_webview):
     out = {}
     for line in sh("ps -A -o PID,NAME").splitlines()[1:]:
@@ -51,8 +57,7 @@ def procs(pkg, with_webview):
         if len(p) < 2:
             continue
         pid, name = p[0], p[1]
-        # 只算「名稱等於套件名」或「套件名:子程序」；以前用 startswith 會把 .webview 算進 gecko（2026-12-09 實測）
-        if name == pkg or name.startswith(pkg + ":") or (with_webview and WEBVIEW_PROC.search(name)):
+        if is_own(name, pkg) or (with_webview and WEBVIEW_PROC.search(name)):
             out[pid] = name
     return out
 
@@ -86,17 +91,43 @@ def cold_start(component, url, pkg):
     return statistics.median(times) if times else None
 
 
+def app_uid(pkg):
+    # Android 17 的 dumpsys package 已經沒有 userId=，改用 list packages -U（要比對完整套件名）
+    for line in sh(f"cmd package list packages -U {pkg}").splitlines():
+        m = re.match(r"package:(\S+)\s+uid:(\d+)", line.strip())
+        if m and m.group(1) == pkg:
+            return int(m.group(2))
+    m = re.search(r"(?:userId|appId)=(\d+)", sh(f"dumpsys package {pkg}"))
+    return int(m.group(1)) if m else None
+
+
 def battery_uid_mah(pkg):
-    # Android 17 的 dumpsys package 沒有 userId= 了 → 改用 cmd package list packages -U（2026-12-09 實測）
-    uid = re.search(rf"package:{re.escape(pkg)} uid:(\d+)", sh(f"cmd package list packages -U {pkg}")) or \
-        re.search(r"userId=(\d+)", sh(f"dumpsys package {pkg}"))
-    stats = sh(f"dumpsys batterystats --charged {pkg}")
-    if not uid:
-        return None
-    u = int(uid.group(1))
-    tag = f"u0a{u - 10000}" if u >= 10000 else str(u)
-    m = re.search(rf"(?:UID|Uid) {tag}:\s*([\d.]+)", stats)
-    return float(m.group(1)) if m else None
+    """回傳 (總 mAh, 用電池時的 mAh)。
+    dumpsys batterystats 的格式（Android 17 實測）：
+      UID u0a375: 1.89 bg: 0.768
+          screen=1.12 cpu=0.664 … wifi=0.0849 wifi:bg=0.0849
+          (on battery, screen on) screen=0.872 cpu=0.653 wifi=0.0771 …
+          (not on battery, screen on) …
+    「on battery」那幾行＝dumpsys battery unplug 之後的量測期間；把不含「:」的項目加起來。"""
+    u = app_uid(pkg)
+    if u is None:
+        return None, None
+    tag = f"u0a{u % 100000 - 10000}" if u % 100000 >= 10000 else str(u)
+    lines = sh(f"dumpsys batterystats --charged {pkg}").splitlines()
+    total, on_batt = None, None
+    for i, line in enumerate(lines):
+        m = re.match(rf"\s*UID {tag}:\s*([\d.]+)", line)
+        if not m:
+            continue
+        total = float(m.group(1))
+        for sub in lines[i + 1:]:
+            if re.match(r"\s*UID ", sub) or not sub.startswith("    "):
+                break
+            if re.match(r"\s*\(on battery", sub):
+                parts = re.findall(r"(\S+?)=([\d.]+)", sub.split(")", 1)[1])
+                on_batt = round((on_batt or 0) + sum(float(v) for k, v in parts if ":" not in k), 4)
+        break
+    return total, on_batt
 
 
 def temperature():
@@ -134,14 +165,14 @@ def measure(name, url, seconds, interactive):
     ps2 = procs(pkg, with_wv)
     cpu = sum(max(0, cpu_ticks(pid) - t0.get(pid, 0)) for pid in ps2) / 100.0   # Linux 一般 100 ticks/秒
     mem = {ps2[pid]: pss_kb(pid) for pid in ps2}
-    r["mah"] = battery_uid_mah(pkg)
+    r["mah"], r["mah_on_battery"] = battery_uid_mah(pkg)
     sh("dumpsys battery reset")
     r.update({
         "seconds": seconds,
         "cpu_seconds": round(cpu, 2),
         "cpu_percent_one_core": round(100 * cpu / seconds, 1),
-        "pss_kb_app": sum(v for k, v in mem.items() if k == pkg or k.startswith(pkg + ":")),
-        "pss_kb_webview_procs": sum(v for k, v in mem.items() if not (k == pkg or k.startswith(pkg + ":"))),
+        "pss_kb_app": sum(v for k, v in mem.items() if k.startswith(pkg)),
+        "pss_kb_webview_procs": sum(v for k, v in mem.items() if not k.startswith(pkg)),
         "processes": mem,
         "temp_start_c": temp0, "temp_end_c": temperature(),
         "vhmetrics": [json.loads(l.split("VHMetrics:", 1)[1]) for l in adb("logcat", "-d", "-s", "VHMetrics:I", check=False).splitlines() if "VHMetrics:" in l][-50:],
@@ -171,9 +202,9 @@ def main():
     fn = time.strftime("measure-%Y%m%d-%H%M%S.json")
     with open(fn, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
-    print(f"\n| App | APK MB | 冷啟動 ms | PSS MB（App＋WebView） | CPU 秒 | mAh |\n|---|---|---|---|---|---|")
+    print(f"\n| App | APK MB | 冷啟動 ms | PSS MB（App＋WebView） | CPU 秒 | mAh（總／用電池時） |\n|---|---|---|---|---|---|")
     for r in res:
-        print(f"| {r['app']} | {r['apk_bytes'] / 1048576:.1f} | {r['cold_start_ms_median']} | {r['pss_kb_app'] / 1024:.0f}＋{r['pss_kb_webview_procs'] / 1024:.0f} | {r['cpu_seconds']} | {r['mah']} |")
+        print(f"| {r['app']} | {r['apk_bytes'] / 1048576:.1f} | {r['cold_start_ms_median']} | {r['pss_kb_app'] / 1024:.0f}＋{r['pss_kb_webview_procs'] / 1024:.0f} | {r['cpu_seconds']} | {r['mah']}／{r['mah_on_battery']} |")
     print(f"\n已存：{fn}（把這個檔的內容貼給 Claude 就好）")
 
 
