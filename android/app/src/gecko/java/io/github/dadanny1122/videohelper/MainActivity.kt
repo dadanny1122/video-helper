@@ -54,6 +54,10 @@ class MainActivity : Activity() {
         ctl.ensureBuiltIn(PROBE_URI, PROBE_ID).accept({ ext ->
             ext?.let { it.setMessageDelegate(NativeBridge.delegate(this), NativeBridge.APP); wire(it) }
         }, { e -> toast("vh-probe 安裝失敗：$e") })
+        // P2-1 技術驗證擴充（只量測，不改產品功能；P2 做完拿掉）
+        ctl.ensureBuiltIn(Spike.URI, Spike.ID).accept({ ext ->
+            ext?.let { it.setMessageDelegate(Spike.delegate(), NativeBridge.APP); wire(it) }
+        }, { e -> toast("vh-spike 安裝失敗：$e") })
 
         newTab(intent?.dataString ?: Shell.HOME)
     }
@@ -127,6 +131,7 @@ class MainActivity : Activity() {
 
     /** 網頁或擴充（例如 Violentmonkey 的 GM_download 退回下載連結）觸發的下載 → 存到「下載」 */
     private fun saveDownload(r: WebResponse) {
+        if (Spike.onDownload(r, io)) return   // P2-1 V6：驗證中的 blob 下載只數大小、不存檔
         val name = (r.headers["Content-Disposition"]?.substringAfter("filename=", "")?.trim('"', ' ', ';')
             ?.takeIf { it.isNotEmpty() } ?: r.uri.substringAfterLast('/').substringBefore('?').ifEmpty { "download.bin" })
             .replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
@@ -165,6 +170,13 @@ class MainActivity : Activity() {
             menu.add("安裝 Video Helper 腳本").setOnMenuItemClickListener { current?.loadUri(USERSCRIPT); true }
             menu.add("V-C 隔離測試頁").setOnMenuItemClickListener { current?.loadUri(ISOLATION_PAGE); true }
             menu.add("原生紀錄（V-C）").setOnMenuItemClickListener { showLog(); true }
+            menu.add("P2 驗證：開始（約 3 分鐘）").setOnMenuItemClickListener {
+                Spike.run(this@MainActivity, runtime(this@MainActivity).webExtensionController, { u -> current?.loadUri(u) }, ::toast) {
+                    runOnUiThread { Spike.show(this@MainActivity, io, ::toast) }
+                }
+                true
+            }
+            menu.add("P2 驗證結果").setOnMenuItemClickListener { Spike.show(this@MainActivity, io, ::toast); true }
             show()
         }
     }

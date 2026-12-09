@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "VH Spike version test",
+  "version": "2.0.0",
+  "description": "Video Helper Android P2-1 V5: ensureBuiltIn upgrade/downgrade and storage. Test only.",
+  "browser_specific_settings": { "gecko": { "id": "vh-spike-ver@app" } },
+  "permissions": ["nativeMessaging", "geckoViewAddons", "storage"],
+  "background": { "scripts": ["background.js"] }
+}
