@@ -23,6 +23,25 @@ const __VH_SNAP = (() => {
 })();
 const __vhStore = (__VH_SNAP.v && typeof __VH_SNAP.v === 'object') ? __VH_SNAP.v : {};
 
+// 同一頁只跑一份：background 換快照時「新的先註冊、舊的再拿掉」，剛好在那一瞬間開始載入的網頁會被放進兩份。
+// P2-4 實機（Pornhub，www 轉到 cn 的同時腳本在存設定）：第二份握不到手 → 沒有 GM_xmlhttpRequest → 大小未知。
+// 第一份在 window 留一個拿不掉的記號；後面的看到就不跑（快照上面已經先刪掉了，不會留給網頁）。
+// 記號只能是我們放的：網頁的程式一定比 document_start 的我們晚跑。萬一設不上去，照樣跑（不能讓腳本永遠起不來）。
+let __vhDupSeen = 0;
+const __vhFirst = (() => {
+  const MARK = '__videoHelperBundle';
+  try {
+    const prev = Object.getOwnPropertyDescriptor(window, MARK);
+    if (prev && typeof prev.value === 'function') { try { prev.value(); } catch (e) {} return false; }
+    if (prev) return true;
+    Object.defineProperty(window, MARK, {
+      value: () => { if (++__vhDupSeen <= 5) __vhPost({ t: 'stat', dup: 1 }); },   // 告訴 background 有幾份被擋下（診斷）
+      configurable: false, enumerable: false, writable: false,
+    });
+  } catch (e) {}
+  return true;
+})();
+
 // 跟 relay（ISOLATED）握手：relay 先跑、留了函式 __videoHelperHs；我們帶密語證明自己是相容層
 const __vhMenu = [];
 const __vhXhr = new Map();                        // id → 腳本給的 GM_xmlhttpRequest 參數（onload 等）
@@ -37,6 +56,7 @@ const __vhRecv = msg => {
   } catch (e) {}
 };
 const __vhSend = (() => {
+  if (!__vhFirst) return null;                      // 重複的那份不握手（握手函式第一份已經拿走了）
   try {
     const hs = window.__videoHelperHs;
     try { delete window.__videoHelperHs; } catch (e) {}
@@ -51,6 +71,7 @@ const __vhPost = o => { try { if (__vhSend) __vhSend(__vhStringify(o)); } catch 
 
 // 只在腳本宣告的網站跑：@match 的網域，或 @include 的正規表示式（擴充註冊時已先篩過，這裡再核對一次）
 const __vhRun = (() => {
+  if (!__vhFirst) return false;
   try {
     const h = location.hostname;
     if (__VH_CFG__.hosts.some(d => h === d || h.endsWith('.' + d))) return true;

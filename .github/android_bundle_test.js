@@ -163,7 +163,8 @@ const relayTest = async () => {
     exportFunction: f => f, cloneInto: x => x,
     document: { addEventListener() {} },
     browser: { runtime: { sendMessage: m => { sent.push(m); return Promise.resolve(m.t === 'hs' ? { key: KEY } : { ok: true }); },
-                          onMessage: { addListener() {} } } } };
+                          onMessage: { addListener(f) { rs.listener = f; } } } } };
+  rs.location = { hostname: 'www.pornhub.com' };
   rs.window = { wrappedJSObject: page, top: null };
   rs.window.top = rs.window;
   vm.runInNewContext(fs.readFileSync(path.join(dir, 'relay.js'), 'utf8'), rs);
@@ -178,6 +179,10 @@ const relayTest = async () => {
   await new Promise(r => setTimeout(r, 20));
   ok(sent.some(m => m.t === 'hs') && sent.filter(m => m.t === 'menu').length === 1, 'relay：驗證通過後才轉送，而且只轉送文字訊息');
   ok(page.__videoHelperHs === undefined || page.__videoHelperHs(() => {}, KEY) === null, 'relay：只能握一次');
+  send(JSON.stringify({ t: 'stat', dup: 1 }));
+  const d = await rs.listener({ t: 'diag?' });
+  ok(d && d.host === 'www.pornhub.com' && d.verified && d.posts.menu === 1 && d.posts.stat === 1,
+     `relay：background 問狀態 → 回「相容層送了幾則」（${JSON.stringify(d && d.posts)}）`);
 };
 
 const PAGE = `<!doctype html><html><head><title>原本的標題</title><script>
@@ -278,6 +283,29 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [ { format: 'mp
     ok(/240p/.test(panel), '擴充回的結果交給腳本 → 下載面板列出 240p');
     ok(seenXhr.some(m => m.method === 'HEAD') && /MB/.test(panel), `檔案大小（HEAD）也拿得到（${(panel.match(/[\d.]+ ?MB/) || [''])[0]}）`);
   }
+
+  // P2-4 實機修正：同一頁被注入兩份（換快照的瞬間新舊註冊重疊）→ 只能跑一份，而且第一份的通道照常能用
+  const page2 = await (await browser.newContext()).newPage();
+  await page2.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
+  const twice = fakeRelay + '\n' + snap + '\n' + bundle + '\n' + snap + '\n' + bundle;
+  await page2.addInitScript({ content: twice });
+  page2.on('pageerror', e => errors.push('雙份：' + String(e)));
+  await page2.goto('https://www.pornhub.com/view_video.php?viewkey=test');
+  await page2.waitForTimeout(1500);
+  const dup = await page2.evaluate(() => ({ ui: document.querySelectorAll('.vh-ui').length, snap: typeof window.__VH_SNAP__,
+    msgs: window.__msgs.map(m => JSON.parse(m)) }));
+  ok(dup.ui === ph.ui, `注入兩份也只跑一份（介面元素 ${dup.ui} 個，單份是 ${ph.ui} 個）`);
+  ok(dup.snap === 'undefined', '注入兩份：第二份的快照（含密語）也拿掉了');
+  ok(dup.msgs.some(m => m.t === 'stat' && m.dup === 1) && dup.msgs.filter(m => m.t === 'menu').length >= 1,
+     '注入兩份：第一份的通道照常能用，並回報擋下了 1 份');
+  // 先兩份快照、再兩份腳本的順序也一樣
+  const page3 = await (await browser.newContext()).newPage();
+  await page3.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
+  await page3.addInitScript({ content: fakeRelay + '\n' + snap + '\n' + snap + '\n' + bundle + '\n' + bundle });
+  await page3.goto('https://www.pornhub.com/view_video.php?viewkey=test');
+  await page3.waitForTimeout(1500);
+  const dup3 = await page3.evaluate(() => ({ ui: document.querySelectorAll('.vh-ui').length, snap: typeof window.__VH_SNAP__ }));
+  ok(dup3.ui === ph.ui && dup3.snap === 'undefined', `快照、快照、腳本、腳本的順序：也只跑一份（${dup3.ui} 個）`);
 
   const cn = await visit('https://cn.pornhub.com/');
   ok(cn.ui > 0, 'cn.pornhub.com（台灣會被轉到這裡）也有跑');

@@ -83,7 +83,10 @@ function xhrPolicy(m, senderUrl) {
 }
 const allHosts = () => cfg.xhr.sites.flatMap(s => s.media.concat(s.page)).concat(cfg.xhr.feedback ? [cfg.xhr.feedback.host] : []);
 
-function reply(sender, msg) {
+// 診斷：每種結果幾次（只記數字：2xx／4xx、不允許的原因、逾時、錯誤）
+function reply(sender, msg, why) {
+  const k = why ? 'deny:' + why : msg.error ? (msg.timeout ? 'timeout' : 'err') : 's' + String(msg.status || 0).charAt(0) + 'xx';
+  stats.xhr[k] = (stats.xhr[k] || 0) + 1;
   browser.tabs.sendMessage(sender.tab.id, Object.assign({ t: 'xhr.done' }, msg), { frameId: sender.frameId }).catch(() => {});
 }
 
@@ -92,7 +95,7 @@ async function doXhr(m, sender) {
   const id = Number(m.id);
   if (!Number.isInteger(id) || id <= 0) return;
   const why = xhrPolicy(m, sender.url);
-  if (why) { stats.xhrDenied = (stats.xhrDenied || 0) + 1; return reply(sender, { id, error: '不允許：' + why, denied: true }); }
+  if (why) return reply(sender, { id, error: '不允許：' + why, denied: true }, why);
   const mine = [...xhrInflight.keys()].filter(k => k.startsWith(tab + ':')).length;
   if (mine >= XHR.perTab) return reply(sender, { id, error: '同時太多請求' });
   const u = new URL(String(m.url));
@@ -123,7 +126,7 @@ async function doXhr(m, sender) {
     // 轉址到別的網站 → 結果不交給網頁
     if (res.url && res.url !== u.href && xhrPolicy({ url: res.url, method: method === 'HEAD' ? 'HEAD' : 'GET' }, sender.url) && !feedback) {
       ac.abort();
-      return reply(sender, { id, error: '不允許：轉址到 ' + hostOf(res.url) });
+      return reply(sender, { id, error: '不允許：轉址到 ' + hostOf(res.url) }, 'redirect');
     }
     const len = Number(res.headers.get('content-length') || 0);
     if (len > XHR.maxBytes) { ac.abort(); return reply(sender, { id, error: '檔案太大（' + len + ' bytes）' }); }
@@ -158,6 +161,7 @@ async function doXhr(m, sender) {
 // 只處理「自己 background 發的請求」（tabId -1、來自自己的擴充網址）：拿掉內部記號、填 Referer
 const ownRequest = d => d.tabId === -1 && String(d.originUrl || d.documentUrl || '').startsWith(browser.runtime.getURL(''));
 function onSendHeaders(d) {
+  stats.wr++;
   if (!ownRequest(d)) return {};
   const hs = d.requestHeaders || [];
   let ref = refByRequest.get(d.requestId);
@@ -176,11 +180,13 @@ function onSendHeaders(d) {
   return { requestHeaders: hs };
 }
 const forgetRequest = d => { refByRequest.delete(d.requestId); };
+// tabId: -1＝只看「不屬於任何分頁」的請求（就是自己 background 發的）；網頁自己的請求（圖片、影片片段）完全不經過這裡，
+// 不會因為擴充變慢（P2-4 實機：Pornhub 頁面要 1～2 分鐘才載完，先排除這個可能）
 function installWebRequest() {
-  const urls = allHosts().map(h => '*://*.' + h + '/*');
-  browser.webRequest.onBeforeSendHeaders.addListener(onSendHeaders, { urls }, ['blocking', 'requestHeaders']);
-  browser.webRequest.onCompleted.addListener(forgetRequest, { urls });
-  browser.webRequest.onErrorOccurred.addListener(forgetRequest, { urls });
+  const filter = { urls: allHosts().map(h => '*://*.' + h + '/*'), tabId: -1 };
+  browser.webRequest.onBeforeSendHeaders.addListener(onSendHeaders, filter, ['blocking', 'requestHeaders']);
+  browser.webRequest.onCompleted.addListener(forgetRequest, filter);
+  browser.webRequest.onErrorOccurred.addListener(forgetRequest, filter);
 }
 
 // ---- 誰送來的：只收自己的內容腳本、而且是腳本宣告的網站 ----
@@ -202,7 +208,7 @@ const stripHash = u => String(u || '').split('#')[0];
 const normUrl = u => { try { const x = new URL(u); return x.origin + x.pathname.replace(/\/+$/, '') + x.search; } catch (e) { return stripHash(u); } };
 
 // 診斷（P2-3 實機：選單訊息完全沒到 background）：收到幾則、為什麼被拒、relay 自己的狀態；只記數字和網域
-const stats = { rx: {}, rej: {}, lastRej: null, relay: null };
+const stats = { rx: {}, rej: {}, lastRej: null, relay: null, xhr: {}, dup: 0, wr: 0 };
 const hostOf = u => { try { return new URL(u).hostname; } catch (e) { return String(u || '').slice(0, 40); } };
 function reject(why, m, sender) {
   stats.rej[why] = (stats.rej[why] || 0) + 1;
@@ -220,6 +226,7 @@ async function onContent(m, sender) {
   const top = sender.frameId === 0;
   if (m.t === 'diag') { if (top) stats.relay = { tab, host: hostOf(sender.url), ...(m.d || {}) }; return { ok: true }; }
   if (m.t === 'hs') { hsReq.set(tab, (hsReq.get(tab) || 0) + 1); return { key: HS_KEY }; }   // relay 驗證握手用（relay 是擴充自己的程式）
+  if (m.t === 'stat') { if (top && Number.isInteger(m.dup) && m.dup > 0 && m.dup < 100) stats.dup += m.dup; return { ok: true }; }
   if (m.t === 'reset') { if (top) menus.delete(tab); return { ok: true }; }
   if (m.t === 'set') {
     if (typeof m.k !== 'string' || !m.k || m.k.length > LIMITS.key || SECRET_KEYS.includes(m.k)) return { ok: false };
@@ -286,12 +293,17 @@ async function onPort(m) {
       let p;
       try { p = await pickTab(m.url); } catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
       const e = p.tab != null ? menus.get(p.tab) : null;
+      if (p.tab != null) {                         // 問那一頁的 relay 現在的狀態（最多等 300ms，問不到就用載入時記的）
+        const d = await Promise.race([browser.tabs.sendMessage(p.tab, { t: 'diag?' }, { frameId: 0 }).catch(() => null), sleep(300).then(() => null)]);
+        if (d && typeof d === 'object') stats.relay = Object.assign({ tab: p.tab, fresh: true }, d);
+      }
       console.log('[VHPort] bg tx', m.req, 'names=' + (e ? e.names.length : 0), p.how, 'menus=' + menus.size);
       // GeckoView 傳給 App 的訊息只能是簡單的形狀（P2-3 實機：陣列裡放陣列 → 整則被丟掉「Invalid event data property」）
       // → 診斷資料一律先轉成一段文字
       port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how, ms: Date.now() - t0,
                          dbg: JSON.stringify({ active: p.active, menuTabs: [...menus.keys()], hs: Object.fromEntries(hsReq),
-                                               rx: stats.rx, rej: stats.rej, lastRej: stats.lastRej, relay: stats.relay, portRx: stats.portRx }) });
+                                               rx: stats.rx, rej: stats.rej, lastRej: stats.lastRej, relay: stats.relay, portRx: stats.portRx,
+                                               xhr: stats.xhr, dup: stats.dup, wr: stats.wr }) });
     } else if (m.type === 'menu.invoke') {
       const e = menus.get(m.tabId);
       if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {
