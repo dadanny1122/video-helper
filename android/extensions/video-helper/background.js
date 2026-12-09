@@ -123,32 +123,36 @@ browser.tabs.onRemoved.addListener(tab => { menus.delete(tab); clipTimes.delete(
 
 // ---- 跟 App 的長連線：App 要選單、使用者點了選單 ----
 let port = null, portTries = 0;
-// 找「App 現在畫面上那個分頁」：先看瀏覽器說哪個是目前分頁；不行就比網址；再不行就用最近一次註冊選單的分頁
+// 找「App 現在畫面上那個分頁」：先比 App 給的網址（GeckoView 真正載入的網址，不用等）；
+// 再問瀏覽器哪個是目前分頁（P2-3 實機：這個查詢在手機上有時很慢，最多等 800ms）；最後用最近註冊選單的分頁
 async function pickTab(url) {
-  let active = null;
-  try {
-    const tabs = await browser.tabs.query({ active: true });
-    active = tabs.map(t => t.id);
-    for (const t of tabs) if (menus.has(t.id)) return { tab: t.id, how: 'active', active };
-  } catch (e) {}
   const want = normUrl(url);
   let best = null;
   for (const [id, e] of menus) if (e.url === want && (best == null || e.at > menus.get(best).at)) best = id;
-  if (best != null) return { tab: best, how: 'url', active };
+  if (best != null) return { tab: best, how: 'url', active: null };
+  let active = null;
+  try {
+    const tabs = await Promise.race([browser.tabs.query({ active: true }), sleep(800).then(() => null)]);
+    if (tabs) {
+      active = tabs.map(t => t.id);
+      for (const t of tabs) if (menus.has(t.id)) return { tab: t.id, how: 'active', active };
+    } else active = 'timeout';
+  } catch (e) { active = 'error'; }
   for (const [id, e] of menus) if (Date.now() - e.at < 600000 && (best == null || e.at > menus.get(best).at)) best = id;
   return { tab: best, how: best != null ? 'recent' : 'none', active };
 }
 async function onPort(m) {
+  stats.portRx = (stats.portRx || 0) + 1;          // 診斷：App 透過長連線送來幾則
   if (!m || typeof m !== 'object' || !port) return;
   try {
     if (m.type === 'menu.get') {
+      const t0 = Date.now();
       let p;
-      try { p = await Promise.race([pickTab(m.url), sleep(800).then(() => ({ tab: null, how: 'timeout', active: null }))]); }
-      catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
+      try { p = await pickTab(m.url); } catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
       const e = p.tab != null ? menus.get(p.tab) : null;
-      port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how,
+      port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how, ms: Date.now() - t0,
                          dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()], rx: stats.rx, rej: stats.rej,
-                                lastRej: stats.lastRej, relay: stats.relay } });
+                                lastRej: stats.lastRej, relay: stats.relay, portRx: stats.portRx } });
     } else if (m.type === 'menu.invoke') {
       const e = menus.get(m.tabId);
       if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Video Helper (Android built-in)",
-  "version": "0.2.3",
+  "version": "0.2.5",
   "description": "Video Helper Android: runs the Video Helper userscript in the page world with a GM compatibility layer. Built into the app; host permissions and content-script matches are filled from the userscript's @match at build time.",
   "browser_specific_settings": {
     "gecko": {

@@ -47,6 +47,7 @@ object VhReady {
 object VhPort {
     private var port: WebExtension.Port? = null
     private val pending = mutableMapOf<Int, (Int, List<String>, String) -> Unit>()
+    private val sentAt = mutableMapOf<Int, Long>()      // 每個請求什麼時候送出（量回覆花多久、晚到多久）
     private var seq = 0
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -59,12 +60,20 @@ object VhPort {
             override fun onPortMessage(message: Any, port: WebExtension.Port) {
                 val m = message as? JSONObject ?: return
                 if (m.optString("type") != "menu.list") return
-                val cb = synchronized(this@VhPort) { pending.remove(m.optInt("req", -1)) } ?: return
+                val req = m.optInt("req", -1)
+                val took = synchronized(this@VhPort) { sentAt.remove(req) }?.let { System.currentTimeMillis() - it }
+                val cb = synchronized(this@VhPort) { pending.remove(req) }
+                if (cb == null) {
+                    // 已經逾時才回來：記下晚了多久（P2-3 實機查「沒回應」的原因）
+                    main.post { NativeBridge.note("腳本選單回覆晚到（${took ?: "?"} ms，background 自己花 ${m.optLong("ms")} ms）") }
+                    return
+                }
                 val arr = m.optJSONArray("names")
                 val names = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.opt(it) as? String }.take(50).map { it.take(120) }
                 val tab = m.optInt("tabId", -1)
                 // 怎麼找到分頁的（active／url／recent／none）＋診斷資料：找不到時寫進原生紀錄，方便查原因
-                val how = m.optString("how").take(20) + (m.optJSONObject("dbg")?.let { " " + it.toString().take(900) } ?: "")
+                val how = m.optString("how").take(20) + "、來回 ${took ?: "?"} ms（background ${m.optLong("ms")} ms）" +
+                    (m.optJSONObject("dbg")?.let { " " + it.toString().take(900) } ?: "")
                 main.post { cb(tab, names, how) }
             }
             override fun onDisconnect(port: WebExtension.Port) { if (this@VhPort.port === port) this@VhPort.port = null }
@@ -74,13 +83,13 @@ object VhPort {
 
     val connected get() = port != null
 
-    /** 問 background 目前分頁的腳本選單；1.5 秒沒回就當沒有（cb 收到 tabId=-1） */
+    /** 問 background 目前分頁的腳本選單；5 秒沒回就當沒有（cb 收到 tabId=-1）；晚到的回覆也會記下來 */
     fun requestMenu(url: String, cb: (Int, List<String>, String) -> Unit) {
         val p = port ?: return cb(-1, emptyList(), "沒有長連線")
         val id = synchronized(this) { ++seq }
-        synchronized(this) { pending[id] = cb }
+        synchronized(this) { pending[id] = cb; sentAt[id] = System.currentTimeMillis() }
         p.postMessage(JSONObject().put("type", "menu.get").put("url", url.take(2048)).put("req", id))
-        main.postDelayed({ synchronized(this) { pending.remove(id) }?.invoke(-1, emptyList(), "1.5 秒沒回應") }, 1500)
+        main.postDelayed({ synchronized(this) { pending.remove(id) }?.invoke(-1, emptyList(), "5 秒沒回應") }, 5000)
     }
 
     fun invoke(tabId: Int, index: Int) {
