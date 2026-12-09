@@ -55,9 +55,11 @@ object VhPort {
         val s = p.sender
         if (s.webExtension.id != BuiltIns.VIDEO_HELPER.id || !s.webExtension.isBuiltIn ||
             s.environmentType != WebExtension.MessageSender.ENV_TYPE_EXTENSION) return false
+        android.util.Log.i("VHPort", "app accept port (replacing=${port != null})")
         port = p
         p.setDelegate(object : WebExtension.PortDelegate {
             override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                android.util.Log.i("VHPort", "app rx ${message.javaClass.simpleName} ${message.toString().take(160)}")
                 val m = message as? JSONObject ?: return
                 if (m.optString("type") != "menu.list") return
                 val req = m.optInt("req", -1)
@@ -76,7 +78,11 @@ object VhPort {
                     (m.optJSONObject("dbg")?.let { " " + it.toString().take(900) } ?: "")
                 main.post { cb(tab, names, how) }
             }
-            override fun onDisconnect(port: WebExtension.Port) { if (this@VhPort.port === port) this@VhPort.port = null }
+            override fun onDisconnect(port: WebExtension.Port) {
+                android.util.Log.w("VHPort", "app port disconnected (current=${this@VhPort.port === port})")
+                main.post { NativeBridge.note("長連線斷了（background 會自己重連）") }
+                if (this@VhPort.port === port) this@VhPort.port = null
+            }
         })
         return true
     }
@@ -88,6 +94,7 @@ object VhPort {
         val p = port ?: return cb(-1, emptyList(), "沒有長連線")
         val id = synchronized(this) { ++seq }
         synchronized(this) { pending[id] = cb; sentAt[id] = System.currentTimeMillis() }
+        android.util.Log.i("VHPort", "app tx menu.get req=$id")
         p.postMessage(JSONObject().put("type", "menu.get").put("url", url.take(2048)).put("req", id))
         main.postDelayed({ synchronized(this) { pending.remove(id) }?.invoke(-1, emptyList(), "5 秒沒回應") }, 5000)
     }

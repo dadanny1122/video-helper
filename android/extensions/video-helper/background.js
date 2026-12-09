@@ -143,6 +143,7 @@ async function pickTab(url) {
 }
 async function onPort(m) {
   stats.portRx = (stats.portRx || 0) + 1;          // 診斷：App 透過長連線送來幾則
+  console.log('[VHPort] bg rx', m && m.type, m && m.req, 'port=' + !!port);   // 手機上看 adb logcat（GeckoConsole）
   if (!m || typeof m !== 'object' || !port) return;
   try {
     if (m.type === 'menu.get') {
@@ -150,6 +151,7 @@ async function onPort(m) {
       let p;
       try { p = await pickTab(m.url); } catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
       const e = p.tab != null ? menus.get(p.tab) : null;
+      console.log('[VHPort] bg tx', m.req, 'names=' + (e ? e.names.length : 0), p.how, 'menus=' + menus.size);
       port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how, ms: Date.now() - t0,
                          dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()], rx: stats.rx, rej: stats.rej,
                                 lastRej: stats.lastRej, relay: stats.relay, portRx: stats.portRx } });
@@ -160,20 +162,28 @@ async function onPort(m) {
       }
     }
   } catch (e) {
+    console.error('[VHPort] bg error', String(e));
     // 一定要回：App 那邊才不會只看到「1.5 秒沒回應」
     try { if (m.type === 'menu.get') port.postMessage({ type: 'menu.list', req: m.req, tabId: -1, names: [], how: 'error:' + String(e).slice(0, 120) }); } catch (e2) {}
   }
 }
 function connect() {
   try {
-    port = browser.runtime.connectNative(APP);
-    port.onMessage.addListener(onPort);
-    port.onDisconnect.addListener(() => {
-      port = null;
+    const p = browser.runtime.connectNative(APP);
+    port = p;
+    p.onMessage.addListener(onPort);
+    p.onDisconnect.addListener(() => {
+      console.warn('[VHPort] bg disconnected', p.error ? String(p.error.message || p.error) : '');
+      if (port === p) port = null;
       setTimeout(connect, ++portTries < 5 ? 2000 : 30000);
     });
-    port.postMessage({ type: 'hello', version: browser.runtime.getManifest().version });
-  } catch (e) { port = null; }
+    p.postMessage({ type: 'hello', version: browser.runtime.getManifest().version });
+    console.log('[VHPort] bg connected');
+  } catch (e) {
+    console.error('[VHPort] bg connect failed', String(e));
+    port = null;
+    setTimeout(connect, ++portTries < 5 ? 2000 : 30000);   // 連不上也要再試（以前這裡沒有重試）
+  }
 }
 
 (async () => {
