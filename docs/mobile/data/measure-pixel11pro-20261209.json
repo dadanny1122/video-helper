@@ -1,0 +1,118 @@
+{
+ "device": {
+  "model": "Pixel 11 Pro",
+  "android": "17",
+  "webview": "158.0.8127.92",
+  "url": "https://dadanny1122.github.io/video-helper/practice/",
+  "time": "2026-12-09 14:21:57"
+ },
+ "results": [
+  {
+   "app": "gecko",
+   "package": "io.github.dadanny1122.videohelper",
+   "apk_bytes": 94062651,
+   "cold_start_ms_median": 118,
+   "mah": 0.634,
+   "mah_on_battery": 0.633,
+   "seconds": 60,
+   "cpu_seconds": 97.88,
+   "cpu_percent_one_core": 163.1,
+   "pss_kb_app": 961808,
+   "pss_kb_webview_procs": 0,
+   "processes": {
+    "io.github.dadanny1122.videohelper": 223131,
+    "io.github.dadanny1122.videohelper:crashhelper_disable_art_image_": 9280,
+    "io.github.dadanny1122.videohelper:gpu_disable_art_image_": 315600,
+    "io.github.dadanny1122.videohelper:sandboxed_tab_disable_art_image_38": 55379,
+    "io.github.dadanny1122.videohelper:sandboxed_tab_disable_art_image_23": 272254,
+    "io.github.dadanny1122.videohelper:sandboxed_tab_disable_art_image_6": 48706,
+    "io.github.dadanny1122.videohelper:utility_disable_art_image_": 21128,
+    "io.github.dadanny1122.videohelper:media": 16330
+   },
+   "temp_start_c": 34.9,
+   "temp_end_c": 34.9,
+   "vhmetrics": []
+  },
+  {
+   "app": "webview",
+   "package": "io.github.dadanny1122.videohelper.webview",
+   "apk_bytes": 171399,
+   "cold_start_ms_median": 152,
+   "mah": 0.51,
+   "mah_on_battery": 0.5091,
+   "seconds": 60,
+   "cpu_seconds": 56.47,
+   "cpu_percent_one_core": 94.1,
+   "pss_kb_app": 165655,
+   "pss_kb_webview_procs": 11820,
+   "processes": {
+    "webview_zygote": 3546,
+    "com.android.chrome:sandboxed_process0:org.chromium.content.app.NativeOnlySandboxedProcessService0:15": 0,
+    "com.google.android.webview:webview_service": 8274,
+    "io.github.dadanny1122.videohelper.webview": 165655,
+    "com.android.chrome:sandboxed_process0:org.chromium.content.app.NativeOnlySandboxedProcessService0:7": 0,
+    "com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0": 0,
+    "com.android.chrome:sandboxed_process0:org.chromium.content.app.NativeOnlySandboxedProcessService0:13": 0,
+    "com.android.chrome:sandboxed_process0:org.chromium.content.app.NativeOnlySandboxedProcessService0:5": 0
+   },
+   "temp_start_c": 34.9,
+   "temp_end_c": 35.2,
+   "vhmetrics": [
+    {
+     "document_start": true,
+     "ad_domains": 22,
+     "origins": 57,
+     "kind": "webview_features",
+     "t": 1796797494346,
+     "engine": "webview"
+    },
+    {
+     "bytes": 290542,
+     "kind": "inject",
+     "t": 1796797494350,
+     "engine": "webview"
+    },
+    {
+     "document_start": true,
+     "ad_domains": 22,
+     "origins": 57,
+     "kind": "webview_features",
+     "t": 1796797500289,
+     "engine": "webview"
+    },
+    {
+     "bytes": 290542,
+     "kind": "inject",
+     "t": 1796797500293,
+     "engine": "webview"
+    }
+   ]
+  },
+  {
+   "app": "firefox",
+   "package": "org.mozilla.firefox",
+   "apk_bytes": 277469821,
+   "cold_start_ms_median": 339,
+   "mah": 0.732,
+   "mah_on_battery": 0.7312,
+   "seconds": 60,
+   "cpu_seconds": 103.41,
+   "cpu_percent_one_core": 172.3,
+   "pss_kb_app": 873207,
+   "pss_kb_webview_procs": 0,
+   "processes": {
+    "org.mozilla.firefox": 225739,
+    "org.mozilla.firefox:crashhelper_disable_art_image_": 11120,
+    "org.mozilla.firefox:sandboxed_tab_disable_art_image_38": 225596,
+    "org.mozilla.firefox:gpu_disable_art_image_": 279340,
+    "org.mozilla.firefox:sandboxed_tab_disable_art_image_24": 55484,
+    "org.mozilla.firefox:sandboxed_tab_disable_art_image_35": 30899,
+    "org.mozilla.firefox:utility_disable_art_image_": 22102,
+    "org.mozilla.firefox:media": 22927
+   },
+   "temp_start_c": 35.4,
+   "temp_end_c": 35.5,
+   "vhmetrics": []
+  }
+ ]
+}
