@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V-B 擋廣告測試（Video Helper Android PoC）</title>
+<style>body{font:15px/1.6 system-ui,"Noto Sans TC",sans-serif;background:#0f131d;color:#eee;margin:0;padding:16px}
+h1{font-size:19px}table{width:100%;border-collapse:collapse}td{padding:5px;border-bottom:1px solid #333}
+.ok{color:#5ee08a}.bad{color:#ff6b6b}.mut{color:#999;font-size:13px}#score{font-size:28px;font-weight:700;margin:10px 0}
+.adsbygoogle,#ad-banner,.ad-slot{display:block;height:40px;background:#553;margin:6px 0;padding:8px}</style></head>
+<body>
+<h1>🧱 V-B：擋廣告／追蹤測試</h1>
+<p class="mut">這頁會去載入常見的廣告、追蹤網址，看有幾個被擋下來（不會真的顯示廣告）。「對照組」必須載入成功，分數才算數。docs/mobile/01 §11 V-B。</p>
+<div id="score">測試中…</div>
+<table id="t"></table>
+<p class="mut">外觀過濾（藏廣告格子）：<span id="cos">…</span></p>
+<div class="adsbygoogle">假的廣告格子 adsbygoogle</div><div id="ad-banner">假的廣告格子 #ad-banner</div>
+<p class="mut" id="ua"></p>
+<script>
+'use strict';
+const ADS = [
+  ['Google 廣告', 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js'],
+  ['DoubleClick', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'],
+  ['Google Analytics', 'https://www.google-analytics.com/analytics.js'],
+  ['Google Tag Manager', 'https://www.googletagmanager.com/gtm.js?id=GTM-TEST'],
+  ['Facebook 追蹤', 'https://connect.facebook.net/en_US/fbevents.js'],
+  ['Amazon 廣告', 'https://c.amazon-adsystem.com/aax2/apstag.js'],
+  ['Taboola', 'https://cdn.taboola.com/libtrc/loader.js'],
+  ['Twitter 追蹤', 'https://static.ads-twitter.com/uwt.js'],
+  ['Hotjar', 'https://static.hotjar.com/c/hotjar-1.js?sv=6'],
+  ['TrafficJunky（成人廣告）', 'https://ads.trafficjunky.net/ads?zone_id=1'],
+  ['ExoClick（成人廣告）', 'https://a.exoclick.com/tag_gen.js'],
+  ['Pornhub 廣告路徑', 'https://www.pornhub.com/_xa/ads'],
+];
+const CONTROL = [
+  ['對照：這個網站的檔案', location.origin + '/video-helper/android/probe.txt'],
+  ['對照：jsDelivr（mux.js）', 'https://cdn.jsdelivr.net/npm/mux.js@6.3.0/dist/mux.min.js'],
+];
+const T = document.getElementById('t');
+const row = (name, blocked, isAd) => {
+  const tr = document.createElement('tr');
+  const good = isAd ? blocked : !blocked;
+  tr.innerHTML = '<td>' + (good ? '<span class="ok">✅</span>' : '<span class="bad">❌</span>') + '</td><td></td><td class="mut"></td>';
+  tr.children[1].textContent = name; tr.children[2].textContent = blocked ? '被擋' : '載入了';
+  T.appendChild(tr);
+};
+// no-cors：被擋＝立刻失敗；沒被擋＝拿到（看不到內容的）回應
+const probe = url => Promise.race([
+  fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit' }).then(() => false, () => true),
+  new Promise(r => setTimeout(() => r(true), 8000)),
+]);
+(async () => {
+  document.getElementById('ua').textContent = navigator.userAgent;
+  const ctl = await Promise.all(CONTROL.map(([, u]) => probe(u)));
+  const ads = await Promise.all(ADS.map(([, u]) => probe(u)));
+  CONTROL.forEach(([n], i) => row(n, ctl[i], false));
+  ADS.forEach(([n], i) => row(n, ads[i], true));
+  const n = ads.filter(Boolean).length;
+  const valid = ctl.every(b => !b);
+  document.getElementById('score').textContent = valid ? `擋下 ${n} / ${ADS.length}（${Math.round(100 * n / ADS.length)}%）` : `⚠ 對照組載入失敗（網路有問題），分數不算`;
+  setTimeout(() => {
+    const hidden = ['.adsbygoogle', '#ad-banner'].filter(s => { const e = document.querySelector(s); return !e || e.offsetHeight === 0 || getComputedStyle(e).display === 'none'; });
+    document.getElementById('cos').textContent = hidden.length + ' / 2 個假廣告格子被藏起來';
+  }, 1500);
+})();
+</script>
+</body></html>
