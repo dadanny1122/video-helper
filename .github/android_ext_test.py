@@ -58,7 +58,8 @@ try:
     ok(errs and '沒升' in errs[0], f'改了擴充沒升版 → 失敗（{errs[0] if errs else ""}）')
     ok(raises(lambda: B.update_lock(src, lock)) is not None, '沒升版不能直接更新鎖')
     m = json.load(open(os.path.join(src, 'manifest.json'), encoding='utf-8'))
-    m['version'] = '0.1.1'
+    a, b, c = m['version'].split('.')
+    m['version'] = f'{a}.{b}.{int(c) + 1}'
     json.dump(m, open(os.path.join(src, 'manifest.json'), 'w', encoding='utf-8'))
     errs = B.check_lock(src, lock)
     ok(errs and 'update-lock' in errs[0], '升版了但鎖沒更新 → 失敗')
