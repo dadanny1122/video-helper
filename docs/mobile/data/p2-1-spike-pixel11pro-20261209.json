@@ -1,0 +1,702 @@
+{
+ "summary": "P2-1 驗證結果｜Video Helper 162.0\n（✅ 通過　❌ 不通過　⚠ 沒資料／測試不成立）\n\n✅ V1 MAIN 比網頁程式早（動態註冊）：7/7 頁；固定註冊 7/7\n    httpbin.org：動態 0、固定 0（-9＝沒跑）\n    httpbin.org：動態 0、固定 0（-9＝沒跑）\n    httpbin.org：動態 0、固定 0（-9＝沒跑）\n    httpbin.org：動態 0、固定 0（-9＝沒跑）\n    dadanny1122.github.io：動態 0、固定 0（-9＝沒跑）\n    cn.pornhub.com：動態 0、固定 0（-9＝沒跑）\n    www.xvideos.com：動態 0、固定 0（-9＝沒跑）\n✅ V2b App 開啟後第一頁（dadanny1122.github.io）：動態腳本有跑，注入時 0 個 script；擴充啟動後 446 ms 才回報；註冊花 78 ms\n✅ V2 動態設定快照：2→3→4→5→6→7→8（註冊：成功）\n    替代 scripting.registerContentScripts：可註冊；頁面收到 7/7\n✅ V3 私密通道：握手 7/7、64KB 往返 7/7；順序 {ISOLATED 先=7}\n✅ V4 背景請求：Cookie ✅（不帶時 false）、改 Referer ✅、內部記號沒外洩 ✅、Range 206/100\n    一般請求的 Referer：null；Origin：null；webRequest 看到的 tabId：[-1]\n✅ V4b 1MB 從 background 傳到網頁：7/7（32 ms 最久）\n✅ V5 升版且設定保留（[1.0.0, 2.0.0]）\n✅ V5 同版本不重裝\n✅ V5 降版（回傳 1.0.0）；設定保留 ✅\n✅ V6 blob 存檔：收到 1048576 bytes（應 1048576）；檔名資訊：attachment; filename=\"vh-spike-blob.mp4\"；類型：video/mp4\n❌ V7 網址符合才補注入：注入時已有 1 個 script、readyState=loading、MAIN 看到 1|undefined\n\nGeckoView 實際有的擴充 API：\n    contentScripts.register：function\n    downloads.download：error:can't access property \"download\", browser.downloads is undefined\n    permissions.request：function\n    runtime.connectNative：function\n    runtime.sendNativeMessage：function\n    scripting.executeScript：function\n    scripting.registerContentScripts：function\n    storage.local：object\n    storage.session：object\n    tabs.executeScript：function\n    userScripts：undefined\n    userScripts.register：error:can't access property \"register\", browser.userScripts is undefined\n    webNavigation.onCommitted：object\n    webRequest.filterResponseData：function\n    webRequest.onBeforeSendHeaders：object\n    manifest_version：2\n\n步驟：\n    ✅ 設定 Cookie（httpbin）（4.235 秒）\n    ❌ V4 背景請求（30.144 秒）\n    ✅ V6 blob 下載（0.906 秒）\n    ✅ V2 第三次載入（0.907 秒）\n    ✅ V7 補注入（即時介面）（0.602 秒）\n    ✅ V1 說明書（0.901 秒）\n    ❌ V1 Pornhub（35.13 秒）\n    ✅ V1 XVideos（3.607 秒）",
+ "raw": {
+  "startedAt": 1796803031290,
+  "steps": [
+   {
+    "step": "設定 Cookie（httpbin）",
+    "ok": true,
+    "ms": 4235
+   },
+   {
+    "step": "V4 背景請求",
+    "ok": false,
+    "ms": 30144
+   },
+   {
+    "step": "V6 blob 下載",
+    "ok": true,
+    "ms": 906
+   },
+   {
+    "step": "V2 第三次載入",
+    "ok": true,
+    "ms": 907
+   },
+   {
+    "step": "V7 補注入（即時介面）",
+    "ok": true,
+    "ms": 602
+   },
+   {
+    "step": "V1 說明書",
+    "ok": true,
+    "ms": 901
+   },
+   {
+    "step": "V1 Pornhub",
+    "ok": false,
+    "ms": 35130
+   },
+   {
+    "step": "V1 XVideos",
+    "ok": true,
+    "ms": 3607
+   }
+  ],
+  "reports": [
+   {
+    "kind": "api",
+    "data": {
+     "webRequest.filterResponseData": "function",
+     "scripting.registerContentScripts": "function",
+     "downloads.download": "error:can't access property \"download\", browser.downloads is undefined",
+     "runtime.connectNative": "function",
+     "storage.session": "object",
+     "contentScripts.register": "function",
+     "scripting.executeScript": "function",
+     "ua": "Mozilla/5.0 (Android 17; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0",
+     "browser": {
+      "vendor": "Mozilla",
+      "name": "Video Helper",
+      "buildID": "20261204170453",
+      "version": "162.0"
+     },
+     "userScripts.register": "error:can't access property \"register\", browser.userScripts is undefined",
+     "tabs.executeScript": "function",
+     "storage.local": "object",
+     "permissions.request": "function",
+     "webNavigation.onCommitted": "object",
+     "manifest_version": 2,
+     "webRequest.onBeforeSendHeaders": "object",
+     "userScripts": "undefined",
+     "runtime.sendNativeMessage": "function"
+    },
+    "t": 1796803017758,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "state",
+    "data": {
+     "snap": {
+      "n": 1,
+      "ok": true
+     },
+     "snap2": {
+      "ok": true
+     },
+     "snapReadyMs": 78
+    },
+    "t": 1796803017812,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "cold",
+    "data": {
+     "msSinceBgStart": 446,
+     "snapNow": 1,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://dadanny1122.github.io/video-helper/practice/",
+     "main": {
+      "echoOk": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 150,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 1,
+       "at": 1796803017747
+      },
+      "bigMs": 7,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 149,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 167,
+      "snap2": false,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://dadanny1122.github.io/video-helper/practice/",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 147,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803018178,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "page",
+    "data": {
+     "msSinceBgStart": 15184,
+     "snapNow": 2,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://httpbin.org/cookies",
+     "main": {
+      "echoOk": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 1293,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 2,
+       "at": 1796803018174
+      },
+      "bigMs": 14,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 1291,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 1294,
+      "snap2": true,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://httpbin.org/cookies",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 1291,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803032919,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "net",
+    "data": {
+     "markerLeaked": false,
+     "cookieOmit": false,
+     "refererOk": true,
+     "rangeStatus": 206,
+     "plainReferer": null,
+     "cookieInclude": true,
+     "at": 1796803032928,
+     "host": "httpbin.org",
+     "rangeLen": 100,
+     "listenerTabIds": [
+      -1
+     ],
+     "referer": "https://httpbin.org/vh-spike-referer",
+     "originHeader": null
+    },
+    "t": 1796803035512,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "page",
+    "data": {
+     "msSinceBgStart": 18423,
+     "snapNow": 3,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://httpbin.org/html?vh-net=1",
+     "main": {
+      "echoOk": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 296,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 3,
+       "at": 1796803032913
+      },
+      "bigMs": 12,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 295,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 297,
+      "snap2": true,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://httpbin.org/html?vh-net=1",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 295,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803036157,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "page",
+    "data": {
+     "msSinceBgStart": 48629,
+     "snapNow": 4,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://httpbin.org/html#vh-spike-blob",
+     "main": {
+      "echoOk": true,
+      "blobClicked": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 351,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 4,
+       "at": 1796803036152
+      },
+      "bigMs": 30,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 351,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 353,
+      "snap2": true,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://httpbin.org/html#vh-spike-blob",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 351,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803066361,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "page",
+    "data": {
+     "msSinceBgStart": 49567,
+     "snapNow": 5,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://httpbin.org/html?vh=3",
+     "main": {
+      "echoOk": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 372,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 5,
+       "at": 1796803066357
+      },
+      "bigMs": 8,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 372,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 373,
+      "snap2": true,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://httpbin.org/html?vh=3",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 371,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803067300,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "v7",
+    "data": {
+     "rec": {
+      "scriptsBefore": 1,
+      "t": 527,
+      "readyState": "loading",
+      "hasRoot": true,
+      "mainSaw": "1|undefined"
+     },
+     "url": "https://dadanny1122.github.io/video-helper/dash/"
+    },
+    "t": 1796803068052,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "page",
+    "data": {
+     "msSinceBgStart": 51231,
+     "snapNow": 6,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://dadanny1122.github.io/video-helper/manual/",
+     "main": {
+      "echoOk": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 427,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 6,
+       "at": 1796803067294
+      },
+      "bigMs": 13,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 426,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 429,
+      "snap2": true,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://dadanny1122.github.io/video-helper/manual/",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 426,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803068964,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "page",
+    "data": {
+     "msSinceBgStart": 53352,
+     "snapNow": 7,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://cn.pornhub.com/",
+     "main": {
+      "echoOk": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 1284,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 7,
+       "at": 1796803068959
+      },
+      "bigMs": 32,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 1281,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 1388,
+      "snap2": true,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://cn.pornhub.com/",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 1281,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803071080,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "page",
+    "data": {
+     "msSinceBgStart": 89900,
+     "snapNow": 8,
+     "pageSaw": {
+      "hs": "undefined",
+      "rec": "undefined",
+      "snap": "undefined"
+     },
+     "frameId": 0,
+     "url": "https://www.xvideos.com/",
+     "main": {
+      "echoOk": true,
+      "hsGone": true,
+      "scriptsBefore": 0,
+      "bigType": "[object ArrayBuffer]",
+      "t": 1532,
+      "top": true,
+      "done": true,
+      "hsBy": "relay-offer",
+      "snap": {
+       "n": 8,
+       "at": 1796803071079
+      },
+      "bigMs": 17,
+      "bigOk": true,
+      "early": {
+       "scriptsBefore": 0,
+       "mainSeen": "undefined",
+       "t": 1530,
+       "snapSeen": "undefined"
+      },
+      "ranAt": 1960,
+      "snap2": true,
+      "world": "MAIN",
+      "snapGone": true,
+      "readyState": "loading",
+      "echoType": "[object ArrayBuffer]",
+      "hasRoot": true,
+      "pageMarker": false,
+      "hsReady": true
+     },
+     "senderUrl": "https://www.xvideos.com/",
+     "relay": {
+      "hasExportFunction": true,
+      "hasCloneInto": true,
+      "scriptsBefore": 0,
+      "hasWrapped": true,
+      "delivered": 2,
+      "t": 1529,
+      "hsBy": "relay-offer",
+      "world": "ISOLATED",
+      "readyState": "loading",
+      "recvReady": true
+     },
+     "tabId": 10001
+    },
+    "t": 1796803107636,
+    "from": "vh-spike@app"
+   },
+   {
+    "kind": "ver",
+    "data": {
+     "seen": [
+      "1.0.0"
+     ],
+     "version": "1.0.0"
+    },
+    "t": 1796803107849,
+    "from": "vh-spike-ver@app"
+   },
+   {
+    "kind": "ver",
+    "data": {
+     "seen": [
+      "1.0.0",
+      "2.0.0"
+     ],
+     "version": "2.0.0"
+    },
+    "t": 1796803113318,
+    "from": "vh-spike-ver@app"
+   },
+   {
+    "kind": "ver",
+    "data": {
+     "seen": [
+      "1.0.0",
+      "2.0.0",
+      "1.0.0"
+     ],
+     "version": "1.0.0"
+    },
+    "t": 1796803113667,
+    "from": "vh-spike-ver@app"
+   },
+   {
+    "kind": "versions",
+    "data": {
+     "v1Returned": "1.0.0",
+     "v1Reported": true,
+     "v1Report": {
+      "seen": [
+       "1.0.0"
+      ],
+      "version": "1.0.0"
+     },
+     "v1againReturned": "1.0.0",
+     "v1againReported": false,
+     "v1againReinstalled": false,
+     "v2Returned": "2.0.0",
+     "v2Reported": true,
+     "v2Report": {
+      "seen": [
+       "1.0.0",
+       "2.0.0"
+      ],
+      "version": "2.0.0"
+     },
+     "v1downReturned": "1.0.0",
+     "v1downReported": true,
+     "v1downReport": {
+      "seen": [
+       "1.0.0",
+       "2.0.0",
+       "1.0.0"
+      ],
+      "version": "1.0.0"
+     }
+    },
+    "t": 1796803113963
+   }
+  ],
+  "downloads": [
+   {
+    "uriScheme": "blob",
+    "bytes": 1048576,
+    "status": 0,
+    "contentType": "video/mp4",
+    "contentDisposition": "attachment; filename=\"vh-spike-blob.mp4\"",
+    "hasBody": true
+   }
+  ]
+ }
+}

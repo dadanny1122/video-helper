@@ -5,9 +5,9 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js']
+    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py']
   pull_request:
-    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js']
+    paths: ['android/**', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py']
   workflow_dispatch:
 
 permissions:
@@ -18,6 +18,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # P2-1：同一份驗證擴充先在桌面 Firefox 跑一次（確認程式本身寫對；手機結果另外看 Pixel 實機）
+  spike-desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Syntax check (spike extension)
+        run: for f in android/app/src/gecko/assets/vhspike*/*.js; do node --check "$f"; done
+      - name: P2-1 desktop Firefox reference run
+        run: |
+          firefox --version || true
+          python3 -I .github/android_spike_desktop.py out/spike-desktop.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: p2-spike-desktop
+          path: out/
+          retention-days: 14
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
