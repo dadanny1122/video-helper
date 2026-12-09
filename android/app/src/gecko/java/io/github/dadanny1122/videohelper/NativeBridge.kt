@@ -24,10 +24,15 @@ object NativeBridge {
     private var rejected = 0
 
     fun delegate(a: Activity) = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            val ok = VhPort.accept(port)
+            record(ok, if (ok) "長連線（腳本選單）" else "長連線不收：${port.sender.webExtension.id.take(40)}", port.sender)
+            if (!ok) port.disconnect()
+        }
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
             // 回覆一律用 JSON 文字：Pixel 實測直接回 JSONObject，擴充那邊收到「An unexpected error occurred」
             return try {
-                val (ok, why, reply) = check(nativeApp, message, sender)
+                val (ok, why, reply) = check(a, nativeApp, message, sender)
                 record(ok, why, sender)
                 GeckoResult.fromValue(reply.toString())
             } catch (e: Exception) {
@@ -37,7 +42,7 @@ object NativeBridge {
         }
     }
 
-    private fun check(app: String, message: Any, s: WebExtension.MessageSender): Triple<Boolean, String, Any> {
+    private fun check(a: Activity, app: String, message: Any, s: WebExtension.MessageSender): Triple<Boolean, String, Any> {
         fun no(why: String) = Triple(false, why, JSONObject().put("ok", false).put("error", why) as Any)
         if (app != APP) return no("nativeApp 不對：$app")
         val ext = BuiltIns.byId(s.webExtension.id) ?: return no("不是登記的內建擴充：${s.webExtension.id.take(60)}")
@@ -48,6 +53,17 @@ object NativeBridge {
         if (action !in ext.actions) return no("${ext.id} 不能用這個動作：${action.take(40)}")
         return when (action) {
             "ping" -> Triple(true, "ping", JSONObject().put("ok", true).put("pong", true))
+            "clipboard.set" -> {
+                // 只收純文字、16KB 以內、每分鐘 30 次（background 也有同樣限制；這裡再擋一次）
+                val text = m.opt("text") as? String ?: return no("剪貼簿內容不是文字")
+                if (text.length > 16384) return no("剪貼簿內容太長（${text.length}）")
+                if (!clipRate()) return no("剪貼簿太頻繁")
+                a.runOnUiThread {
+                    (a.getSystemService(Activity.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Video Helper", text))
+                }
+                Triple(true, "clipboard.set ${text.length} 字", JSONObject().put("ok", true))   // 不記內容
+            }
             "ext.ready" -> {
                 VhReady.mark(m)
                 Triple(true, "ext.ready ${m.optString("version").take(40)}", JSONObject().put("ok", true))
@@ -63,12 +79,28 @@ object NativeBridge {
         }
     }
 
+    private val clipTimes = ArrayDeque<Long>()
+    @Synchronized private fun clipRate(): Boolean {
+        val now = System.currentTimeMillis()
+        while (clipTimes.isNotEmpty() && now - clipTimes.first() > 60_000) clipTimes.removeFirst()
+        if (clipTimes.size >= 30) return false
+        clipTimes.addLast(now)
+        return true
+    }
+
     @Synchronized private fun record(ok: Boolean, why: String, s: WebExtension.MessageSender) {
         if (ok) accepted++ else rejected++
         val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         log.addFirst("$t ${if (ok) "✅ 接受" else "⛔ 拒絕"}｜$why｜來源 ${s.webExtension.id.take(40)} env=${s.environmentType}")
         while (log.size > 60) log.removeLast()
         Metrics.log("bridge", JSONObject().put("ok", ok).put("why", why).put("env", s.environmentType))
+    }
+
+    /** App 自己的紀錄（不算接受／拒絕），例如腳本選單找不到的原因 */
+    @Synchronized fun note(text: String) {
+        val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        log.addFirst("$t ℹ $text")
+        while (log.size > 60) log.removeLast()
     }
 
     @Synchronized fun summary() = "接受 $accepted｜拒絕 $rejected\n\n" + log.joinToString("\n")

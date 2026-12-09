@@ -24,7 +24,7 @@ SRC = os.path.join(ROOT, 'android', 'extensions', 'video-helper')
 SCRIPT = os.path.join(ROOT, 'video-helper.user.js')
 OUT = os.path.join(ROOT, 'android', 'app', 'src', 'gecko', 'assets', 'videohelper')
 LOCK = os.path.join(SRC, 'ext.lock.json')
-SOURCE_FILES = ['manifest.json', 'background.js', 'shim.js', 'include-domains.json']
+SOURCE_FILES = ['manifest.json', 'background.js', 'relay.js', 'shim.js', 'include-domains.json']
 
 
 class BuildError(Exception):
@@ -138,6 +138,8 @@ def build(out, mux_path, src=SRC, script_path=SCRIPT):
     os.makedirs(out)
     manifest['version'] = full
     manifest['permissions'] = list(manifest['permissions']) + p['matches']
+    for cs in manifest.get('content_scripts', []):
+        cs['matches'] = p['matches']                # relay 跟腳本同一批網站
     cfg = {'scriptVersion': p['scriptVersion'], 'fullVersion': full, 'hosts': p['hosts'] + p['includeDomains'],
            'includes': p['includes'], 'matches': p['matches']}
     with open(os.path.join(src, 'shim.js'), encoding='utf-8') as f:
@@ -152,6 +154,7 @@ def build(out, mux_path, src=SRC, script_path=SCRIPT):
         'manifest.json': json.dumps(manifest, ensure_ascii=False, indent=2) + '\n',
         'config.json': json.dumps(cfg, ensure_ascii=False, indent=2) + '\n',
         'background.js': open(os.path.join(src, 'background.js'), encoding='utf-8').read(),
+        'relay.js': open(os.path.join(src, 'relay.js'), encoding='utf-8').read(),
         'page-bundle.js': bundle,
     }
     for name, text in files.items():
