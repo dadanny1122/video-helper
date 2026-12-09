@@ -50,16 +50,75 @@ class MainActivity : Activity() {
             override fun onEnabled(extension: WebExtension) = wire(extension)
         })
         ctl.list().accept({ list -> list?.forEach { wire(it) } }, {})
-        // V-C：內建測試擴充（不用簽章、可用 Native Messaging；只有它拿得到 NativeBridge）
-        ctl.ensureBuiltIn(PROBE_URI, PROBE_ID).accept({ ext ->
-            ext?.let { it.setMessageDelegate(NativeBridge.delegate(this), NativeBridge.APP); wire(it) }
-        }, { e -> toast("vh-probe 安裝失敗：$e") })
+        // 內建擴充（不用簽章、可用 Native Messaging；只有登記在 BuiltIns 的拿得到 NativeBridge）
+        // ensureBuiltIn：版本一樣不重裝、不一樣才換（P2-1 V5 實測，升降版設定都保留）
+        BuiltIns.ALL.forEach { b ->
+            ctl.ensureBuiltIn(b.uri, b.id).accept({ ext ->
+                ext?.let { e ->
+                    e.setMessageDelegate(NativeBridge.delegate(this), NativeBridge.APP); wire(e)
+                    if (b.userToggle) applyToggle(e, vhOn())
+                }
+            }, { e -> toast("${b.id} 安裝失敗：$e") })
+        }
         // P2-1 技術驗證擴充（只量測，不改產品功能；P2 做完拿掉）
         ctl.ensureBuiltIn(Spike.URI, Spike.ID).accept({ ext ->
             ext?.let { it.setMessageDelegate(Spike.delegate(), NativeBridge.APP); wire(it) }
         }, { e -> toast("vh-spike 安裝失敗：$e") })
 
-        newTab(intent?.dataString ?: Shell.HOME)
+        openFirst(intent?.dataString ?: Shell.HOME)
+    }
+
+    // ---------- 內建版 Video Helper（P2：預設關，避免跟暴力猴同時跑兩份）----------
+    private val prefs by lazy { getSharedPreferences("vh", MODE_PRIVATE) }
+    private fun vhOn() = prefs.getBoolean(PREF_VH, false)
+
+    private fun applyToggle(e: WebExtension, on: Boolean) {
+        if (e.metaData.enabled == on) return
+        val ctl = runtime(this).webExtensionController
+        (if (on) ctl.enable(e, WebExtensionController.EnableSource.USER) else ctl.disable(e, WebExtensionController.EnableSource.USER))
+            .accept({ n -> n?.let { it.setMessageDelegate(NativeBridge.delegate(this), NativeBridge.APP); wire(it) } },
+                { err -> toast("內建版${if (on) "開啟" else "關閉"}失敗：$err") })
+    }
+
+    /** docs/mobile/05 D1：內建版開著時，等擴充回報「內容腳本註冊好了」才開第一頁（最多 1 秒） */
+    private fun openFirst(url: String) {
+        val s = newTab(null)
+        if (!vhOn()) { s.loadUri(url); return }
+        val h = android.os.Handler(mainLooper)
+        val t0 = System.currentTimeMillis()
+        h.post(object : Runnable {
+            override fun run() {
+                val waited = System.currentTimeMillis() - t0
+                if (VhReady.at > 0 || waited > 1000) {
+                    Metrics.log("ready-gate", JSONObject().put("waitedMs", waited).put("ready", VhReady.at > 0))
+                    s.loadUri(url)
+                } else h.postDelayed(this, 50)
+            }
+        })
+    }
+
+    private fun toggleVh() {
+        val on = !vhOn()
+        val ctl = runtime(this).webExtensionController
+        fun apply() {
+            prefs.edit().putBoolean(PREF_VH, on).apply()
+            VhReady.reset()
+            ctl.list().accept({ l ->
+                l?.find { it.id == BuiltIns.VIDEO_HELPER.id }?.let { applyToggle(it, on) }
+                toast(if (on) "已開啟內建版，重新整理網頁後生效" else "已關閉內建版，重新整理網頁後生效")
+            }, {})
+        }
+        if (!on) { apply(); return }
+        ctl.list().accept({ l ->
+            val vm = l?.find { it.metaData.name?.contains("Violentmonkey", ignoreCase = true) == true && it.metaData.enabled }
+            runOnUiThread {
+                if (vm == null) apply()
+                else AlertDialog.Builder(this).setTitle("暴力猴也開著")
+                    .setMessage("兩個都開的話，同一份腳本會跑兩次。\n建議先到「擴充功能…」把 Violentmonkey 停用。")
+                    .setPositiveButton("仍然開啟") { _, _ -> apply() }
+                    .setNegativeButton("取消", null).show()
+            }
+        }, {})
     }
 
     // ---------- 分頁 ----------
@@ -164,6 +223,7 @@ class MainActivity : Activity() {
             menu.add("重新整理").setOnMenuItemClickListener { current?.reload(); true }
             menu.add("分頁（${tabs.size}）…").setOnMenuItemClickListener { pickTab(); true }
             menu.add("關閉這個分頁").setOnMenuItemClickListener { current?.let { closeTab(it) }; true }
+            menu.add("Video Helper 內建版（測試中）：${if (vhOn()) "開" else "關"}").setOnMenuItemClickListener { toggleVh(); true }
             menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
             menu.add("安裝 Violentmonkey（AMO）").setOnMenuItemClickListener { installAmo("violentmonkey"); true }
             menu.add("安裝 uBlock Origin（AMO，選用）").setOnMenuItemClickListener { installAmo("ublock-origin"); true }
@@ -236,7 +296,8 @@ class MainActivity : Activity() {
     }
 
     private fun showLog() {
-        val t = NativeBridge.summary()
+        val r = VhReady.info
+        val t = "內建版：${if (vhOn()) "開" else "關"}｜${if (r == null) "還沒回報" else "版本 ${r.optString("version")}、${r.optInt("matches")} 個網站、註冊花 ${r.optLong("ms")} ms${r.optString("error").let { if (it.isNotEmpty()) "、錯誤：$it" else "" }}"}\n\n" + NativeBridge.summary()
         AlertDialog.Builder(this).setTitle("原生紀錄（V-C）").setMessage(t)
             .setPositiveButton("複製") { _, _ ->
                 (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
@@ -270,6 +331,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val PREF_VH = "builtin_vh"
         const val PROBE_ID = "vh-probe@app"
         const val PROBE_URI = "resource://android/assets/vhprobe/"
         const val USERSCRIPT = "https://raw.githubusercontent.com/dadanny1122/video-helper/main/video-helper.user.js"

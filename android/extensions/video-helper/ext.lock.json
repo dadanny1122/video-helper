@@ -1,0 +1,9 @@
+{
+  "version": "0.1.0",
+  "files": {
+    "manifest.json": "8044abc76f002b3398cffc54680609c672498af4a8fcf5228499db60771f71c2",
+    "background.js": "24d3819ce43188b3404a576b8723d7bc7cb1be021f5ca44a839498d1a19d6756",
+    "shim.js": "facd4b0f3db2f6b458f59eaeddc20e25f8226196e251bf598e28074c16d2726c",
+    "include-domains.json": "f9584bd2b95b7358a2ab408a6f7893a74d25cd7f0aa20f531dda0a37528048a9"
+  }
+}

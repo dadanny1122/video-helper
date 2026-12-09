@@ -1,0 +1,5 @@
+{
+  "_note": "腳本的 @include 是正規表示式，擴充的網址比對做不到；這裡列已知網域（docs/mobile/05 D3 方案 A：新網域要等 App 更新）。腳本加新的 @include 時這裡要補，不然打包會失敗。",
+  "/^https?:\\/\\/([^\\/]*\\.)?xhamster\\d*\\.(com|desi|one)\\//": ["xhamster.com", "xhamster2.com", "xhamster3.com", "xhamster18.desi", "xhamster19.com", "xhamster.desi", "xhamster.one"],
+  "/^https?:\\/\\/([^\\/]*\\.)?missav[^\\/]*\\//": ["missav.com", "missav.ws", "missav.ai", "missav.live"]
+}
