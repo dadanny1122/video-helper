@@ -293,7 +293,7 @@ def main():
         panel = wd.js("return [...document.querySelectorAll('.vh-ui')].map(e => e.innerText).join(' | ');") or ''
         heads = [x for x in SEEN if x['host'] == 'ev.phncdn.com' and x['method'] == 'HEAD']
         ok('下載面板列出 240p、檔案大小（HEAD 經擴充；87MB 比 64MB 上限大也要照實顯示）',
-           '240p' in panel and bool(heads) and re.search(r'8[67](\.\d+)?\s*MB', panel) is not None, panel[:160])
+           '240p' in panel and bool(heads) and '91 MB' in panel, panel.replace('\n', ' ')[:200])   # 91226112 bytes，腳本用 1MB＝10^6
         ok('影音網域的請求也帶 Referer', bool(heads) and all(x['referer'] == page_url for x in heads))
         # Firefox 自己的背景連線（更新、設定同步等）不算
         others = sorted({x['host'] for x in SEEN if not re.search(r'mozilla|firefox|mozaws|mozgcp', x['host'])} - {'www.pornhub.com', 'ev.phncdn.com'})
