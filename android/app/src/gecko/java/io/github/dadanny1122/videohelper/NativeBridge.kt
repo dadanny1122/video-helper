@@ -25,9 +25,15 @@ object NativeBridge {
 
     fun delegate(a: Activity) = object : WebExtension.MessageDelegate {
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
-            val (ok, why, reply) = check(nativeApp, message, sender)
-            record(ok, why, sender)
-            return GeckoResult.fromValue(reply)
+            // 回覆一律用 JSON 文字：Pixel 實測直接回 JSONObject，擴充那邊收到「An unexpected error occurred」
+            return try {
+                val (ok, why, reply) = check(nativeApp, message, sender)
+                record(ok, why, sender)
+                GeckoResult.fromValue(reply.toString())
+            } catch (e: Exception) {
+                record(false, "原生端出錯：${e.javaClass.simpleName}", sender)
+                GeckoResult.fromValue(JSONObject().put("ok", false).put("error", "native").toString())
+            }
         }
     }
 

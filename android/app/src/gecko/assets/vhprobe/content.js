@@ -28,8 +28,9 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 
   // 3. 內容腳本如果拿得到原生 API，就直接試（原生端應該拒絕：不是 background）
+  const race = p => Promise.race([p, new Promise(r => setTimeout(() => r({ ok: false, error: '5 秒沒回應' }), 5000))]);
   const direct = report.contentHasNativeApi
-    ? browser.runtime.sendNativeMessage('videohelper', { action: 'ping' }).then(r => r, e => ({ ok: false, error: String(e) }))
+    ? race(browser.runtime.sendNativeMessage('videohelper', { action: 'ping' }).then(r => (typeof r === 'string' ? JSON.parse(r) : r), e => ({ ok: false, error: String(e) })))
     : Promise.resolve({ ok: false, error: '內容腳本沒有 sendNativeMessage' });
 
   // 4. 原生白名單自我測試（擴充自己發，不是網頁觸發）
