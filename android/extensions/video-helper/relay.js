@@ -44,6 +44,14 @@
   // 新頁面開始：清掉上一頁的腳本選單
   if (window.top === window) forward({ t: 'reset' });
 
+  // 診斷：載入完 4 秒，把自己的狀態告訴 background（只有最上層；只記有沒有、幾個）
+  if (window.top === window) {
+    addEventListener('load', () => setTimeout(() => forward({ t: 'diag', d: {
+      offered: !!page, took: !!recv, proofLen: proof ? proof.length : 0, verified, dead, queued: queue.length,
+      stillThere: (() => { try { return typeof page.__vhHs; } catch (e) { return 'err'; } })(),
+    } }), 4000), { once: true });
+  }
+
   browser.runtime.onMessage.addListener(m => {
     if (m && m.t === 'menu.invoke' && Number.isInteger(m.i) && m.i >= 0 && m.i < 100) deliver({ t: 'menu.invoke', i: m.i });
   });

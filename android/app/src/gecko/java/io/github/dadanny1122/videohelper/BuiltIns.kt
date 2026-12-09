@@ -64,7 +64,7 @@ object VhPort {
                 val names = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.opt(it) as? String }.take(50).map { it.take(120) }
                 val tab = m.optInt("tabId", -1)
                 // 怎麼找到分頁的（active／url／recent／none）＋診斷資料：找不到時寫進原生紀錄，方便查原因
-                val how = m.optString("how").take(20) + (m.optJSONObject("dbg")?.let { " " + it.toString().take(300) } ?: "")
+                val how = m.optString("how").take(20) + (m.optJSONObject("dbg")?.let { " " + it.toString().take(900) } ?: "")
                 main.post { cb(tab, names, how) }
             }
             override fun onDisconnect(port: WebExtension.Port) { if (this@VhPort.port === port) this@VhPort.port = null }

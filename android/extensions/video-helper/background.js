@@ -71,10 +71,24 @@ const stripHash = u => String(u || '').split('#')[0];
 // 比對網址：不管 #、結尾的 /（App 網址列和瀏覽器給的網址可能差這些）
 const normUrl = u => { try { const x = new URL(u); return x.origin + x.pathname.replace(/\/+$/, '') + x.search; } catch (e) { return stripHash(u); } };
 
+// 診斷（P2-3 實機：選單訊息完全沒到 background）：收到幾則、為什麼被拒、relay 自己的狀態；只記數字和網域
+const stats = { rx: {}, rej: {}, lastRej: null, relay: null };
+const hostOf = u => { try { return new URL(u).hostname; } catch (e) { return String(u || '').slice(0, 40); } };
+function reject(why, m, sender) {
+  stats.rej[why] = (stats.rej[why] || 0) + 1;
+  stats.lastRej = { why, t: m && m.t, host: hostOf(sender.url), tab: sender.tab ? sender.tab.id : null, frame: sender.frameId };
+  return { ok: false };
+}
+
 async function onContent(m, sender) {
-  if (!cfg || sender.id !== browser.runtime.id || !sender.tab || !hostOk(sender.url || '')) return { ok: false };
+  stats.rx[m && m.t] = (stats.rx[m && m.t] || 0) + 1;
+  if (!cfg) return reject('nocfg', m, sender);
+  if (sender.id !== browser.runtime.id) return reject('id', m, sender);
+  if (!sender.tab) return reject('notab', m, sender);
+  if (!hostOk(sender.url || '')) return reject('host', m, sender);
   const tab = sender.tab.id;
   const top = sender.frameId === 0;
+  if (m.t === 'diag') { if (top) stats.relay = { tab, host: hostOf(sender.url), ...(m.d || {}) }; return { ok: true }; }
   if (m.t === 'hs') { hsReq.set(tab, (hsReq.get(tab) || 0) + 1); return { key: HS_KEY }; }   // relay 驗證握手用（relay 是擴充自己的程式）
   if (m.t === 'reset') { if (top) menus.delete(tab); return { ok: true }; }
   if (m.t === 'set') {
@@ -127,10 +141,13 @@ async function pickTab(url) {
 async function onPort(m) {
   if (!m || typeof m !== 'object' || !port) return;
   if (m.type === 'menu.get') {
-    const p = await pickTab(m.url);
+    let p;
+    try { p = await Promise.race([pickTab(m.url), sleep(800).then(() => ({ tab: null, how: 'timeout', active: null }))]); }
+    catch (e) { p = { tab: null, how: 'error:' + String(e).slice(0, 80), active: null }; }
     const e = p.tab != null ? menus.get(p.tab) : null;
     port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how,
-                       dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()] } });
+                       dbg: { active: p.active, menuTabs: [...menus.keys()], hs: [...hsReq.entries()], rx: stats.rx, rej: stats.rej,
+                              lastRej: stats.lastRej, relay: stats.relay } });
   } else if (m.type === 'menu.invoke') {
     const e = menus.get(m.tabId);
     if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {
