@@ -8,6 +8,10 @@
 const __vhStringify = JSON.stringify;
 const __vhParse = JSON.parse;
 const __vhHas = Object.prototype.hasOwnProperty;
+const __vhQueue = queueMicrotask;                 // 合併送選單用（網頁之後換掉也不影響）
+const __vhTD = TextDecoder;
+const __vhBlob = Blob;
+const __vhAB = ArrayBuffer;
 
 // 設定快照：{ v: 設定值, key: 這次 App 啟動的握手密語 }；讀完就從 window 拿掉（網頁的程式比我們晚跑，看不到）
 const __VH_SNAP = (() => {
@@ -21,11 +25,14 @@ const __vhStore = (__VH_SNAP.v && typeof __VH_SNAP.v === 'object') ? __VH_SNAP.v
 
 // 跟 relay（ISOLATED）握手：relay 先跑、留了函式 __videoHelperHs；我們帶密語證明自己是相容層
 const __vhMenu = [];
+const __vhXhr = new Map();                        // id → 腳本給的 GM_xmlhttpRequest 參數（onload 等）
 const __vhRecv = msg => {
   try {
     if (msg && msg.t === 'menu.invoke') {
       const f = __vhMenu[msg.i | 0];
       if (f) f[1]();
+    } else if (msg && msg.t === 'xhr.done') {
+      __vhXhrDone(msg);
     }
   } catch (e) {}
 };
@@ -74,12 +81,60 @@ const GM_setValue = (k, v) => {
   __vhPost({ t: 'set', k, v: s });
 };
 // 腳本選單：送到 App 的「腳本選單…」；點了由 background → relay 送回來
+// 同一輪註冊的合併成一則送（P2-3 實機：一頁送 18 次，05 §5 F5）
+let __vhMenuQueued = false;
 const GM_registerMenuCommand = (name, fn) => {
   if (typeof fn !== 'function' || __vhMenu.length >= 50) return -1;
   __vhMenu.push([String(name).slice(0, 120), fn]);
-  __vhPost({ t: 'menu', names: __vhMenu.map(x => x[0]) });
+  if (!__vhMenuQueued) {
+    __vhMenuQueued = true;
+    __vhQueue(() => { __vhMenuQueued = false; __vhPost({ t: 'menu', names: __vhMenu.map(x => x[0]) }); });
+  }
   return __vhMenu.length - 1;
 };
 // 剪貼簿：交給 App（Android 系統剪貼簿）
 const GM_setClipboard = text => { __vhPost({ t: 'clip', text: String(text).slice(0, 16384) }); };
-// GM_xmlhttpRequest、GM_download 在 P2-4、P2-5 接上；還沒接上前腳本會用自己的備用方法（fetch、下載連結）
+// 跨網站請求：交給 background 照規則發（只准這個網站自己的影音／網頁網域，03 §4）
+// 沒有通道（握手失敗）就不提供，腳本會改用自己的備用方法（一般 fetch）
+let __vhXhrSeq = 0;
+const __vhHeader = (all, name) => { const m = new RegExp('^' + name + ':\\s*([^\\r\\n]*)', 'im').exec(all || ''); return m ? m[1] : ''; };
+function __vhXhrDone(msg) {
+  const o = __vhXhr.get(msg.id);
+  if (!o) return;
+  __vhXhr.delete(msg.id);
+  const call = (f, a) => { try { if (typeof f === 'function') f(a); } catch (e) {} };
+  if (msg.error) {
+    call(msg.timeout ? (o.ontimeout || o.onerror) : (o.onerror || o.ontimeout), { error: String(msg.error), status: 0, readyState: 4 });
+    call(o.onloadend, { status: 0, readyState: 4 });
+    return;
+  }
+  const buf = msg.body instanceof __vhAB ? msg.body : new __vhAB(0);
+  let text = '';
+  try { text = new __vhTD().decode(buf); } catch (e) {}
+  const type = String(o.responseType || '').toLowerCase();
+  let response = text;
+  if (type === 'arraybuffer') response = buf;
+  else if (type === 'blob') response = new __vhBlob([buf], { type: __vhHeader(msg.headers, 'content-type') });
+  else if (type === 'json') { try { response = __vhParse(text); } catch (e) { response = null; } }
+  const r = { status: msg.status, statusText: msg.statusText || '', responseHeaders: msg.headers || '', response,
+              responseText: type === 'arraybuffer' || type === 'blob' ? '' : text, finalUrl: msg.finalUrl, readyState: 4 };
+  call(o.onload, r);
+  call(o.onloadend, r);
+}
+const GM_xmlhttpRequest = __vhSend ? (o => {
+  o = o || {};
+  const id = ++__vhXhrSeq;
+  const headers = {};
+  if (o.headers && typeof o.headers === 'object') for (const k of Object.keys(o.headers)) headers[String(k)] = String(o.headers[k]);
+  __vhXhr.set(id, o);
+  __vhPost({ t: 'xhr', id, method: String(o.method || 'GET'), url: String(o.url), headers,
+             data: typeof o.data === 'string' ? o.data : null, timeout: Number(o.timeout) || 0, responseType: String(o.responseType || '') });
+  return {
+    abort() {
+      if (!__vhXhr.delete(id)) return;
+      __vhPost({ t: 'xhr.abort', id });
+      try { if (typeof o.onabort === 'function') o.onabort({ status: 0 }); } catch (e) {}
+    },
+  };
+}) : undefined;
+// GM_download 在 P2-5 接上（原生確認畫面）；還沒接上前腳本會用自己的備用方法（下載連結）

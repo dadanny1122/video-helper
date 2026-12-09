@@ -8,7 +8,7 @@
 (() => {
   const page = window.wrappedJSObject;
   if (!page) return;
-  const TYPES = ['set', 'menu', 'clip'];
+  const TYPES = ['set', 'menu', 'clip', 'xhr', 'xhr.abort'];
   const NAME = '__videoHelperHs';
   let recv = null, proof = null, verified = false, dead = false, badTakes = 0;
   const queue = [];
@@ -56,5 +56,7 @@
 
   browser.runtime.onMessage.addListener(m => {
     if (m && m.t === 'menu.invoke' && Number.isInteger(m.i) && m.i >= 0 && m.i < 100) deliver({ t: 'menu.invoke', i: m.i });
+    // GM_xmlhttpRequest 的結果（body 是二進位；擴充 → 網頁可以傳二進位，05 D2）
+    if (m && m.t === 'xhr.done' && Number.isInteger(m.id)) deliver(m);
   });
 })();

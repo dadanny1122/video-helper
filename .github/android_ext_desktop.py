@@ -33,10 +33,65 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 </script></head><body><div id="player"><video></video></div></body></html>""".encode()
 
 
-class Proxy(http.server.BaseHTTPRequestHandler):
-    """代理伺服器：Firefox 所有 http 請求都送來這裡，我們自己回假網頁"""
+# P2-4：有畫質清單的假影片頁；網頁自己不能連網（CSP connect-src 'none'），腳本只能透過擴充（GM_xmlhttpRequest）拿
+PAGE_XHR = """<!doctype html><html><head><meta charset="utf-8"><title>t</title><script>
+var flashvars_1 = { video_title: 'test video', mediaDefinitions: [ { format: 'mp4', videoUrl: 'https://www.pornhub.com/video/get_media?s=x' } ] };
+</script></head><body><div id="player"><video></video></div></body></html>""".encode()
+SEEN = []          # 代理看到的請求（方法、網域、路徑、Referer、有沒有網站 Cookie）
+CTX = None         # https 用的自簽憑證（只有這個測試瀏覽器接受）
+
+
+class TLSHandler(http.server.BaseHTTPRequestHandler):
+    """https（CONNECT 進來、解開 TLS 之後）的假網站"""
     def log_message(self, *a):
         pass
+
+    def reply(self, code, body, ctype, extra=()):
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)) if self.command != 'HEAD' or not body else str(len(body)))
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def handle_any(self):
+        host = (self.headers.get('Host') or '').split(':')[0]
+        SEEN.append({'method': self.command, 'host': host, 'path': self.path, 'referer': self.headers.get('Referer'),
+                     'cookie': 'vh=1' in (self.headers.get('Cookie') or ''), 'range': self.headers.get('Range')})
+        if host == 'www.pornhub.com' and self.path.startswith('/view_video.php'):
+            return self.reply(200, PAGE_XHR if 'viewkey=xhr' in self.path else PAGE, 'text/html; charset=utf-8',
+                              [('Set-Cookie', 'vh=1; Path=/; Secure'), ('Content-Security-Policy', "connect-src 'none'")])
+        if host == 'www.pornhub.com' and self.path.startswith('/video/get_media'):
+            return self.reply(200, json.dumps([{'quality': '240', 'videoUrl': 'https://ev.phncdn.com/v/240.mp4'}]).encode(), 'application/json')
+        if host == 'ev.phncdn.com':
+            if self.command == 'HEAD':
+                self.send_response(200)
+                self.send_header('Content-Type', 'video/mp4')
+                self.send_header('Content-Length', '12345678')
+                self.end_headers()
+                return
+            return self.reply(206, bytes([0, 0, 0, 24]) + b'ftypmp42' + bytes(88), 'video/mp4')
+        return self.reply(404, b'', 'text/plain')
+
+    do_GET = do_HEAD = do_POST = handle_any
+
+
+class Proxy(http.server.BaseHTTPRequestHandler):
+    """代理伺服器：Firefox 所有 http／https 請求都送來這裡，我們自己回假網頁（不會碰到真網站）"""
+    def log_message(self, *a):
+        pass
+
+    def do_CONNECT(self):
+        self.send_response(200, 'Connection Established')
+        self.end_headers()
+        try:
+            conn = CTX.wrap_socket(self.connection, server_side=True)
+            TLSHandler(conn, self.client_address, self.server)
+        except Exception:
+            pass
+        self.close_connection = True
 
     def do_GET(self):
         host = (self.headers.get('Host') or '').split(':')[0]
@@ -100,7 +155,7 @@ class WD(S.WebDriver):
             'network.stricttransportsecurity.preloadlist': False,
             'network.proxy.ssl': '127.0.0.1', 'network.proxy.ssl_port': port,
         }
-        caps = {'capabilities': {'alwaysMatch': {'browserName': 'firefox',
+        caps = {'capabilities': {'alwaysMatch': {'browserName': 'firefox', 'acceptInsecureCerts': True,
                 'moz:firefoxOptions': {'args': ['-headless'], 'prefs': prefs}}}}
         v = self.call('POST', '/session', caps)
         self.sid = v['sessionId']
@@ -118,6 +173,14 @@ def xpi(d):
 def main():
     ext = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'android', 'app', 'src', 'gecko', 'assets', 'videohelper')
     gd = shutil.which('geckodriver') or os.path.join(os.environ.get('GECKOWEBDRIVER', ''), 'geckodriver')
+    global CTX
+    import ssl
+    certdir = tempfile.mkdtemp(prefix='vh-cert-')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=vh-test',
+                    '-keyout', os.path.join(certdir, 'k.pem'), '-out', os.path.join(certdir, 'c.pem')],
+                   check=True, capture_output=True)
+    CTX = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    CTX.load_cert_chain(os.path.join(certdir, 'c.pem'), os.path.join(certdir, 'k.pem'))
     pp = S.free_port()
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', pp), Proxy)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -213,6 +276,27 @@ def main():
         shield_en = 'Blocked' in shield
         shield_zh = '已攔截' in shield
         ok('切換語言後盾牌跟選單同一種語言', (menu_en and shield_en) or (not menu_en and shield_zh), f'選單英文={menu_en}｜盾牌：{shield[:80]}')
+
+        # P2-4：真的 https、真的擴充 background 發請求（網頁自己連不了網，只能靠 GM_xmlhttpRequest）
+        SEEN.clear()
+        page_url = 'https://www.pornhub.com/view_video.php?viewkey=xhr'
+        wd.go(page_url)
+        time.sleep(4)
+        gm = [x for x in SEEN if 'get_media' in x['path']]
+        ok('腳本透過擴充要到畫質清單（https）', bool(gm), json.dumps(gm, ensure_ascii=False))
+        ok('擴充的請求帶分頁網址當 Referer', bool(gm) and all(x['referer'] == page_url for x in gm), str([x['referer'] for x in gm]))
+        ok('擴充的請求帶網站自己的 Cookie', bool(gm) and all(x['cookie'] for x in gm))
+        clicked = wd.js("""const b = [...document.querySelectorAll('div.vh-ui > div')].find(e => /^⬇ (下載|Download)$/.test(e.textContent.trim()));
+                           if (b) b.click(); return !!b;""")
+        ok('拿到畫質清單後出現下載按鈕', bool(clicked))
+        time.sleep(3)
+        panel = wd.js("return [...document.querySelectorAll('.vh-ui')].map(e => e.innerText).join(' | ');") or ''
+        heads = [x for x in SEEN if x['host'] == 'ev.phncdn.com' and x['method'] == 'HEAD']
+        ok('下載面板列出 240p、檔案大小（HEAD 經擴充）', '240p' in panel and bool(heads) and 'MB' in panel, panel[:120])
+        ok('影音網域的請求也帶 Referer', bool(heads) and all(x['referer'] == page_url for x in heads))
+        # Firefox 自己的背景連線（更新、設定同步等）不算
+        others = sorted({x['host'] for x in SEEN if not re.search(r'mozilla|firefox|mozaws|mozgcp', x['host'])} - {'www.pornhub.com', 'ev.phncdn.com'})
+        ok('沒有連到其他網站', not others, str(others))
 
         r = visit('http://cn.pornhub.com/')
         ok('cn.pornhub.com 有跑', r['ui'] > 0)

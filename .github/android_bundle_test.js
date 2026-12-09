@@ -20,14 +20,16 @@ const ok = (c, m) => { console.log((c ? '✅ ' : '❌ ') + m); if (!c) fails++; 
 
 // 1. background 的快照程式碼（在 Node 裡載入 background.js，假的 browser 物件）
 const T = {};
-const sandbox = { globalThis: null, __VH_TEST__: T, URL, fetch: () => new Promise(() => {}), setTimeout, console,
+const sandbox = { globalThis: null, __VH_TEST__: T, URL, fetch: (u, i) => (T.fetchImpl ? T.fetchImpl(u, i) : new Promise(() => {})),
+  setTimeout, clearTimeout, console, AbortController, Uint8Array, ArrayBuffer, Response, Headers,
   crypto: require('crypto').webcrypto,
-  browser: { runtime: { id: 'video-helper@app', getManifest: () => manifest, getURL: x => x, onMessage: { addListener() {} },
+  browser: { runtime: { id: 'video-helper@app', getManifest: () => manifest, getURL: x => 'moz-extension://vh/' + x, onMessage: { addListener() {} },
                         sendNativeMessage: (app, m) => { T.native.push(m); return Promise.resolve('{"ok":true}'); }, connectNative() { const q = { posted: [], onMessage: { addListener(f) { q.rx = f; } }, onDisconnect: { addListener() {} }, postMessage(o) { q.posted.push(o); } }; T.port = q; return q; } },
-             tabs: { onRemoved: { addListener() {} }, query: () => Promise.resolve([]), sendMessage: () => Promise.resolve() },
+             tabs: { onRemoved: { addListener() {} }, query: () => Promise.resolve([]), sendMessage: (tab, m) => { T.tabMsgs.push({ tab, m }); return Promise.resolve(); } },
+             webRequest: { onBeforeSendHeaders: { addListener() {} }, onCompleted: { addListener() {} }, onErrorOccurred: { addListener() {} } },
              storage: { local: { get: () => Promise.resolve({}), set: o => { T.stored = o; return Promise.resolve(); } } },
              contentScripts: { register: o => { T.regs.push(o); return Promise.resolve({ unregister() {} }); } } } };
-T.native = []; T.regs = [];
+T.native = []; T.regs = []; T.tabMsgs = [];
 sandbox.globalThis = sandbox;
 vm.runInNewContext(fs.readFileSync(path.join(dir, 'background.js'), 'utf8'), sandbox);
 const KEY = 'a'.repeat(64);
@@ -95,6 +97,65 @@ const portTest = async () => {
   ok(bad.length === 0, '送給 App 的每一則都是 GeckoView 傳得了的形狀' + (bad.length ? '：' + bad.join('；') : ''));
 };
 
+// GM_xmlhttpRequest 的規則與流程（P2-4）
+const xhrTest = async () => {
+  T.setCfg(cfg);
+  const P = (url, method = 'GET', page = 'https://www.pornhub.com/view_video.php?viewkey=x') => T.xhrPolicy({ url, method }, page);
+  ok(P('https://ev.phncdn.com/v/240.mp4') === null && P('https://ev.phncdn.com/v/240.mp4', 'HEAD') === null, 'xhr 規則：Pornhub 網頁 → 自己的影音網域 phncdn.com 可以');
+  ok(P('https://www.pornhub.com/video/get_media?s=x') === null, 'xhr 規則：自己的網頁網域可以（畫質清單）');
+  const deny = {
+    'http 不行': ['http://ev.phncdn.com/x.mp4'], '別的網站不行': ['https://evil.example/x'], '別的下載網站的網域也不行': ['https://xvideos-cdn.com/x.mp4'],
+    '指定連接埠不行': ['https://ev.phncdn.com:8443/x'], 'IP 網址不行': ['https://1.2.3.4/x'], '電腦版（127.0.0.1）不行': ['http://127.0.0.1:47321/ping'],
+    '網址帶帳密不行': ['https://u:p@ev.phncdn.com/x'], '影音網域只能讀（POST 不行）': ['https://ev.phncdn.com/x', 'POST'],
+    '意見回饋只能 POST': ['https://vh-discord.dadanny1122.workers.dev/feedback', 'GET'], '意見回饋只能送到 /feedback': ['https://vh-discord.dadanny1122.workers.dev/other', 'POST'],
+  };
+  for (const [name, [u, m]] of Object.entries(deny)) ok(P(u, m) !== null, `xhr 規則：${name}（${P(u, m)}）`);
+  ok(P('https://ev.phncdn.com/x', 'GET', 'https://missav.ws/abc') === 'site-no-xhr', 'xhr 規則：只擋廣告的網站（MissAV）不准發請求');
+  ok(P('https://vh-discord.dadanny1122.workers.dev/feedback', 'POST', 'https://missav.ws/abc') === null, 'xhr 規則：意見回饋從哪個網站都能送');
+
+  const S = { id: 'video-helper@app', tab: { id: 21 }, frameId: 0, url: 'https://www.pornhub.com/view_video.php?viewkey=x#t=1' };
+  let seen = null, hdrs = null;
+  T.fetchImpl = (u, init) => {
+    seen = { u, init };
+    hdrs = T.onSendHeaders({ tabId: -1, originUrl: 'moz-extension://vh/_generated_background_page.html', requestId: 'r1',
+      requestHeaders: Object.entries(init.headers).map(([name, value]) => ({ name, value })).concat([{ name: 'Referer', value: 'moz-extension://vh/' }]) });
+    return Promise.resolve(new Response(new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 1, 2]), { status: 206, headers: { 'content-type': 'video/mp4' } }));
+  };
+  T.tabMsgs.length = 0;
+  await T.onContent({ t: 'xhr', id: 1, method: 'GET', url: 'https://ev.phncdn.com/v/240.mp4', responseType: 'arraybuffer',
+                      headers: { Range: 'bytes=0-9', Referer: 'https://evil.example/', Cookie: 'x=1', Origin: 'https://evil.example' } }, S);
+  await new Promise(r => setTimeout(r, 30));
+  const sent = Object.keys(seen.init.headers).filter(k => k !== 'x-vh-req');
+  ok(JSON.stringify(sent) === '["range"]', `xhr：網頁給的 Referer／Cookie／Origin 都不送，只留 Range（${sent}）`);
+  ok(seen.init.credentials === 'include', 'xhr：帶網站自己的 Cookie（瀏覽器的，不是網頁給的）');
+  const ref = (hdrs.requestHeaders || []).filter(h => h.name.toLowerCase() === 'referer').map(h => h.value);
+  ok(ref.length === 1 && ref[0] === 'https://www.pornhub.com/view_video.php?viewkey=x', `xhr：Referer 由擴充用分頁網址填（${ref}）`);
+  ok(!(hdrs.requestHeaders || []).some(h => h.name.toLowerCase() === 'x-vh-req'), 'xhr：內部記號不會送出去');
+  const done = T.tabMsgs.find(x => x.m.t === 'xhr.done' && x.m.id === 1);
+  ok(done && done.tab === 21 && done.m.status === 206 && done.m.body.byteLength === 10 && /content-type: video\/mp4/.test(done.m.headers),
+     'xhr：結果只送回發出請求的那個分頁（狀態、標頭、10 bytes）');
+  const outsider = T.onSendHeaders({ tabId: 3, originUrl: 'https://www.pornhub.com/', requestId: 'r9', requestHeaders: [{ name: 'Referer', value: 'https://www.pornhub.com/' }] });
+  ok(JSON.stringify(outsider) === '{}', 'xhr：網頁自己的請求不碰（webRequest 只改自己 background 發的）');
+
+  const run = async (msg, impl) => { T.fetchImpl = impl; T.tabMsgs.length = 0; await T.onContent(msg, S); await new Promise(r => setTimeout(r, 30)); return (T.tabMsgs.find(x => x.m.t === 'xhr.done') || {}).m || {}; };
+  let r = await run({ t: 'xhr', id: 2, url: 'https://evil.example/x' }, () => { throw new Error('不該送出'); });
+  ok(r.denied && /host-not-allowed/.test(r.error), 'xhr：不允許的網址根本不送出、直接回錯誤');
+  r = await run({ t: 'xhr', id: 3, url: 'https://ev.phncdn.com/big.mp4' }, () => Promise.resolve(new Response('x', { headers: { 'content-length': String(100 * 1024 * 1024) } })));
+  ok(/太大/.test(r.error || ''), 'xhr：超過 64MB 不收');
+  r = await run({ t: 'xhr', id: 4, url: 'https://ev.phncdn.com/r' }, () => Promise.resolve({ url: 'https://evil.example/landing', status: 200, statusText: '', headers: new Headers(), body: null }));
+  ok(/轉址/.test(r.error || ''), 'xhr：被轉址到別的網站 → 結果不交給網頁');
+  let fb = null;
+  r = await run({ t: 'xhr', id: 5, method: 'POST', url: 'https://vh-discord.dadanny1122.workers.dev/feedback', data: '{"text":"hi"}', headers: { 'Content-Type': 'application/json' } },
+                (u, init) => { fb = init; return Promise.resolve(new Response('{"ok":true}', { status: 200 })); });
+  ok(r.status === 200 && fb.credentials === 'omit' && fb.body === '{"text":"hi"}' && fb.headers['content-type'] === 'application/json', 'xhr：意見回饋 POST 可以，而且不帶任何 Cookie');
+  T.fetchImpl = () => new Promise(() => {});
+  T.tabMsgs.length = 0;
+  for (let i = 0; i < 9; i++) await T.onContent({ t: 'xhr', id: 100 + i, url: 'https://ev.phncdn.com/slow' + i }, { ...S, tab: { id: 22 } });
+  await new Promise(r2 => setTimeout(r2, 30));
+  ok(T.tabMsgs.some(x => x.m.id === 108 && /同時太多/.test(x.m.error || '')), 'xhr：同一個分頁最多同時 8 個請求');
+  T.fetchImpl = null;
+};
+
 const relayTest = async () => {
   const page = {};
   const sent = [];
@@ -125,12 +186,20 @@ window.__leak = { gmInfo: typeof GM_info, gmGet: typeof GM_getValue, snap: typeo
 var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 </script></head><body><div id="player"><video></video></div></body></html>`;
 
+// P2-4：有畫質清單（get_media）的 Pornhub 假網頁：腳本開下載面板時會用 GM_xmlhttpRequest 去要
+const PAGE_XHR = `<!doctype html><html><head><title>t</title><script>
+var flashvars_1 = { video_title: 'test video', mediaDefinitions: [ { format: 'mp4', videoUrl: 'https://www.pornhub.com/video/get_media?s=x' } ] };
+</script></head><body><div id="player"><video></video></div></body></html>`;
+
 (async () => {
   const browser = await chromium.launch();
   const page = await (await browser.newContext()).newPage();
-  await page.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
+  // get_media：網頁自己 fetch 拿不到（真實網站常擋）→ 腳本改用 GM_xmlhttpRequest，這樣才測得到擴充那條路
+  await page.route('**/*', r => (/get_media/.test(r.request().url()) ? r.abort() : r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8',
+    body: /viewkey=xhr/.test(r.request().url()) ? PAGE_XHR : PAGE })));
   await bg();
   await relayTest();
+  await xhrTest();
   await portTest();
   // 假的 relay：模擬擴充留的一次性握手函式，記下相容層送出的每一則訊息
   const fakeRelay = `window.__msgs = []; window.__hsProof = null;
@@ -173,6 +242,42 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
   const sets = (await page.evaluate(() => window.__msgs.slice())).map(m => JSON.parse(m)).filter(m => m.t === 'set');
   ok(sets.some(m => m.k === 'mobile_mode' && m.v === '"on"'), '點腳本選單「手機模式」→ 送出存設定 mobile_mode=on');
   ok(dialogs.some(d => /手機模式|Phone mode/.test(d)), '腳本選單的動作有執行（跳出提示）');
+  const menuMsgs = ch.msgs.map(m => JSON.parse(m)).filter(m => m.t === 'menu').length;
+  ok(menuMsgs <= 2, `腳本選單合併送（一頁 ${menuMsgs} 則，以前 18 則）`);
+
+  // P2-4：腳本開下載面板 → GM_xmlhttpRequest 要畫質清單、檔案大小 → 擴充（這裡假裝）回結果 → 面板列出畫質
+  await page.goto('https://www.pornhub.com/view_video.php?viewkey=xhr');
+  const answered = new Set();
+  const seenXhr = [];
+  const respond = async ms => {           // 假裝擴充：有 xhr 請求就回答（畫質清單 JSON、檔案大小）
+    for (let k = 0; k < ms / 150; k++) {
+      const msgs = (await page.evaluate(() => window.__msgs.slice())).map(m => JSON.parse(m)).filter(m => m.t === 'xhr' && !answered.has(m.id));
+      for (const m of msgs) {
+        answered.add(m.id);
+        seenXhr.push(m);
+        await page.evaluate(m => {
+          const enc = s => new TextEncoder().encode(s).buffer;
+          const done = /get_media/.test(m.url)
+            ? { status: 200, headers: 'content-type: application/json', body: enc(JSON.stringify([{ quality: '240', videoUrl: 'https://ev.phncdn.com/v/240.mp4' }])) }
+            : { status: 200, headers: 'content-length: 12345678\r\ncontent-type: video/mp4', body: new ArrayBuffer(0) };
+          window.__recv(Object.assign({ t: 'xhr.done', id: m.id, statusText: 'OK', finalUrl: m.url }, done));
+        }, m);
+      }
+      await page.waitForTimeout(150);
+    }
+  };
+  await respond(3000);
+  ok(seenXhr.some(m => /get_media/.test(m.url) && m.method === 'GET'), `腳本用 GM_xmlhttpRequest 要畫質清單（${seenXhr.length} 個請求）`);
+  const btn = page.locator('div.vh-ui > div', { hasText: /^⬇ (下載|Download)$/ }).first();
+  const hasBtn = await btn.count();
+  ok(hasBtn > 0, '拿到畫質清單後出現下載按鈕');
+  if (hasBtn) {
+    await btn.click();
+    await respond(3000);
+    const panel = await page.evaluate(() => [...document.querySelectorAll('.vh-ui')].map(e => e.innerText).join(' | '));
+    ok(/240p/.test(panel), '擴充回的結果交給腳本 → 下載面板列出 240p');
+    ok(seenXhr.some(m => m.method === 'HEAD') && /MB/.test(panel), `檔案大小（HEAD）也拿得到（${(panel.match(/[\d.]+ ?MB/) || [''])[0]}）`);
+  }
 
   const cn = await visit('https://cn.pornhub.com/');
   ok(cn.ui > 0, 'cn.pornhub.com（台灣會被轉到這裡）也有跑');

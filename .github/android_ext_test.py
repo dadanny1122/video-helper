@@ -93,8 +93,16 @@ if mux and os.path.exists(mux):
         lock = B.build(os.path.join(out, 'x'), mux)
         man = json.load(open(os.path.join(out, 'x', 'manifest.json'), encoding='utf-8'))
         hosts = [x for x in man['permissions'] if '://' in x]
-        ok(sorted(hosts) == sorted(p['matches']), '網站權限只有腳本的網站')
-        ok(set(man['permissions']) - set(hosts) == {'nativeMessaging', 'geckoViewAddons', 'storage'}, f"其他權限最小（{sorted(set(man['permissions']) - set(hosts))}）")
+        xs = B.xhr_sites()
+        media = {f'*://*.{h}/*' for x in xs for h in x['media'] + x['page']}
+        want = set(p['matches']) | media | {f"https://{p['feedback']['host']}/*"}
+        ok(set(hosts) == want, f'網站權限＝腳本的網站＋這些網站自己的影音網域（sites.json）＋意見回饋（{len(hosts)} 個）')
+        ok(not any(h in ('<all_urls>', '*://*/*') for h in hosts), '沒有「所有網站」權限')
+        ok(set(man['permissions']) - set(hosts) == {'nativeMessaging', 'geckoViewAddons', 'storage', 'webRequest', 'webRequestBlocking'},
+           f"其他權限最小（{sorted(set(man['permissions']) - set(hosts))}；webRequest 只用來替自己的請求填 Referer）")
+        cfgj = json.load(open(os.path.join(out, 'x', 'config.json'), encoding='utf-8'))
+        ok(cfgj['xhr']['feedback'] == {'host': 'vh-discord.dadanny1122.workers.dev', 'path': '/feedback'}, '意見回饋網址從腳本讀出來')
+        ok(len(cfgj['xhr']['sites']) == len(json.load(open(B.SITES, encoding='utf-8'))['sites']), 'sites.json 每個網站都帶進去')
         ok(lock['fullVersion'] == man['version'], 'bundle.lock.json 版本一致')
         ok(all(len(h) == 64 for h in lock['files'].values()), 'bundle.lock.json 每個檔都有 SHA-256')
         badmux = os.path.join(out, 'bad.js')
