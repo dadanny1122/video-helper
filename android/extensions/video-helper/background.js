@@ -256,6 +256,7 @@ function dlDisarm(d) {
 function dlFinish(id, ok, error, quiet) {
   const d = dls.get(id);
   if (!d) return;
+  console.log('[VHdl] finish', ok ? 'ok' : 'fail', d.state, String(error || '').slice(0, 60));
   dlDisarm(d); dls.delete(id);
   stats.dl[ok ? 'ok' : 'fail'] = (stats.dl[ok ? 'ok' : 'fail'] || 0) + 1;
   if (!quiet) dlToTab(d, { t: 'dl.done', ok: !!ok, error: ok ? '' : String(error || '下載失敗') });
@@ -308,6 +309,7 @@ function dlArm(d) {
 }
 
 function dlHeaders(d, det) {
+  console.log('[VHdl] headers', hostOf(det.url), det.statusCode, det.url === d.cur ? 'match' : 'other', d.state);   // 手機上看 adb logcat（只記網域）
   if (det.url !== d.cur || d.state !== 'armed') return {};
   const hs = det.responseHeaders || [];
   const st = det.statusCode;
@@ -344,7 +346,10 @@ async function dlDecision(m) {
   if (!t || normUrl(t.url) !== normUrl(d.pageUrl)) return dlFinish(d.id, false, '分頁已經換頁，沒有下載');   // 07 §2-3
   dlArm(d);
   const r = await browser.tabs.sendMessage(d.tab, { t: 'dl.go', url: d.url, page: d.pageUrl }, { frameId: 0 }).catch(() => null);
+  console.log('[VHdl] go', r ? (r.ok ? (r.prevented ? 'prevented' : 'clicked') : 'page-changed') : 'no-reply');
+  if (r && r.prevented) stats.dl.prevented = (stats.dl.prevented || 0) + 1;
   if (!r || !r.ok) dlFinish(d.id, false, '頁面已經換了，沒有下載');
+  else if (r.prevented) dlFinish(d.id, false, '點擊被網頁攔下，沒有下載');
 }
 
 // ---- 誰送來的：只收自己的內容腳本、而且是腳本宣告的網站 ----

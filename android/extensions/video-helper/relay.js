@@ -71,11 +71,12 @@
     if (m && m.t === 'dl.go' && window.top === window) {
       const same = (a, b) => { try { const x = new URL(a), y = new URL(b); return x.origin + x.pathname.replace(/\/+$/, '') + x.search === y.origin + y.pathname.replace(/\/+$/, '') + y.search; } catch (e) { return false; } };
       if (typeof m.url !== 'string' || !/^https:\/\//.test(m.url) || !same(location.href, m.page)) return Promise.resolve({ ok: false });
+      // 連結不放進頁面：點擊事件傳不到網頁和腳本（P2-5d 實機：放進頁面的點擊被攔下，分頁沒有導覽）
       const a = document.createElement('a');
-      a.href = m.url; a.rel = 'noopener'; a.style.display = 'none';
-      (document.body || document.documentElement).appendChild(a);
-      a.click(); a.remove();
-      return Promise.resolve({ ok: true });
+      a.href = m.url; a.rel = 'noopener';
+      const notPrevented = a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      console.log('[VHdl] relay click', notPrevented ? 'sent' : 'PREVENTED');
+      return Promise.resolve({ ok: true, prevented: !notPrevented });
     }
   });
 })();

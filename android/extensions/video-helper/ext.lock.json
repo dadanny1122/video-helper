@@ -1,9 +1,9 @@
 {
-  "version": "0.3.3",
+  "version": "0.3.4",
   "files": {
-    "manifest.json": "b19b627be91a19b3277123d41f850061d06a80328af84ab2223ee101b2507882",
-    "background.js": "13d6df2bd4752abdd70264cf2f16798bb0b275f5612c0db8922169eb323025b6",
-    "relay.js": "5754d4a94f358d4df43ecf3b1cceceb7eb4a7a6d85e2c970ce8a118b4b6e0454",
+    "manifest.json": "63ccb794c87cc8ecc93f06351e12c1fd162ab610792a923bdb70d2348e063bfd",
+    "background.js": "aaff3d13bf10beb88c38a7555f6caf1ae0d1e1f081c9552242386c123ba8fc58",
+    "relay.js": "c8d059da6e81f576b1b7905e49c0a53bc3d6dff90d2bc2c43301062ce82290dd",
     "shim.js": "05561a20f395e3c71c6088fbb19aace36f412a68fae8511e0f3847e0e20581cf",
     "include-domains.json": "f9584bd2b95b7358a2ab408a6f7893a74d25cd7f0aa20f531dda0a37528048a9"
   }
