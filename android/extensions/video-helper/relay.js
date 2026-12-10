@@ -71,12 +71,11 @@
     if (m && m.t === 'dl.go' && window.top === window) {
       const same = (a, b) => { try { const x = new URL(a), y = new URL(b); return x.origin + x.pathname.replace(/\/+$/, '') + x.search === y.origin + y.pathname.replace(/\/+$/, '') + y.search; } catch (e) { return false; } };
       if (typeof m.url !== 'string' || !/^https:\/\//.test(m.url) || !same(location.href, m.page)) return Promise.resolve({ ok: false });
-      // 連結不放進頁面：點擊事件傳不到網頁和腳本（P2-5d 實機：放進頁面的點擊被攔下，分頁沒有導覽）
-      const a = document.createElement('a');
-      a.href = m.url; a.rel = 'noopener';
-      const notPrevented = a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-      console.log('[VHdl] relay click', notPrevented ? 'sent' : 'PREVENTED');
-      return Promise.resolve({ ok: true, prevented: !notPrevented });
+      // 用網頁自己的身分導覽（跟點連結一樣帶網站 Cookie、Referer）。location 網頁改不掉也攔不到。
+      // P2-5d 實機：放進頁面的連結點擊被攔下；不放進頁面的連結在 GeckoView 點了不會導覽
+      try { page.location.assign(m.url); } catch (e) { console.log('[VHdl] relay assign error', String(e).slice(0, 80)); return Promise.resolve({ ok: false }); }
+      console.log('[VHdl] relay assign sent');
+      return Promise.resolve({ ok: true });
     }
   });
 })();
