@@ -244,14 +244,14 @@ class MainActivity : Activity() {
                 toast("❌ 沒有下載：${why(bad)}")
                 return
             }
-            store(r, req.name, req.host, req.id)
+            store(r, req.name, req.host, req.id, len ?: -1)
             return
         }
         val name = DownloadGate.fileName(header(r, "Content-Disposition"), r.uri)
         val from = DownloadGate.sourceText(r.uri)
         DownloadConfirm.ask(this, "要下載這個檔案嗎？", listOf("來源：$from", "檔名：$name", "大小：${DownloadGate.sizeText(len)}", "存到：下載/VideoHelper")) { ok ->
             NativeBridge.log.add("", "download.other", ok, if (ok) "使用者按下載" else "使用者取消", DownloadGate.hostOrEmpty(r.uri.removePrefix("blob:")))
-            if (ok) store(r, name, "", null) else drop(r)
+            if (ok) store(r, name, "", null, len ?: -1) else drop(r)
         }
     }
 
@@ -269,16 +269,20 @@ class MainActivity : Activity() {
     private fun drop(r: WebResponse) { Thread { runCatching { r.body?.close() } }.start() }
 
     /** 邊收邊寫進 下載/VideoHelper；失敗刪掉半成品；id 不是 null 代表是 download.request，結果回報給 background */
-    private fun store(r: WebResponse, name: String, host: String, id: String?) {
+    private fun store(r: WebResponse, name: String, host: String, id: String?, total: Long) {
         val body = r.body ?: run {
             toast("下載失敗：沒有內容"); id?.let { NativeBridge.saved(it, false, "NO_BODY", 0) }; return
         }
         toast("⬇ 下載中：$name")
+        // GeckoView 預設 30 秒收不到資料就算失敗；影片網站有時會停一下（P2-5d 實機：停了 30 秒就失敗）→ 放寬到 120 秒
+        runCatching { r.setReadTimeoutMillis(120_000) }
         saving.incrementAndGet()
+        id?.let { active[it] = body }
         io.execute {
             val t0 = System.currentTimeMillis()
             var uri: android.net.Uri? = null
             var n = 0L
+            var lastData = t0
             try {
                 val cv = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -287,7 +291,23 @@ class MainActivity : Activity() {
                 }
                 val u = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: error("MediaStore insert")
                 uri = u
-                contentResolver.openOutputStream(u)!!.use { out -> body.use { n = it.copyTo(out, 256 * 1024) } }
+                contentResolver.openOutputStream(u)!!.use { out ->
+                    body.use { input ->
+                        // 邊收邊寫；download.request 的下載每秒回報一次進度給 background（P2-5d）
+                        val buf = ByteArray(256 * 1024)
+                        var last = 0L
+                        while (true) {
+                            val k = input.read(buf)
+                            if (k < 0) break
+                            out.write(buf, 0, k)
+                            n += k
+                            val t = System.currentTimeMillis()
+                            lastData = t
+                            if (id != null && t - last >= 1000) { last = t; NativeBridge.progress(id, n, total) }
+                        }
+                    }
+                }
+                if (id != null && !active.containsKey(id)) error("aborted")          // 被中止（伺服器 IP 不安全）
                 cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); contentResolver.update(u, cv, null, null)
                 Metrics.log("download", JSONObject().put("bytes", n).put("ms", System.currentTimeMillis() - t0).put("status", r.statusCode))
                 NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", true, "存好 ${DownloadGate.sizeText(n)}", host)
@@ -295,11 +315,14 @@ class MainActivity : Activity() {
                 toast("✅ 已存到 下載/VideoHelper：$name（${DownloadGate.sizeText(n)}）")
             } catch (e: Exception) {
                 uri?.let { u -> runCatching { contentResolver.delete(u, null, null) } }      // 不留半成品
-                NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", false, "失敗：${e.javaClass.simpleName}", host)
+                val idle = (System.currentTimeMillis() - lastData) / 1000
+                NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", false,
+                    "失敗：${e.javaClass.simpleName} ${e.message.orEmpty().take(50)}｜已收 ${DownloadGate.sizeText(n)}｜最後 ${idle} 秒沒資料", host)
                 id?.let { NativeBridge.saved(it, false, "SAVE_FAILED", n) }
                 toast("❌ 下載失敗（已刪掉沒寫完的檔案）")
             } finally {
                 saving.decrementAndGet()
+                id?.let { active.remove(it) }
             }
         }
     }
@@ -450,6 +473,13 @@ class MainActivity : Activity() {
     companion object {
         /** 正在存的下載數（整個程序共用：Activity 重建時不要把還在寫的檔案當成半成品清掉） */
         val saving = java.util.concurrent.atomic.AtomicInteger(0)
+        /** 正在存的 download.request：id → 資料流（擴充叫中止時關掉它） */
+        private val active = java.util.concurrent.ConcurrentHashMap<String, java.io.InputStream>()
+        fun abortDownload(id: String) {
+            val s = active.remove(id) ?: return
+            NativeBridge.log.add(BuiltIns.VIDEO_HELPER.id, "download.abort", false, "擴充要求中止（伺服器位址不安全）")
+            Thread { runCatching { s.close() } }.start()
+        }
         const val PREF_VH = "builtin_vh"
         const val PROBE_ID = "vh-probe@app"
         const val PROBE_URI = "resource://android/assets/vhprobe/"

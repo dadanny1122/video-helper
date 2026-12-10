@@ -52,6 +52,8 @@ const __vhRecv = msg => {
       if (f) f[1]();
     } else if (msg && msg.t === 'xhr.done') {
       __vhXhrDone(msg);
+    } else if (msg && (msg.t === 'dl.progress' || msg.t === 'dl.done')) {
+      __vhDlMsg(msg);
     }
   } catch (e) {}
 };
@@ -158,4 +160,23 @@ const GM_xmlhttpRequest = __vhSend ? (o => {
     },
   };
 }) : undefined;
-// GM_download 在 P2-5 接上（原生確認畫面）；還沒接上前腳本會用自己的備用方法（下載連結）
+// 存檔：交給 App（每次都跳原生確認畫面，P2-5d、docs/mobile/03 §4.4）。網頁給的 headers 不用（Referer 由瀏覽器自己送）
+// 沒有通道就不提供，腳本會改用自己的備用方法（下載連結）
+let __vhDlSeq = 0;
+const __vhDl = new Map();
+function __vhDlMsg(msg) {
+  const o = __vhDl.get(msg.id);
+  if (!o) return;
+  const call = (f, a) => { try { if (typeof f === 'function') f(a); } catch (e) {} };
+  if (msg.t === 'dl.progress') { call(o.onprogress, { loaded: msg.loaded, total: msg.total, lengthComputable: msg.total > 0 }); return; }
+  __vhDl.delete(msg.id);
+  if (msg.ok) call(o.onload, {});
+  else call(o.onerror, { error: String(msg.error || '下載失敗') });
+}
+const GM_download = __vhSend ? ((a, b) => {
+  const o = typeof a === 'string' ? { url: a, name: b } : (a || {});
+  const id = ++__vhDlSeq;
+  __vhDl.set(id, o);
+  __vhPost({ t: 'dl', id, url: String(o.url), name: String(o.name || ''), size: Number.isInteger(o.size) ? o.size : undefined });
+  return { abort() {} };
+}) : undefined;

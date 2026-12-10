@@ -24,12 +24,17 @@ const sandbox = { globalThis: null, __VH_TEST__: T, URL, fetch: (u, i) => (T.fet
   setTimeout, clearTimeout, console, AbortController, Uint8Array, ArrayBuffer, Response, Headers,
   crypto: require('crypto').webcrypto,
   browser: { runtime: { id: 'video-helper@app', getManifest: () => manifest, getURL: x => 'moz-extension://vh/' + x, onMessage: { addListener() {} },
-                        sendNativeMessage: (app, m) => { T.native.push(m); return Promise.resolve('{"ok":true}'); }, connectNative() { const q = { posted: [], onMessage: { addListener(f) { q.rx = f; } }, onDisconnect: { addListener() {} }, postMessage(o) { q.posted.push(o); } }; T.port = q; return q; } },
-             tabs: { onRemoved: { addListener() {} }, query: () => Promise.resolve([]), sendMessage: (tab, m) => { T.tabMsgs.push({ tab, m }); return Promise.resolve(); } },
-             webRequest: { onBeforeSendHeaders: { addListener() {} }, onCompleted: { addListener() {} }, onErrorOccurred: { addListener() {} } },
+                        sendNativeMessage: (app, m) => { T.native.push(m); return Promise.resolve(T.nativeReply ? T.nativeReply(m) : '{"ok":true}'); }, connectNative() { const q = { posted: [], onMessage: { addListener(f) { q.rx = f; } }, onDisconnect: { addListener() {} }, postMessage(o) { q.posted.push(o); } }; T.port = q; return q; } },
+             tabs: { onRemoved: { addListener() {} }, query: () => Promise.resolve([]),
+                     sendMessage: (tab, m) => { T.tabMsgs.push({ tab, m }); return Promise.resolve(m.t === 'dl.go' ? (T.goReply || { ok: true }) : undefined); },
+                     get: id => Promise.resolve({ id, url: T.tabUrl }), goBack: id => { T.wentBack = id; },
+                     onUpdated: { addListener(f) { T.upd.add(f); }, removeListener(f) { T.upd.delete(f); } } },
+             webRequest: { onBeforeSendHeaders: { addListener() {} }, onCompleted: { addListener() {} }, onErrorOccurred: { addListener() {} },
+                           onHeadersReceived: { addListener(f, filter, extra) { T.hdr.set(f, { filter, extra }); }, removeListener(f) { T.hdr.delete(f); } },
+                           onResponseStarted: { addListener(f, filter) { T.started.set(f, filter); }, removeListener(f) { T.started.delete(f); } } },
              storage: { local: { get: () => Promise.resolve({}), set: o => { T.stored = o; return Promise.resolve(); } } },
              contentScripts: { register: o => { T.regs.push(o); return Promise.resolve({ unregister() {} }); } } } };
-T.native = []; T.regs = []; T.tabMsgs = [];
+T.native = []; T.regs = []; T.tabMsgs = []; T.hdr = new Map(); T.started = new Map(); T.upd = new Set();
 sandbox.globalThis = sandbox;
 vm.runInNewContext(fs.readFileSync(path.join(dir, 'background.js'), 'utf8'), sandbox);
 const KEY = 'a'.repeat(64);
@@ -159,6 +164,89 @@ const xhrTest = async () => {
   T.fetchImpl = null;
 };
 
+// GM_download（P2-5d，docs/mobile/03 §4.4）：網址規則、送給 App 的形狀、確認後補標頭、轉址／IP 檢查、結果只回發出請求的分頁
+const dlTest = async () => {
+  T.setCfg(cfg);
+  const cases = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'nexus', 'net', 'guard_cases.json'), 'utf8'));
+  const badIp = cases.ip.filter(c => T.ipIsPublic(c.ip) !== c.public).map(c => c.ip);
+  ok(badIp.length === 0, `dl：公開 IP 判斷跟 guard.py／UrlGuard.kt 共用的 ${cases.ip.length} 個案例一樣` + (badIp.length ? '（不符：' + badIp.join('、') + '）' : ''));
+  const PG = 'https://www.pornhub.com/view_video.php?viewkey=x';
+  ok(T.dlPolicy('https://ev.phncdn.com/v/240.mp4', PG) === null, 'dl 規則：Pornhub 分頁 → phncdn.com 可以');
+  for (const u of ['https://evil.example/x.mp4', 'https://mp4.xvideos-cdn.com/x.mp4', 'http://ev.phncdn.com/x.mp4', 'https://127.0.0.1/x.mp4', 'https://vh-discord.dadanny1122.workers.dev/feedback'])
+    ok(T.dlPolicy(u, PG) !== null, `dl 規則：${u} 不行（${T.dlPolicy(u, PG)}）`);
+  ok(T.dlName('../a\nb') === '_a_b' && T.dlName('') === 'video.mp4' && T.dlName('x'.repeat(300)).length === 120, 'dl：檔名清理（路徑、控制字元、空的、太長）');
+
+  const S = { id: 'video-helper@app', tab: { id: 31 }, frameId: 0, url: PG + '#t=5' };
+  const last = () => T.native[T.native.length - 1];
+  const toTab = t => T.tabMsgs.filter(x => x.m.t === t);
+  T.connect();
+  T.native.length = 0; T.tabMsgs.length = 0;
+  T.nativeReply = m => JSON.stringify(m.action === 'download.request' ? { ok: true, pending: true, id: m.id } : { ok: true });
+  await T.onContent({ t: 'dl', id: 1, url: 'https://ev.phncdn.com/v/240.mp4?h=1', name: 'a.mp4', size: 86790356, headers: { Referer: 'https://evil/' } }, S);
+  const rq = last();
+  const keys = Object.keys(rq || {}).sort().join(',');
+  ok(rq && rq.action === 'download.request' && keys === 'action,frameId,id,name,pageUrl,size,tabId,ts,url', `dl：送給 App 的欄位固定、不含 referer（${keys}）`);
+  ok(rq && /^[0-9a-f]{32}$/.test(rq.id) && rq.tabId === 31 && rq.frameId === 0 && rq.pageUrl === PG && rq.size === 86790356, 'dl：id 由擴充產生、分頁和網址用瀏覽器給的 sender（去掉 #）');
+  const id = rq.id;
+
+  T.native.length = 0;
+  await T.onContent({ t: 'dl', id: 2, url: 'https://ev.phncdn.com/v/x.mp4', name: 'b' }, { ...S, frameId: 3 });
+  ok(T.native.length === 0, 'dl：iframe 不能叫下載');
+  await T.onContent({ t: 'dl', id: 3, url: 'https://evil.example/x.mp4', name: 'b' }, S);
+  ok(T.native.length === 0 && toTab('dl.done').some(x => x.m.id === 3 && !x.m.ok), 'dl：不允許的網址根本不問 App，直接回錯誤');
+
+  // 使用者按「下載」→ 確認分頁還在同一頁 → 登記補標頭 → 叫 relay 點連結
+  T.tabUrl = PG; T.tabMsgs.length = 0;
+  await T.onPortMsg({ type: 'download.decision', id, ok: true });
+  const go = toTab('dl.go')[0];
+  ok(go && go.tab === 31 && go.m.url === 'https://ev.phncdn.com/v/240.mp4?h=1' && go.m.page === PG, 'dl：確認後叫「發出請求的分頁」的 relay 點連結');
+  const [[onHdr, reg]] = [...T.hdr.entries()];
+  ok(reg.filter.tabId === 31 && JSON.stringify(reg.filter.types) === '["main_frame"]' && reg.extra.includes('blocking'), 'dl：補標頭只看這個分頁的整頁導覽');
+  const H = (url, statusCode, headers, ip) => onHdr({ url, statusCode, ip, responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })) });
+  ok(JSON.stringify(H('https://other.phncdn.com/x', 200, {})) === '{}', 'dl：別的網址不碰');
+  ok(JSON.stringify(H('https://ev.phncdn.com/v/240.mp4?h=1', 302, { Location: 'https://cv.phncdn.com/v/240.mp4' })) === '{}', 'dl：轉到同網站的伺服器 → 放行、記下新網址');
+  const out = H('https://cv.phncdn.com/v/240.mp4', 200, { 'Content-Type': 'video/mp4', 'content-disposition': 'inline' }, '93.184.216.34');
+  const cd = (out.responseHeaders || []).filter(h => h.name.toLowerCase() === 'content-disposition');
+  ok(cd.length === 1 && cd[0].value === 'attachment', 'dl：只對那一個回應補 Content-Disposition: attachment（原本的 inline 拿掉）');
+  ok(T.hdr.size === 0, 'dl：補完就拿掉監聽（只生效一次）');
+  T.tabMsgs.length = 0;
+  await T.onPortMsg({ type: 'download.progress', id, bytes: 1000, total: 86790356 });
+  await T.onPortMsg({ type: 'download.done', id, ok: true, bytes: 86790356 });
+  const pr = toTab('dl.progress')[0], dn = toTab('dl.done')[0];
+  ok(pr && pr.tab === 31 && pr.m.id === 1 && pr.m.loaded === 1000 && dn && dn.m.id === 1 && dn.m.ok, 'dl：進度和結果只送回發出請求的分頁（用腳本自己的編號）');
+  ok(T.dls.size === 0, 'dl：完成後清掉');
+
+  const start = async (n, url = 'https://ev.phncdn.com/v/' + n + '.mp4') => {
+    T.native.length = 0; await T.onContent({ t: 'dl', id: n, url, name: 'n' }, S); return last().id;
+  };
+  let i2 = await start(10);
+  T.tabMsgs.length = 0; await T.onPortMsg({ type: 'download.decision', id: i2, ok: false });
+  ok(toTab('dl.done').some(x => x.m.id === 10 && !x.m.ok && /取消/.test(x.m.error)) && T.hdr.size === 0, 'dl：使用者按取消 → 告訴腳本、不登記補標頭');
+  i2 = await start(11);
+  T.tabUrl = 'https://www.pornhub.com/view_video.php?viewkey=OTHER'; T.tabMsgs.length = 0;
+  await T.onPortMsg({ type: 'download.decision', id: i2, ok: true });
+  ok(toTab('dl.done').some(x => x.m.id === 11 && /換頁/.test(x.m.error)) && toTab('dl.go').length === 0, 'dl：分頁已經換頁 → 不點連結（07 §2-3）');
+  T.tabUrl = PG;
+  i2 = await start(12);
+  await T.onPortMsg({ type: 'download.decision', id: i2, ok: true });
+  let h2 = [...T.hdr.keys()][0];
+  T.tabMsgs.length = 0;
+  ok(h2({ url: 'https://ev.phncdn.com/v/12.mp4', statusCode: 302, responseHeaders: [{ name: 'Location', value: 'https://evil.example/x.mp4' }] }).cancel === true &&
+     toTab('dl.done').some(x => x.m.id === 12 && !x.m.ok), 'dl：轉到別的網站 → 取消請求、告訴腳本');
+  i2 = await start(13);
+  await T.onPortMsg({ type: 'download.decision', id: i2, ok: true });
+  h2 = [...T.hdr.keys()][0];
+  ok(h2({ url: 'https://ev.phncdn.com/v/13.mp4', statusCode: 200, ip: '10.0.0.5', responseHeaders: [] }).cancel === true, 'dl：伺服器 IP 是內網 → 取消');
+  i2 = await start(14);
+  await T.onPortMsg({ type: 'download.decision', id: i2, ok: true });
+  T.tabMsgs.length = 0;
+  for (const f of T.upd) f(31, { url: 'https://ev.phncdn.com/v/14.mp4' });
+  ok(T.wentBack === 31 && toTab('dl.done').some(x => x.m.id === 14 && !x.m.ok), 'dl：補標頭沒對上、分頁被導去播影片 → 回上一頁＋告訴腳本（07 §2-2）');
+  const bad = T.port.posted.concat(T.native).map(m => bundleProblem(m, m.type || m.action)).filter(Boolean);
+  ok(bad.length === 0, 'dl：送給 App 的每一則都是 GeckoView 傳得了的形狀' + (bad.length ? '：' + bad.join('；') : ''));
+  T.nativeReply = null;
+};
+
 const relayTest = async () => {
   const page = {};
   const sent = [];
@@ -209,6 +297,7 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [ { format: 'mp
   await relayTest();
   await xhrTest();
   await portTest();
+  await dlTest();
   // 假的 relay：模擬擴充留的一次性握手函式，記下相容層送出的每一則訊息
   const fakeRelay = `window.__msgs = []; window.__hsProof = null;
     window.__videoHelperHs = function (recv, proof) { window.__hsProof = proof; window.__recv = recv; delete window.__videoHelperHs;

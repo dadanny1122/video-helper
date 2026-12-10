@@ -8,7 +8,7 @@
 (() => {
   const page = window.wrappedJSObject;
   if (!page) return;
-  const TYPES = ['set', 'menu', 'clip', 'xhr', 'xhr.abort', 'stat'];
+  const TYPES = ['set', 'menu', 'clip', 'xhr', 'xhr.abort', 'stat', 'dl'];
   const NAME = '__videoHelperHs';
   let recv = null, proof = null, verified = false, dead = false, badTakes = 0, lateTakes = 0;
   const queue = [];
@@ -63,5 +63,19 @@
     if (m && m.t === 'menu.invoke' && Number.isInteger(m.i) && m.i >= 0 && m.i < 100) deliver({ t: 'menu.invoke', i: m.i });
     // GM_xmlhttpRequest 的結果（body 是二進位；擴充 → 網頁可以傳二進位，05 D2）
     if (m && m.t === 'xhr.done' && Number.isInteger(m.id)) deliver(m);
+    // GM_download（P2-5d）：進度、結果
+    if (m && (m.t === 'dl.progress' || m.t === 'dl.done') && Number.isInteger(m.id))
+      deliver({ t: m.t, id: m.id, ok: !!m.ok, error: String(m.error || '').slice(0, 200), loaded: Number(m.loaded) || 0, total: Number(m.total) || 0 });
+    // 使用者在原生確認畫面按了下載 → 由這一頁點連結（瀏覽器自己帶 Cookie、Referer）。
+    // 只有最上層、而且「這一頁就是發出請求的那一頁」才點（返回快取裡的舊頁也會收到訊息，07 §2-3）
+    if (m && m.t === 'dl.go' && window.top === window) {
+      const same = (a, b) => { try { const x = new URL(a), y = new URL(b); return x.origin + x.pathname.replace(/\/+$/, '') + x.search === y.origin + y.pathname.replace(/\/+$/, '') + y.search; } catch (e) { return false; } };
+      if (typeof m.url !== 'string' || !/^https:\/\//.test(m.url) || !same(location.href, m.page)) return Promise.resolve({ ok: false });
+      // 用網頁自己的身分導覽（跟點連結一樣帶網站 Cookie、Referer）。location 網頁改不掉也攔不到。
+      // P2-5d 實機：放進頁面的連結點擊被攔下；不放進頁面的連結在 GeckoView 點了不會導覽
+      try { page.location.assign(m.url); } catch (e) { console.log('[VHdl] relay assign error', String(e).slice(0, 80)); return Promise.resolve({ ok: false }); }
+      console.log('[VHdl] relay assign sent');
+      return Promise.resolve({ ok: true });
+    }
   });
 })();

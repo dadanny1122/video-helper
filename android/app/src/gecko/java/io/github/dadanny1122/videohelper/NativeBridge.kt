@@ -40,6 +40,8 @@ object NativeBridge {
         VhPort.send(JSONObject().put("type", type).put("id", id).put("ok", ok).put("why", why).put("bytes", bytes))
     fun decided(id: String, ok: Boolean) = tell("download.decision", id, ok)
     fun saved(id: String, ok: Boolean, why: String, bytes: Long) = tell("download.done", id, ok, why, bytes)
+    fun progress(id: String, bytes: Long, total: Long) =
+        VhPort.send(JSONObject().put("type", "download.progress").put("id", id).put("bytes", bytes).put("total", total))
 
     fun delegate(a: Activity) = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
