@@ -21,7 +21,7 @@ jobs:
   # P2：內建擴充的自動測試（打包工具單元測試、Chromium 跑打包結果、桌面 Firefox 裝真的擴充）
   # 桌面 Firefox 不是 GeckoView：這裡確認程式寫對；手機行為以 Pixel 實機為準
   ext-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Playwright 1.48.2 的 --with-deps 在 Ubuntu 26.04 找不到字型套件（2026-12-11）
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -64,7 +64,7 @@ jobs:
           retention-days: 14
 
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Playwright 1.48.2 的 --with-deps 在 Ubuntu 26.04 找不到字型套件（2026-12-11）
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
