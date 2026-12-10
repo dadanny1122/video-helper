@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.1
+// @version      3.29.2
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -168,7 +168,7 @@
     Object.assign(el.style, { left: '8px', right: '8px', width: 'auto', minWidth: '0', maxWidth: 'none', boxSizing: 'border-box' });
     if (bottom) el.style.bottom = bottom;
   };
-  // v3.29.1 手機：網頁比螢幕寬的時候（Pornhub 重新整理後約寬 172px），手機瀏覽器會把「版面範圍」撐得比看得到的畫面大，
+  // v3.29.2 手機：網頁比螢幕寬的時候（Pornhub 重新整理後約寬 172px），手機瀏覽器會把「版面範圍」撐得比看得到的畫面大，
   // position:fixed 的盾牌、⬇、面板貼在那個範圍的角落 → 跑到畫面外（看起來像消失、或被切一半；暴力猴、Android 內建版都會）。
   // 修法：只在手機上，量每個腳本介面現在實際在哪，跟「看得到的畫面」（visualViewport）比，用 CSS translate 把差距補回來；
   // 左右都有設定的（滿版面板）寬度改成看得到的畫面寬。用量的、不假設瀏覽器怎麼算，所以沒有變寬的時候差距是 0、什麼都不變。
@@ -1987,7 +1987,7 @@
         };
         let drag = null;
         box.addEventListener('pointerdown', e => {
-          // v3.29.1：起點用框自己設定的 right／top，不用畫面上量到的位置——手機上 vvPin 會用 translate 把框挪進看得到的畫面，
+          // v3.29.2：起點用框自己設定的 right／top，不用畫面上量到的位置——手機上 vvPin 會用 translate 把框挪進看得到的畫面，
           // 量到的位置已經含那段位移，再寫回 right 等於多挪一次（Pixel 實機：拖一下框就跑到左邊畫面外，還存起來每個網站都歪）
           const r = box.getBoundingClientRect();
           const sr = parseFloat(box.style.right), stp = parseFloat(box.style.top);
