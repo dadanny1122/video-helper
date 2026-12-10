@@ -1987,8 +1987,11 @@
         };
         let drag = null;
         box.addEventListener('pointerdown', e => {
+          // v3.29.1：起點用框自己設定的 right／top，不用畫面上量到的位置——手機上 vvPin 會用 translate 把框挪進看得到的畫面，
+          // 量到的位置已經含那段位移，再寫回 right 等於多挪一次（Pixel 實機：拖一下框就跑到左邊畫面外，還存起來每個網站都歪）
           const r = box.getBoundingClientRect();
-          drag = { x: e.clientX, y: e.clientY, right: PW.innerWidth - r.right, top: r.top, moved: false };
+          const sr = parseFloat(box.style.right), stp = parseFloat(box.style.top);
+          drag = { x: e.clientX, y: e.clientY, right: isFinite(sr) ? sr : PW.innerWidth - r.right, top: isFinite(stp) ? stp : r.top, moved: false };
           try { box.setPointerCapture(e.pointerId); } catch (err) {}
         });
         box.addEventListener('pointermove', e => {

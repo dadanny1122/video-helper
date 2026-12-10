@@ -182,6 +182,7 @@ async function open(b, device, opts) {
   // Chromium 的手機模擬不會因為網頁變寬就撐大版面，所以用「放大 2 倍再捲到右下」做出一樣的情況：position:fixed 貼在版面角落、不在看得到的畫面裡
   {
     const { ctx, p, errors } = await open(b, phone, { bad: false });
+    await p.evaluate(() => { const m = document.createElement('meta'); m.setAttribute('property', 'video:duration'); m.content = '600'; document.head.append(m); });
     const cdp = await ctx.newCDPSession(p);
     const inVV = () => p.evaluate(() => {
       const v = visualViewport, out = {};
@@ -217,6 +218,21 @@ async function open(b, device, opts) {
     await p.waitForTimeout(1500);
     r = await inVV();
     ok(r.panel === 'in', `放大後打開下載面板：整個在畫面裡、沒有被切（${r.panel}）`);
+    // 載入時間評估框：放大＋捲動後拖一下（往下 30px），框只能跟著手指移動 30px，不能多跑一段位移（Pixel 實機：拖完跑到左邊畫面外）
+    const est = await p.evaluate(async () => {
+      const box = [...document.querySelectorAll('.vh-ui')].find(d => /cursor: move/.test(d.style.cssText));
+      if (!box) return 'missing';
+      box.style.display = 'block';
+      await new Promise(r => setTimeout(r, 1200));
+      const a = box.getBoundingClientRect();
+      const ev = (t, x, y) => box.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: y, pointerId: 7 }));
+      const x0 = a.left + 10, y0 = a.top + 5;
+      ev('pointerdown', x0, y0); ev('pointermove', x0, y0 + 15); ev('pointermove', x0, y0 + 30); ev('pointerup', x0, y0 + 30);
+      await new Promise(r => setTimeout(r, 1200));
+      const b = box.getBoundingClientRect(), v = visualViewport;
+      return { a: [a.left, a.right, a.top].map(Math.round), b: [b.left, b.right, b.top, b.bottom].map(Math.round), vv: [v.offsetLeft, v.offsetTop, v.width, v.height].map(Math.round), tr: box.style.translate, right: box.style.right, moved: Math.round(b.top - a.top), inVV: b.left >= v.offsetLeft - 1 && b.right <= v.offsetLeft + v.width + 1 && b.top >= v.offsetTop - 1 && b.bottom <= v.offsetTop + v.height + 1 };
+    });
+    ok(est !== 'missing' && Math.abs(est.moved - 30) <= 2 && est.inVV, `放大後拖動評估框往下 30px：框移動 ${est.moved}px、還在畫面裡（${JSON.stringify(est)}）`);
     // 回到原本大小 → 位移拿掉，回原位
     await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
     await p.evaluate(() => window.scrollTo(0, 0));
