@@ -4,6 +4,7 @@
 // - 下載前先檢查影片開頭，伺服器回錯誤頁就不存檔
 // - 手機老闆鍵：三指點一下、快速點兩下盾牌
 // - v3.29.0：老闆鍵「蓋假畫面」（再按一次回來）、切出去自動暫停、預設靜音
+// - v3.29.1：看得到的畫面比網頁版面小（放大／網頁比螢幕寬）時，盾牌、⬇、面板都還在看得到的畫面裡
 // - 對照組：電腦模式還是有「送到電腦版」
 // 用法：node .github/userscript_mobile_test.js video-helper.user.js
 'use strict';
@@ -177,6 +178,57 @@ async function open(b, device, opts) {
     await ctx.close();
   }
 
+  // ---- 3c. v3.29.1：看得到的畫面比版面小（Pixel 實機：Pornhub 重新整理後網頁寬 172px，盾牌、⬇ 跑到畫面外）----
+  // Chromium 的手機模擬不會因為網頁變寬就撐大版面，所以用「放大 2 倍再捲到右下」做出一樣的情況：position:fixed 貼在版面角落、不在看得到的畫面裡
+  {
+    const { ctx, p, errors } = await open(b, phone, { bad: false });
+    const cdp = await ctx.newCDPSession(p);
+    const inVV = () => p.evaluate(() => {
+      const v = visualViewport, out = {};
+      const chk = (name, el) => {
+        if (!el) { out[name] = 'missing'; return; }
+        const r = el.getBoundingClientRect();
+        out[name] = r.left >= v.offsetLeft - 1 && r.top >= v.offsetTop - 1 && r.right <= v.offsetLeft + v.width + 1 && r.bottom <= v.offsetTop + v.height + 1
+          ? 'in' : `out ${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)} vv ${Math.round(v.offsetLeft)},${Math.round(v.offsetTop)},${Math.round(v.width)}x${Math.round(v.height)}`;
+      };
+      chk('shield', [...document.querySelectorAll('div.vh-ui')].find(d => /🛡/.test(d.textContent) && getComputedStyle(d).position === 'fixed'));
+      chk('btn', [...document.querySelectorAll('div.vh-ui > div')].find(d => /^⬇ 下載$/.test(d.textContent)));
+      const panel = [...document.querySelectorAll('div.vh-ui > div')].find(d => /240p/.test(d.textContent) && getComputedStyle(d).display !== 'none');
+      if (panel) chk('panel', panel);
+      return out;
+    });
+    // 先確認：還沒修的話，放大後盾牌和 ⬇ 真的會在畫面外（證明這個測試做得出實機的情況）
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await p.waitForTimeout(400);
+    const vv = await p.evaluate(() => [visualViewport.width, visualViewport.scale]);
+    ok(vv[1] === 2, `放大 2 倍：看得到的畫面寬 ${Math.round(vv[0])}px（版面 ${vw}px）`);
+    await p.waitForTimeout(1200);                      // 每秒至少對齊一次
+    let r = await inVV();
+    ok(r.shield === 'in', `放大後：盾牌在看得到的畫面裡（${r.shield}）`);
+    ok(r.btn === 'in', `放大後：⬇ 在看得到的畫面裡（${r.btn}）`);
+    // 捲到右下（看得到的畫面移到版面中間偏右下）
+    await p.mouse.wheel(300, 600);
+    await p.waitForTimeout(600);
+    r = await inVV();
+    const off = await p.evaluate(() => [Math.round(visualViewport.offsetLeft), Math.round(visualViewport.offsetTop)]);
+    ok(r.shield === 'in' && r.btn === 'in', `捲動後（畫面位移 ${off}）：盾牌、⬇ 還在畫面裡（${r.shield}／${r.btn}）`);
+    await p.evaluate(() => [...document.querySelectorAll('div.vh-ui > div')].find(d => /^⬇ 下載$/.test(d.textContent)).click());
+    await p.waitForTimeout(1500);
+    r = await inVV();
+    ok(r.panel === 'in', `放大後打開下載面板：整個在畫面裡、沒有被切（${r.panel}）`);
+    // 回到原本大小 → 位移拿掉，回原位
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await p.waitForTimeout(1500);
+    const back = await p.evaluate(() => [...document.querySelectorAll('div.vh-ui, div.vh-ui > div')].map(d => d.style.translate).filter(Boolean));
+    ok(back.length === 0, `回到原本大小：介面都回原位、沒有殘留位移（${back.join(',') || '無'}）`);
+    const btnBox = await p.locator('div.vh-ui > div', { hasText: /^⬇ 下載$/ }).first().boundingBox();
+    ok(inView(btnBox, vw, vh), '回到原本大小：⬇ 在右下角');
+    ok(!errors.length, '畫面對齊：沒有網頁錯誤 ' + errors.join(' '));
+    await ctx.close();
+  }
+
   // ---- 4. 對照組：電腦還是有「送到電腦版」，盾牌單點不會跳走 ----
   {
     const { ctx, p } = await open(b, { viewport: { width: 1280, height: 800 } }, { bad: false, boss: true });
@@ -185,6 +237,8 @@ async function open(b, device, opts) {
     const text = await btn.locator('xpath=following-sibling::div[1]').innerText();
     ok(/送到電腦版/.test(text) && /稍後下載/.test(text), '電腦：還是有「送到電腦版」「稍後下載」');
     ok(!/safe\.example/.test(p.url()), '電腦：沒有亂跳走');
+    const tr = await p.evaluate(() => [...document.querySelectorAll('div.vh-ui, div.vh-ui > div')].map(d => d.style.translate).filter(Boolean));
+    ok(tr.length === 0, '電腦：介面位置照原本（沒有手機的畫面對齊）');
     await ctx.close();
   }
 

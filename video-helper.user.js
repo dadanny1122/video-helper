@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.0
+// @version      3.29.1
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -168,6 +168,56 @@
     Object.assign(el.style, { left: '8px', right: '8px', width: 'auto', minWidth: '0', maxWidth: 'none', boxSizing: 'border-box' });
     if (bottom) el.style.bottom = bottom;
   };
+  // v3.29.1 手機：網頁比螢幕寬的時候（Pornhub 重新整理後約寬 172px），手機瀏覽器會把「版面範圍」撐得比看得到的畫面大，
+  // position:fixed 的盾牌、⬇、面板貼在那個範圍的角落 → 跑到畫面外（看起來像消失、或被切一半；暴力猴、Android 內建版都會）。
+  // 修法：只在手機上，量每個腳本介面現在實際在哪，跟「看得到的畫面」（visualViewport）比，用 CSS translate 把差距補回來；
+  // 左右都有設定的（滿版面板）寬度改成看得到的畫面寬。用量的、不假設瀏覽器怎麼算，所以沒有變寬的時候差距是 0、什麼都不變。
+  // 用 translate（不是 transform），不會跟淡入動畫打架。電腦不跑。
+  const vvPin = (() => {
+    if (!IS_MOBILE || !window.visualViewport || window.top !== window) return () => {};
+    const vv = window.visualViewport;
+    const px = v => (/^-?[\d.]+px$/.test(v || '') ? parseFloat(v) : null);
+    const one = el => {
+      if (!el.isConnected || getComputedStyle(el).position !== 'fixed') return;
+      const st = el.style;
+      const l = px(st.left), r = px(st.right), t = px(st.top), b = px(st.bottom);
+      if (l !== null && r !== null) { el.dataset.vhStretchW = '1'; }
+      if (t !== null && b !== null) { el.dataset.vhStretchH = '1'; }
+      if (el.dataset.vhStretchW) st.width = Math.max(0, vv.width - (l || 0) - (r || 0)) + 'px';
+      if (el.dataset.vhStretchH) st.height = Math.max(0, vv.height - (t || 0) - (b || 0)) + 'px';
+      const rc = el.getBoundingClientRect();
+      if (!rc.width && !rc.height) return;
+      const want = (a, z, off, size, len) => a !== null ? off + a : z !== null ? off + size - z - len : null;
+      const wx = want(l, r, vv.offsetLeft, vv.width, rc.width);
+      const wy = want(t, b, vv.offsetTop, vv.height, rc.height);
+      const cur = (st.translate || '0px 0px').split(' ').map(v => parseFloat(v) || 0);
+      const nx = wx === null ? cur[0] : Math.round(cur[0] + wx - rc.left);
+      const ny = wy === null ? (cur[1] || 0) : Math.round((cur[1] || 0) + wy - rc.top);
+      const next = (nx || ny) ? nx + 'px ' + ny + 'px' : '';
+      if (st.translate !== next) st.translate = next;
+    };
+    let queued = false;
+    const all = () => {
+      queued = false;
+      // 最上層的介面，和「沒有樣式的外框」裡面的（例如 ⬇ 按鈕、下載面板放在一個普通 div 裡）
+      for (const el of document.querySelectorAll('body > .vh-ui, body > .vh-ui > *')) {
+        try {
+          if (el.parentElement !== document.body && getComputedStyle(el.parentElement).position === 'fixed') continue;   // 跟著外框走
+          one(el);
+        } catch (e) {}
+      }
+    };
+    const soon = () => { if (!queued) { queued = true; requestAnimationFrame(all); } };
+    const start = () => {
+      vv.addEventListener('resize', soon); vv.addEventListener('scroll', soon);
+      addEventListener('resize', soon); addEventListener('scroll', soon, { passive: true });
+      try { new MutationObserver(soon).observe(document.body, { childList: true }); } catch (e) {}
+      setInterval(soon, 1000);                          // 網頁自己長寬變了（不會發事件）也會跟上
+      soon();
+    };
+    if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+    return soon;
+  })();
   // v3.26.0 回饋解鎖的限定配色（docs/infra/04-意見回饋與回饋獎勵規格.md F4）
   const VH_ACCENTS = { aurora: ['#3ee6a8', '#3fa9ff'], dusk: ['#ff9a5a', '#c06cff'], blackgold: ['#f5d27a', '#b8862b'] };
   const VH_ACCENT = VH_ACCENTS[store.get('fb_theme', '')] || ['#57c8ff', '#8b7cff'];
