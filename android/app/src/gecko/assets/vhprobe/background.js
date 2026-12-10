@@ -22,6 +22,8 @@ browser.runtime.onMessage.addListener(async (m, sender) => {
       ['白名單外的網域', { action: 'download.start', url: 'https://evil.example/x.mp4', trusted: true }, false],
       ['不是使用者點擊', { action: 'download.start', url: 'https://dadanny1122.github.io/video-helper/android/probe.txt', trusted: false }, false],
       ['不是物件', 'download.start', false],
+      // P2-5b：download.start 已移除；download.request 只給 video-helper@app，探針叫不到（每個擴充各自的白名單）
+      ['探針不能叫 download.request', { action: 'download.request', id: '0'.repeat(32), tabId: 1, frameId: 0, pageUrl: 'https://www.pornhub.com/x', url: 'https://ev.phncdn.com/x.mp4', name: 'x', ts: Date.now() }, false],
     ];
     const out = [];
     for (const [name, msg, expect] of cases) {
