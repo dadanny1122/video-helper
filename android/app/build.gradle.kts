@@ -59,4 +59,7 @@ val geckoVersion = providers.gradleProperty("geckoviewVersion").get()
 dependencies {
     "geckoImplementation"("org.mozilla.geckoview:$geckoArtifact:$geckoVersion")
     "webviewImplementation"("androidx.webkit:webkit:1.14.0")
+    // P2-5a：純 Kotlin 的 JUnit 測試（UrlGuard）；android.jar 的 org.json 只是空殼，測試要真的實作
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }
