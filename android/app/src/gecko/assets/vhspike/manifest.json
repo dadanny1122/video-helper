@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "VH Spike (P2-1 verification)",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Video Helper Android P2-1: measures MAIN world timing, handshake, snapshots, background requests. Test only. P2-5-0 adds a download-path test (dl.js, dl-cs.js).",
   "browser_specific_settings": {
     "gecko": {
