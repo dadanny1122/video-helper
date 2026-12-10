@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "VH Spike (P2-1 verification)",
-  "version": "0.1.0",
-  "description": "Video Helper Android P2-1: measures MAIN world timing, handshake, snapshots, background requests. Test only.",
+  "version": "0.2.0",
+  "description": "Video Helper Android P2-1: measures MAIN world timing, handshake, snapshots, background requests. Test only. P2-5-0 adds a download-path test (dl.js, dl-cs.js).",
   "browser_specific_settings": {
     "gecko": {
       "id": "vh-spike@app"
@@ -22,11 +22,14 @@
     "https://dadanny1122.github.io/*",
     "*://*.pornhub.com/*",
     "*://*.xvideos.com/*",
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "*://*.phncdn.com/*",
+    "*://*.xvideos-cdn.com/*"
   ],
   "background": {
     "scripts": [
-      "background.js"
+      "background.js",
+      "dl.js"
     ]
   },
   "content_scripts": [
@@ -62,6 +65,17 @@
       "run_at": "document_start",
       "all_frames": true,
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.pornhub.com/*",
+        "*://*.xvideos.com/*"
+      ],
+      "js": [
+        "dl-cs.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ]
 }
