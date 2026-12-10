@@ -131,6 +131,19 @@ jobs:
       - name: Unit tests (JUnit)
         working-directory: android
         run: gradle --no-daemon testGeckoDebugUnitTest -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+      - name: Unit test counts (fail if none ran)
+        if: always()
+        run: |
+          mkdir -p out/junit && cp -r android/app/build/test-results/testGeckoDebugUnitTest/. out/junit/ || true
+          python3 -I - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          for x in glob.glob("android/app/build/test-results/testGeckoDebugUnitTest/*.xml"):
+              r = ET.parse(x).getroot()
+              t += int(r.get("tests", 0)); f += int(r.get("failures", 0)); e += int(r.get("errors", 0)); s += int(r.get("skipped", 0))
+          print(f"::notice title=JUnit::{t} 個測試，失敗 {f}、錯誤 {e}、略過 {s}")
+          sys.exit(1 if t == 0 or f or e else 0)
+          PY
       - name: Build release APKs (gecko + webview)
         working-directory: android
         run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
