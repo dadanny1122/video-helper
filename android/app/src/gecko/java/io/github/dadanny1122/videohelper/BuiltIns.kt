@@ -16,8 +16,8 @@ object BuiltIns {
         val userToggle: Boolean,
     )
 
-    val VIDEO_HELPER = Ext("video-helper@app", "resource://android/assets/videohelper/", setOf("ext.ready", "clipboard.set"), userToggle = true)
-    val PROBE = Ext(MainActivity.PROBE_ID, MainActivity.PROBE_URI, setOf("ping", "download.start"), userToggle = false)
+    val VIDEO_HELPER = Ext("video-helper@app", "resource://android/assets/videohelper/", setOf("ext.ready", "clipboard.set", "download.request"), userToggle = true)
+    val PROBE = Ext(MainActivity.PROBE_ID, MainActivity.PROBE_URI, setOf("ping"), userToggle = false)   // P2-5b：PoC 的 download.start 移除
     val ALL = listOf(VIDEO_HELPER, PROBE)
 
     fun byId(id: String): Ext? = ALL.firstOrNull { it.id == id }

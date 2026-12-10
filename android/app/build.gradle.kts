@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.dadanny1122.videohelper"
-        minSdk = 26          // GeckoView 最低 Android 8.0
+        minSdk = 29          // P2-5b：存檔用 MediaStore.Downloads／IS_PENDING 要 Android 10（GeckoView 本身最低 8.0）
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0-poc"
