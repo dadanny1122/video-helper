@@ -274,12 +274,15 @@ class MainActivity : Activity() {
             toast("下載失敗：沒有內容"); id?.let { NativeBridge.saved(it, false, "NO_BODY", 0) }; return
         }
         toast("⬇ 下載中：$name")
+        // GeckoView 預設 30 秒收不到資料就算失敗；影片網站有時會停一下（P2-5d 實機：停了 30 秒就失敗）→ 放寬到 120 秒
+        runCatching { r.setReadTimeoutMillis(120_000) }
         saving.incrementAndGet()
         id?.let { active[it] = body }
         io.execute {
             val t0 = System.currentTimeMillis()
             var uri: android.net.Uri? = null
             var n = 0L
+            var lastData = t0
             try {
                 val cv = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -299,6 +302,7 @@ class MainActivity : Activity() {
                             out.write(buf, 0, k)
                             n += k
                             val t = System.currentTimeMillis()
+                            lastData = t
                             if (id != null && t - last >= 1000) { last = t; NativeBridge.progress(id, n, total) }
                         }
                     }
@@ -311,7 +315,9 @@ class MainActivity : Activity() {
                 toast("✅ 已存到 下載/VideoHelper：$name（${DownloadGate.sizeText(n)}）")
             } catch (e: Exception) {
                 uri?.let { u -> runCatching { contentResolver.delete(u, null, null) } }      // 不留半成品
-                NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", false, "失敗：${e.javaClass.simpleName}", host)
+                val idle = (System.currentTimeMillis() - lastData) / 1000
+                NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", false,
+                    "失敗：${e.javaClass.simpleName} ${e.message.orEmpty().take(50)}｜已收 ${DownloadGate.sizeText(n)}｜最後 ${idle} 秒沒資料", host)
                 id?.let { NativeBridge.saved(it, false, "SAVE_FAILED", n) }
                 toast("❌ 下載失敗（已刪掉沒寫完的檔案）")
             } finally {
