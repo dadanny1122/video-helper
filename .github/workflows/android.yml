@@ -127,9 +127,10 @@ jobs:
           python3 -I android/tools/bundle_ext.py check-lock
           python3 -I android/tools/bundle_ext.py build --mux android/app/src/webview/assets/mux.min.js
       # P2-5a：原生端純 Kotlin 單元測試（UrlGuard 跟 nexus/net/guard.py 共用 nexus/net/guard_cases.json）
+      # AGP 9 預設只幫 debug 建單元測試工作（testBuildType＝debug），所以跑 testGeckoDebugUnitTest
       - name: Unit tests (JUnit)
         working-directory: android
-        run: gradle --no-daemon testGeckoReleaseUnitTest -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+        run: gradle --no-daemon testGeckoDebugUnitTest -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
       - name: Build release APKs (gecko + webview)
         working-directory: android
         run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
