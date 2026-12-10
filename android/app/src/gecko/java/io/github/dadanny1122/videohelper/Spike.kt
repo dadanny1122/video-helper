@@ -45,6 +45,8 @@ object Spike {
 
     /** 只收這兩個內建驗證擴充的 background；格式不對一律拒絕 */
     fun delegate() = object : WebExtension.MessageDelegate {
+        // P2-5-0 下載路徑驗證（測試專用）：vh-spike 的 background 開的長連線
+        override fun onConnect(port: WebExtension.Port) { if (!SpikeDownload.accept(port)) port.disconnect() }
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
             val m = message as? JSONObject
             val ok = nativeApp == NativeBridge.APP && sender.webExtension.id in setOf(ID, VER_ID) &&
@@ -59,6 +61,7 @@ object Spike {
 
     /** V6：驗證中，網頁的 blob 下載不存檔，只數收到幾個位元組、記下 GeckoView 給了哪些檔名資訊 */
     fun onDownload(r: WebResponse, io: Executor): Boolean {
+        if (SpikeDownload.onExternal(r, io)) return true   // P2-5-0：只接「正在測、網域對得上」的那一個，其他照舊
         if (!running || !(r.uri.startsWith("blob:") || r.uri.contains("vh-spike"))) return false
         io.execute {
             var n = 0L

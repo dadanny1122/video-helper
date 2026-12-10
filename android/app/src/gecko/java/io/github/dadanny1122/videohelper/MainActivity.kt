@@ -268,6 +268,11 @@ class MainActivity : Activity() {
                 true
             }
             menu.add("P2 驗證結果").setOnMenuItemClickListener { Spike.show(this@MainActivity, io, ::toast); true }
+            // P2-5-0 下載路徑驗證（測試專用，不合併）
+            menu.add("P2-5-0 下載測試…").setOnMenuItemClickListener {
+                SpikeDownload.choose(this@MainActivity, { current?.let { pageUrl[it] } ?: shell.url.text.toString() }, ::toast); true
+            }
+            menu.add("P2-5-0 結果").setOnMenuItemClickListener { SpikeDownload.show(this@MainActivity, io, ::toast); true }
             show()
         }
     }
