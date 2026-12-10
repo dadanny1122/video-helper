@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.3
+// @version      3.29.4
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -1237,7 +1237,7 @@
    *   其他的 → 網頁載入完成後才啟動，而且只在主頁面（不在框框裡）
    * ================================================================== */
 
-  const shared = { adShowing: false };
+  const shared = { adShowing: false, dlAllow: new Set() };   // dlAllow：App 內建版確認過、要導過去下載的影片網址（擋自動跳轉放行）
 
   const MODULES = {
 
@@ -1292,6 +1292,7 @@
             const url = e.destination && e.destination.url;
             if (!url || !e.cancelable) return;
             if (shared.bossUrl && url === shared.bossUrl) return;   // 老闆鍵自己要跳的，放行
+            if (shared.dlAllow.has(url)) return;                     // App 內建版：使用者在原生確認畫面按了下載（P2-5d）
             if (isDangerous(url)) { e.preventDefault(); ui.report('擋下危險檔案下載', null); }
             else if (isAd(url) || (!e.userInitiated && isAdTarget(url))) { e.preventDefault(); ui.report('擋下自動跳轉', unwrap(url)); }
           });
@@ -2827,6 +2828,10 @@
         prog.textContent = '檢查影片檔中…';
         const bad = await probeMp4(s.url);
         if (bad) { clearInterval(tick); return fail(bad); }
+        // App 內建版：確認後由擴充把這一頁導到影片網址（App 接手存檔），先報備，「擋自動跳轉」才不會攔下來
+        const allow = NATIVE_CONFIRM ? [s.url, (() => { try { return new URL(s.url).href; } catch (e) { return s.url; } })()] : [];
+        allow.forEach(u => shared.dlAllow.add(u));
+        const unallow = () => allow.forEach(u => shared.dlAllow.delete(u));
         gmDownload({
           url: s.url,
           headers: FROM_PAGE(),
@@ -2838,8 +2843,8 @@
             if (!total) { gotProgress = true; prog.textContent = '已下載 ' + fmtSize(e.loaded); return; }
             showFrac(e.loaded / total, '');
           },
-          onload: () => ok(baseName + '.mp4'),
-          onerror: e => fail((e && e.error) || '未知原因'),
+          onload: () => { unallow(); ok(baseName + '.mp4'); },
+          onerror: e => { unallow(); fail((e && e.error) || '未知原因'); },
         });
       } else {
         try {
