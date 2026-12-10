@@ -11,7 +11,8 @@ import org.mozilla.geckoview.WebExtension
  *    而且要真的是內建（isBuiltIn）——同 id 的外部擴充不算
  * 2. 只收 background（ENV_TYPE_EXTENSION），內容腳本直接送一律拒絕
  * 3. 每個擴充各自的動作白名單＋參數檢查；其他全部拒絕並記錄（SecurityLog：200 筆、不記網址和檔名）
- * P2-5b：download.request 照 03 §4.2 檢查（DownloadPolicy＋UrlGuard）；通過只是「等確認」，確認畫面與存檔是 P2-5c。
+ * P2-5b：download.request 照 03 §4.2 檢查（DownloadPolicy＋UrlGuard）。
+ * P2-5c：通過後跳原生確認畫面（DownloadConfirm）；按「下載」才在 DownloadGate 登記放行，存檔由 MainActivity 把關。
  *        PoC 的 download.start（自報 trusted、寫死網域）移除。
  */
 object NativeBridge {
@@ -19,25 +20,26 @@ object NativeBridge {
     val log = SecurityLog()
 
     /** 網站清單：APK 內 assets/videohelper/config.json 的 xhr.sites（打包時從 nexus/net/sites.json 產生，跟擴充同一份） */
+    @Volatile private var sites: UrlGuard.Sites? = null
     @Volatile private var policy: DownloadPolicy? = null
-    private fun policy(a: Activity): DownloadPolicy = policy ?: synchronized(this) {
-        policy ?: DownloadPolicy(UrlGuard.Sites.fromJson(
-            JSONObject(a.assets.open("videohelper/config.json").bufferedReader().use { it.readText() })
-                .getJSONObject("xhr").getJSONArray("sites"))).also { policy = it }
-    }
-
-    /** 檢查通過、等使用者確認的下載（P2-5c 的確認畫面從這裡拿）；10 分鐘沒處理就丟掉 */
-    object Pending {
-        private val map = LinkedHashMap<String, Pair<Long, DownloadPolicy.Request>>()
-        @Synchronized fun put(r: DownloadPolicy.Request) {
-            val now = System.currentTimeMillis()
-            map.entries.removeAll { now - it.value.first > DownloadPolicy.REPLAY_MS }
-            map[r.id] = now to r
-            while (map.size > 20) map.remove(map.keys.first())
+    @Volatile private var gate: DownloadGate? = null
+    private fun load(a: Activity) = synchronized(this) {
+        if (sites == null) {
+            val s = UrlGuard.Sites.fromJson(JSONObject(a.assets.open("videohelper/config.json").bufferedReader().use { it.readText() })
+                .getJSONObject("xhr").getJSONArray("sites"))
+            policy = DownloadPolicy(s); gate = DownloadGate(s); sites = s
         }
-        @Synchronized fun take(id: String): DownloadPolicy.Request? = map.remove(id)?.second
-        @Synchronized fun size() = map.size
     }
+    private fun policy(a: Activity): DownloadPolicy { load(a); return policy!! }
+    fun gate(a: Activity): DownloadGate { load(a); return gate!! }
+    /** 還沒載入就當沒有（網址列判斷用，不為了它去讀檔） */
+    fun gateOrNull(): DownloadGate? = gate
+
+    /** 使用者在確認畫面的決定、存檔結果 → background（P2-5d 轉給發出請求的分頁） */
+    private fun tell(type: String, id: String, ok: Boolean, why: String = "", bytes: Long = -1) =
+        VhPort.send(JSONObject().put("type", type).put("id", id).put("ok", ok).put("why", why).put("bytes", bytes))
+    fun decided(id: String, ok: Boolean) = tell("download.decision", id, ok)
+    fun saved(id: String, ok: Boolean, why: String, bytes: Long) = tell("download.done", id, ok, why, bytes)
 
     fun delegate(a: Activity) = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
@@ -90,10 +92,21 @@ object NativeBridge {
                 R(true, "ext.ready", JSONObject().put("ok", true))
             }
             "download.request" -> {
+                if (DownloadConfirm.busy) return no("BUSY")             // 一次只開一個確認畫面
                 val r = policy(a).check(m)
                 val q = r.req
                 if (!r.ok || q == null) return no(r.code)
-                Pending.put(q)
+                // 原生確認畫面：使用者按「下載」才登記放行（60 秒內、只用一次）；結果用長連線告訴 background
+                val site = sites?.siteOfPage(UrlGuard.hostOf(q.pageUrl))?.name ?: q.host
+                a.runOnUiThread {
+                    DownloadConfirm.ask(a, "要下載這部影片嗎？", listOf(
+                        "網站：$site", "檔名：${q.name}", "大小：${DownloadGate.sizeText(q.size)}", "影片伺服器：${q.host}", "存到：下載/VideoHelper",
+                    )) { ok ->
+                        if (ok) gate(a).approve(q)
+                        log.add(BuiltIns.VIDEO_HELPER.id, "download.confirm", ok, if (ok) "使用者按下載" else "使用者取消", q.host)
+                        decided(q.id, ok)
+                    }
+                }
                 R(true, "等確認", JSONObject().put("ok", true).put("pending", true).put("id", q.id), q.host)
             }
             else -> no("沒有實作的動作")

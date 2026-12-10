@@ -99,6 +99,9 @@ object VhPort {
         main.postDelayed({ synchronized(this) { pending.remove(id) }?.invoke(-1, emptyList(), "5 秒沒回應") }, 5000)
     }
 
+    /** 下載的決定／結果送給 background（沒有長連線就丟掉；background 那邊有逾時） */
+    fun send(m: JSONObject) { port?.postMessage(m) }
+
     fun invoke(tabId: Int, index: Int) {
         port?.postMessage(JSONObject().put("type", "menu.invoke").put("tabId", tabId).put("i", index))
     }

@@ -1,0 +1,40 @@
+package io.github.dadanny1122.videohelper
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.DialogInterface
+
+/**
+ * 原生下載確認畫面（P2-5c，docs/mobile/03 §4.2 第 10 條、Q2）：每次下載都要使用者在這裡按「下載」。
+ * 網頁畫不出這個畫面，也點不到它：
+ * - 出現後 0.8 秒內「下載」按不下去（防止網頁算好時間讓使用者剛好點到）
+ * - 按鈕設 filterTouchesWhenObscured（被別的 App 蓋住時不收點擊）
+ * 一次只開一個；開著的時候新的 download.request 回 BUSY。
+ */
+object DownloadConfirm {
+    @Volatile var busy = false
+        private set
+
+    fun ask(a: Activity, title: String, lines: List<String>, onDone: (Boolean) -> Unit) {
+        if (a.isFinishing || a.isDestroyed) { onDone(false); return }
+        busy = true
+        var done = false
+        fun finish(ok: Boolean) { if (done) return; done = true; busy = false; onDone(ok) }
+        val d = AlertDialog.Builder(a)
+            .setTitle(title)
+            .setMessage(lines.joinToString("\n"))
+            .setPositiveButton("下載") { _, _ -> finish(true) }
+            .setNegativeButton("取消") { _, _ -> finish(false) }
+            .setOnCancelListener { finish(false) }
+            .setOnDismissListener { finish(false) }      // 被系統關掉（例如 Activity 結束）也算取消
+            .create()
+        d.setCanceledOnTouchOutside(false)
+        d.setOnShowListener {
+            val ok = d.getButton(DialogInterface.BUTTON_POSITIVE)
+            ok.filterTouchesWhenObscured = true
+            ok.isEnabled = false
+            ok.postDelayed({ ok.isEnabled = true }, 800)
+        }
+        d.show()
+    }
+}
