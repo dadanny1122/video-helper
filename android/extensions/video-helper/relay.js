@@ -8,10 +8,11 @@
 (() => {
   const page = window.wrappedJSObject;
   if (!page) return;
-  const TYPES = ['set', 'menu', 'clip'];
+  const TYPES = ['set', 'menu', 'clip', 'xhr', 'xhr.abort', 'stat'];
   const NAME = '__videoHelperHs';
-  let recv = null, proof = null, verified = false, dead = false, badTakes = 0;
+  let recv = null, proof = null, verified = false, dead = false, badTakes = 0, lateTakes = 0;
   const queue = [];
+  const posts = {};                                    // 診斷：相容層送來幾則（依類型；被丟掉的也算）
 
   const deliver = msg => { try { if (recv && verified) recv(cloneInto(msg, window)); } catch (e) {} };
   const forward = m => browser.runtime.sendMessage(m).catch(() => {});
@@ -20,11 +21,12 @@
     let m;
     try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m !== 'object' || !TYPES.includes(m.t)) return;
+    posts[m.t] = (posts[m.t] || 0) + 1;
     if (verified) forward(m);
     else if (queue.length < 50) queue.push(m);
   };
   const take = function (r, p) {
-    if (recv || dead) return null;                    // 只能握一次
+    if (recv || dead) { lateTakes++; return null; }   // 只能握一次
     if (typeof p !== 'string' || p.length !== 64) { badTakes++; return null; }   // 格式不對：不理，繼續等真正的相容層
     try { delete page[NAME]; } catch (e) {}
     recv = r; proof = p;
@@ -46,15 +48,20 @@
   // 新頁面開始：清掉上一頁的腳本選單
   if (window.top === window) forward({ t: 'reset' });
 
-  // 診斷：載入完 4 秒，把自己的狀態告訴 background（只有最上層；只記有沒有、幾個）
+  // 診斷：載入完 4 秒，把自己的狀態告訴 background（只有最上層；只記有沒有、幾個）；App 開選單時 background 也會再問一次
+  const diag = () => ({
+    host: location.hostname, offered: !!page, took: !!recv, proofLen: proof ? proof.length : 0, verified, dead, queued: queue.length,
+    badTakes, lateTakes, posts: Object.assign({}, posts),
+    stillThere: (() => { try { return typeof page[NAME]; } catch (e) { return 'err'; } })(),
+  });
   if (window.top === window) {
-    addEventListener('load', () => setTimeout(() => forward({ t: 'diag', d: {
-      offered: !!page, took: !!recv, proofLen: proof ? proof.length : 0, verified, dead, queued: queue.length, badTakes,
-      stillThere: (() => { try { return typeof page[NAME]; } catch (e) { return 'err'; } })(),
-    } }), 4000), { once: true });
+    addEventListener('load', () => setTimeout(() => forward({ t: 'diag', d: diag() }), 4000), { once: true });
   }
 
   browser.runtime.onMessage.addListener(m => {
+    if (m && m.t === 'diag?') return window.top === window ? Promise.resolve(diag()) : undefined;
     if (m && m.t === 'menu.invoke' && Number.isInteger(m.i) && m.i >= 0 && m.i < 100) deliver({ t: 'menu.invoke', i: m.i });
+    // GM_xmlhttpRequest 的結果（body 是二進位；擴充 → 網頁可以傳二進位，05 D2）
+    if (m && m.t === 'xhr.done' && Number.isInteger(m.id)) deliver(m);
   });
 })();

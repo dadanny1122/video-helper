@@ -24,6 +24,7 @@ SRC = os.path.join(ROOT, 'android', 'extensions', 'video-helper')
 SCRIPT = os.path.join(ROOT, 'video-helper.user.js')
 OUT = os.path.join(ROOT, 'android', 'app', 'src', 'gecko', 'assets', 'videohelper')
 LOCK = os.path.join(SRC, 'ext.lock.json')
+SITES = os.path.join(ROOT, 'nexus', 'net', 'sites.json')       # 支援下載網站的唯一來源（電腦版、節點、Android 共用）
 SOURCE_FILES = ['manifest.json', 'background.js', 'relay.js', 'shim.js', 'include-domains.json']
 
 
@@ -102,7 +103,9 @@ def plan(script_text, include_domains):
         raise BuildError('腳本的 mux.js @require 沒有 #sha256=')
     mux_url, mux_sha = require.split('#sha256=')
     matches = [f'*://*.{h}/*' for h in hosts + extra]
+    fb = re.search(r"const FEEDBACK_URL = '(https://[^'/]+)'", script_text)
     return {
+        'feedback': {'host': fb.group(1)[len('https://'):], 'path': '/feedback'} if fb else None,
         'scriptVersion': version,
         'hosts': hosts,
         'includes': includes,
@@ -121,6 +124,19 @@ def read_json(p):
         return json.load(f)
 
 
+def xhr_sites(path=SITES):
+    with open(path, encoding='utf-8') as f:
+        data = json.load(f)
+    out = []
+    for s in data['sites']:
+        page = [d for d in s['page'] if re.fullmatch(r'[a-z0-9.-]+', d)]
+        media = [d for d in s['media'] if re.fullmatch(r'[a-z0-9.-]+', d)]
+        if len(page) != len(s['page']) or len(media) != len(s['media']):
+            raise BuildError(f"sites.json 的 {s.get('name')} 有不正常的網域")
+        out.append({'name': s['name'], 'page': page, 'media': media})
+    return out
+
+
 def build(out, mux_path, src=SRC, script_path=SCRIPT):
     with open(script_path, encoding='utf-8') as f:
         script = f.read()
@@ -137,11 +153,17 @@ def build(out, mux_path, src=SRC, script_path=SCRIPT):
         shutil.rmtree(out)
     os.makedirs(out)
     manifest['version'] = full
-    manifest['permissions'] = list(manifest['permissions']) + p['matches']
+    xs = xhr_sites()
+    xhr_hosts = sorted({h for x in xs for h in x['media'] + x['page']} - set(p['hosts'] + p['includeDomains']))
+    extra_perm = [f'*://*.{h}/*' for h in xhr_hosts]
+    if p['feedback']:
+        extra_perm.append(f"https://{p['feedback']['host']}/*")
+    manifest['permissions'] = list(manifest['permissions']) + p['matches'] + extra_perm
     for cs in manifest.get('content_scripts', []):
         cs['matches'] = p['matches']                # relay 跟腳本同一批網站
     cfg = {'scriptVersion': p['scriptVersion'], 'fullVersion': full, 'hosts': p['hosts'] + p['includeDomains'],
-           'includes': p['includes'], 'matches': p['matches']}
+           'includes': p['includes'], 'matches': p['matches'],
+           'xhr': {'sites': xs, 'feedback': p['feedback']}}
     with open(os.path.join(src, 'shim.js'), encoding='utf-8') as f:
         shim = f.read()
     bundle = ('(function () {\n'
@@ -167,6 +189,7 @@ def build(out, mux_path, src=SRC, script_path=SCRIPT):
         'mux': p['mux'],
         'files': {name: sha256_file(os.path.join(out, name)) for name in sorted(files)},
         'userscriptSha256': sha256_file(script_path),
+        'sitesJsonSha256': sha256_file(SITES),
     }
     with open(os.path.join(out, 'bundle.lock.json'), 'w', encoding='utf-8') as f:
         f.write(json.dumps(lock, ensure_ascii=False, indent=2) + '\n')
