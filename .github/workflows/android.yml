@@ -5,9 +5,9 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   pull_request:
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   workflow_dispatch:
 
 permissions:
@@ -48,6 +48,9 @@ jobs:
           npm install --no-save playwright@1.48.2
           npx playwright install --with-deps chromium
           node .github/android_bundle_test.js android/app/src/gecko/assets/videohelper
+      # P2-6：攻擊測試（惡意網頁、別的擴充、別的分頁、重送、連發、轉址、內網 IP）
+      - name: Attack tests
+        run: node .github/android_attack_test.js android/app/src/gecko/assets/videohelper
       - name: Built-in extension in desktop Firefox
         run: |
           firefox --version || true

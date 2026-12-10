@@ -84,6 +84,8 @@
     {"ip": "::ffff:127.0.0.1", "public": false},
     {"ip": "::ffff:10.1.2.3", "public": false},
     {"ip": "::ffff:169.254.169.254", "public": false},
+    {"ip": "::ffff:7f00:1", "public": false},
+    {"ip": "::ffff:a00:1", "public": false},
     {"ip": "not-an-ip", "public": false},
     {"ip": "", "public": false},
     {"ip": "999.1.1.1", "public": false}
