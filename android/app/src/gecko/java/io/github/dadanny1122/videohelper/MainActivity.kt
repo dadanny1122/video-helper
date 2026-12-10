@@ -303,7 +303,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                if (id != null && id !in active) error("aborted")          // 被中止（伺服器 IP 不安全）
+                if (id != null && !active.containsKey(id)) error("aborted")          // 被中止（伺服器 IP 不安全）
                 cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); contentResolver.update(u, cv, null, null)
                 Metrics.log("download", JSONObject().put("bytes", n).put("ms", System.currentTimeMillis() - t0).put("status", r.statusCode))
                 NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", true, "存好 ${DownloadGate.sizeText(n)}", host)
