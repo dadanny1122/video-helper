@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.4
+// @version      3.29.5
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -2788,7 +2788,7 @@
       const t0 = Date.now();
 
       const ok = name => { busy = false; panel.innerHTML = `✅ 下載完成<br><small>${name}<br>檔案在「下載」資料夾</small>`; };
-      const fail = msg => { busy = false; panel.textContent = '❌ 下載失敗：' + msg; panel.style.whiteSpace = 'pre-line'; };   // 純文字：msg 可能含伺服器回的字
+      const fail = msg => { busy = false; panel.textContent = msg === '已取消' ? '■ 已取消' : '❌ 下載失敗：' + msg; panel.style.whiteSpace = 'pre-line'; };   // 純文字：msg 可能含伺服器回的字
       let showFrac = (frac, extra) => {
         const el = (Date.now() - t0) / 1000;
         prog.textContent = `${(frac * 100).toFixed(0)}%${extra}｜剩約 ${fmt(el / frac - el)}`;
@@ -2831,6 +2831,8 @@
         // App 內建版：確認後由擴充把這一頁導到影片網址（App 接手存檔），先報備，「擋自動跳轉」才不會攔下來
         const allow = NATIVE_CONFIRM ? [s.url, (() => { try { return new URL(s.url).href; } catch (e) { return s.url; } })()] : [];
         allow.forEach(u => shared.dlAllow.add(u));
+        // App 內建版：播放器跟下載同時讀同一部影片時，影片伺服器會把下載卡住（P2-5d 實機：87MB 兩次中途停住；暫停後一次下完）
+        if (NATIVE_CONFIRM) document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
         const unallow = () => allow.forEach(u => shared.dlAllow.delete(u));
         gmDownload({
           url: s.url,

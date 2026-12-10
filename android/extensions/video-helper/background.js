@@ -476,7 +476,7 @@ async function onPort(m) {
       if (d) dlToTab(d, { t: 'dl.progress', loaded: Number(m.bytes) || 0, total: Number(m.total) > 0 ? Number(m.total) : 0 });
     } else if (m.type === 'download.done') {
       const d = dls.get(String(m.id));
-      if (d) dlFinish(d.id, !!m.ok, dlText(String(m.why || 'SAVE_FAILED')));
+      if (d) dlFinish(d.id, !!m.ok, m.ok ? '' : dlText(String(m.why || 'SAVE_FAILED')));
     } else if (m.type === 'menu.invoke') {
       const e = menus.get(m.tabId);
       if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {
