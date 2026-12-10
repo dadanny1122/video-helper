@@ -79,11 +79,28 @@
       post({ type: 'dl.obs', test, what: 'response', reqType: d.type, status: d.statusCode, host: hostOf(d.url),
              len: Number(h('content-length') || -1), ctype: h('content-type'), disposition: h('content-disposition') ? 'yes' : 'no' });
     };
+    // 方案 1（使用者 2026-12-10 決定）：這個分頁、這一個網址的回應只改一次：Content-Disposition 換成 attachment，
+    // 讓 GeckoView 當成「下載」交給 App（onExternalResponse），而不是在分頁裡直接播；用完立刻拿掉監聽
+    let attached = false;
+    const attach = d => {
+      if (attached || !same(d.url, url)) return {};
+      attached = true;
+      browser.webRequest.onHeadersReceived.removeListener(attach);
+      const hs = d.responseHeaders || [];
+      const had = hs.find(h => h.name.toLowerCase() === 'content-disposition');
+      const out = hs.filter(h => h.name.toLowerCase() !== 'content-disposition');
+      out.push({ name: 'Content-Disposition', value: 'attachment' });
+      post({ type: 'dl.obs', test, what: 'disposition-set', reqType: d.type, status: d.statusCode, host: hostOf(d.url),
+             before: had ? (/^\s*inline/i.test(had.value) ? 'inline' : 'other') : 'none' });
+      return { responseHeaders: out };
+    };
+    browser.webRequest.onHeadersReceived.addListener(attach, filter, ['blocking', 'responseHeaders']);
     if (addRef) browser.webRequest.onBeforeSendHeaders.addListener(inject, filter, ['blocking', 'requestHeaders']);
     browser.webRequest.onSendHeaders.addListener(sent, filter, ['requestHeaders']);
     browser.webRequest.onHeadersReceived.addListener(got, filter, ['responseHeaders']);
     setTimeout(() => {
       try { browser.webRequest.onBeforeSendHeaders.removeListener(inject); } catch (e) {}
+      try { browser.webRequest.onHeadersReceived.removeListener(attach); } catch (e) {}
       try { browser.webRequest.onSendHeaders.removeListener(sent); } catch (e) {}
       try { browser.webRequest.onHeadersReceived.removeListener(got); } catch (e) {}
     }, 90000);

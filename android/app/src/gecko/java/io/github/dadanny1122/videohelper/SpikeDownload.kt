@@ -31,18 +31,15 @@ import java.util.concurrent.Executor
  */
 object SpikeDownload {
     private data class Test(val id: String, val title: String, val method: String, val quality: String, val addRef: Boolean, val abortAt: Long)
+    // 方案 1（2026-12-10 使用者決定）：只用 M1（點連結、保留瀏覽器自己送的完整 Referer），M2 放棄；
+    // 擴充對這一個回應補 Content-Disposition: attachment。T3 不另外補 Referer，只記 M1 送出的 Referer（跟 T2 同一次）
     private val TESTS = listOf(
-        Test("T1-M1", "T1 XVideos 最小 MP4｜M1 <a download>", "M1", "smallest", false, 0),
-        Test("T1-M2", "T1 XVideos 最小 MP4｜M2 分頁導過去", "M2", "smallest", false, 0),
-        Test("T2-M1", "T2 Pornhub 240p 不補 Referer｜M1", "M1", "240", false, 0),
-        Test("T2-M2", "T2 Pornhub 240p 不補 Referer｜M2", "M2", "240", false, 0),
-        Test("T3-M1", "T3 Pornhub 240p 補完整 Referer｜M1", "M1", "240", true, 0),
-        Test("T3-M2", "T3 Pornhub 240p 補完整 Referer｜M2", "M2", "240", true, 0),
-        Test("T4-XV-M1", "T4 XVideos 最小 MP4｜收 4MB 後中斷｜M1", "M1", "smallest", false, 4L shl 20),
-        Test("T4-XV-M2", "T4 XVideos 最小 MP4｜收 4MB 後中斷｜M2", "M2", "smallest", false, 4L shl 20),
-        Test("T4-PH-M1", "T4 Pornhub 240p 補 Referer｜收 20MB 後中斷｜M1", "M1", "240", true, 20L shl 20),
-        Test("T4-PH-M2", "T4 Pornhub 240p 補 Referer｜收 20MB 後中斷｜M2", "M2", "240", true, 20L shl 20),
+        Test("T1", "T1 XVideos 最小 MP4｜M1＋attachment", "M1", "smallest", false, 0),
+        Test("T2T3", "T2／T3 Pornhub 240p｜M1＋attachment（記 Referer、記憶體）", "M1", "240", false, 0),
+        Test("T4-XV", "T4 XVideos 最小 MP4｜收 4MB 後中斷", "M1", "smallest", false, 4L shl 20),
+        Test("T4-PH", "T4 Pornhub 240p｜收 20MB 後中斷", "M1", "240", false, 20L shl 20),
     )
+    private var pageUrlNow: () -> String = { "" }
 
     private class Armed(val test: Test, val host: String, val until: Long, val rec: JSONObject)
     @Volatile private var armed: Armed? = null
@@ -98,6 +95,7 @@ object SpikeDownload {
         if (current != null) { toast("上一個測試還在跑"); return }
         val p = port ?: run { toast("vh-spike 還沒連上（等幾秒再試）"); return }
         activity = a
+        pageUrlNow = pageUrl
         val url = pageUrl()
         val rec = JSONObject().put("test", t.id).put("title", t.title).put("t0", now()).put("startedAt", stamp())
             .put("pageHost", hostOf(url)).put("ext", JSONArray()).put("abortAt", t.abortAt)
@@ -234,6 +232,12 @@ object SpikeDownload {
         main.post {
             if (current !== rec) return@post
             rec.put("verdict", verdict).put("totalMs", now() - rec.optLong("t0"))
+            // 原本的分頁有沒有留在影片頁（沒有被導去直接播 MP4）
+            if (!rec.has("pageAfter")) {
+                val u = runCatching { pageUrlNow() }.getOrDefault("")
+                rec.put("pageAfter", JSONObject().put("host", hostOf(u)).put("isMp4", u.substringBefore('?').endsWith(".mp4"))
+                    .put("stayedOnVideoPage", hostOf(u) == rec.optString("pageHost") && !u.substringBefore('?').endsWith(".mp4")))
+            }
             synchronized(this) { results += rec }
             current = null; currentTest = null; armed = null
             Metrics.log("dlspike", JSONObject(rec.toString()))
@@ -257,7 +261,7 @@ object SpikeDownload {
                 if (it.optBoolean("aborted")) sb.append("  中斷後每秒流量 ${it.opt("uidRxPerSecAfterClose")}｜刪除 ${it.opt("deletedRows")} 筆｜剩下 pending ${it.opt("pendingLeft")}\n")
             }
             r.optJSONArray("ext")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> sb.append("  擴充看到：${o.optString("what")} ${o.opt("reqType")} ${o.opt("status") ?: ""} ${o.opt("referer") ?: ""} ${o.opt("len") ?: ""}\n") } }
-            r.optJSONObject("pageAfter")?.let { sb.append("  分頁現在：${it.opt("host")}（是 MP4：${it.opt("isMp4")}）\n") }
+            r.optJSONObject("pageAfter")?.let { sb.append("  分頁現在：${it.opt("host")}（是 MP4：${it.opt("isMp4")}，留在影片頁：${it.opt("stayedOnVideoPage")}）\n") }
             if (r.has("error")) sb.append("  錯誤：${r.optString("error")}\n")
         }
         return sb.toString()
