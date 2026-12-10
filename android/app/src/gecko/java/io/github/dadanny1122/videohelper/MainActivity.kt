@@ -52,6 +52,7 @@ class MainActivity : Activity() {
             override fun onEnabled(extension: WebExtension) = wire(extension)
         })
         ctl.list().accept({ list -> list?.forEach { wire(it) } }, {})
+        io.execute { cleanupPending() }     // P2-5c：上次沒寫完的下載
         // 內建擴充（不用簽章、可用 Native Messaging；只有登記在 BuiltIns 的拿得到 NativeBridge）
         // ensureBuiltIn：版本一樣不重裝、不一樣才換（P2-1 V5 實測，升降版設定都保留）
         BuiltIns.ALL.forEach { b ->
@@ -143,11 +144,14 @@ class MainActivity : Activity() {
     // ---------- 分頁 ----------
     private fun configure(s: GeckoSession) {
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
-            override fun onPageStart(session: GeckoSession, url: String) { if (session === current) shell.url.setText(url) }
+            // 下載用的導覽（已確認、要交給 onExternalResponse 的影片網址）不要顯示在網址列：網址含使用者 IP 參數（P2-5-0 §2-1）
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (session === current && NativeBridge.gateOrNull()?.isDownloadNavigation(url) != true) shell.url.setText(url)
+            }
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-                if (url == null) return
+                if (url == null || NativeBridge.gateOrNull()?.isDownloadNavigation(url) == true) return
                 pageUrl[session] = url
                 if (session === current) shell.url.setText(url)
             }
@@ -218,32 +222,106 @@ class MainActivity : Activity() {
         })
     }
 
-    /** 網頁或擴充（例如 Violentmonkey 的 GM_download 退回下載連結）觸發的下載 → 存到「下載」 */
+    /**
+     * 網頁或擴充觸發的下載（P2-5c，docs/mobile/03 §4.4）：
+     * - 對得上「已確認」的 download.request（DownloadGate）→ 讀資料前先檢查狀態碼／類型／大小，通過才存
+     * - 對不上（HLS blob、暴力猴、網頁自己的下載連結）→ 另外跳原生確認畫面，使用者按「下載」才存
+     * 取消或檢查不過 → 關掉資料流（網路馬上停，P2-5-0 T4）
+     */
     private fun saveDownload(r: WebResponse) {
-        if (Spike.onDownload(r, io)) return   // P2-1 V6：驗證中的 blob 下載只數大小、不存檔
-        val name = (r.headers["Content-Disposition"]?.substringAfter("filename=", "")?.trim('"', ' ', ';')
-            ?.takeIf { it.isNotEmpty() } ?: r.uri.substringAfterLast('/').substringBefore('?').ifEmpty { "download.bin" })
-            .replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
-        val body = r.body ?: run { toast("下載失敗：沒有內容"); return }
+        if (Spike.onDownload(r, io)) return   // P2-1 V6：驗證中的 blob 下載只數大小、不存檔（只有按了驗證才會接手）
+        current?.let { s -> pageUrl[s]?.let { shell.url.setText(it) } }    // 網址列回到目前的網頁
+        val type = header(r, "Content-Type")
+        val len = header(r, "Content-Length")?.trim()?.toLongOrNull()
+        val gate = NativeBridge.gate(this)
+        val req = gate.match(r.uri)
+        if (req != null) {
+            val bad = gate.preflight(req, r.statusCode, type, len)
+            if (bad != null) {
+                drop(r)
+                NativeBridge.log.add(BuiltIns.VIDEO_HELPER.id, "download.save", false, bad, req.host)
+                NativeBridge.saved(req.id, false, bad, 0)
+                toast("❌ 沒有下載：${why(bad)}")
+                return
+            }
+            store(r, req.name, req.host, req.id)
+            return
+        }
+        val name = DownloadGate.fileName(header(r, "Content-Disposition"), r.uri)
+        val from = DownloadGate.sourceText(r.uri)
+        DownloadConfirm.ask(this, "要下載這個檔案嗎？", listOf("來源：$from", "檔名：$name", "大小：${DownloadGate.sizeText(len)}", "存到：下載/VideoHelper")) { ok ->
+            NativeBridge.log.add("", "download.other", ok, if (ok) "使用者按下載" else "使用者取消", DownloadGate.hostOrEmpty(r.uri.removePrefix("blob:")))
+            if (ok) store(r, name, "", null) else drop(r)
+        }
+    }
+
+    private fun header(r: WebResponse, name: String): String? = r.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
+
+    private fun why(code: String) = when (code) {
+        "HTTP_STATUS" -> "網站沒有給檔案（狀態碼不對）"
+        "BAD_TYPE" -> "網站回的不是影片"
+        "TOO_SMALL" -> "檔案太小，不像影片（可能是錯誤頁）"
+        "SIZE_MISMATCH" -> "檔案大小跟查到的不一樣"
+        else -> code
+    }
+
+    /** 不要了：關掉資料流（另開執行緒，免得排在正在存的下載後面） */
+    private fun drop(r: WebResponse) { Thread { runCatching { r.body?.close() } }.start() }
+
+    /** 邊收邊寫進 下載/VideoHelper；失敗刪掉半成品；id 不是 null 代表是 download.request，結果回報給 background */
+    private fun store(r: WebResponse, name: String, host: String, id: String?) {
+        val body = r.body ?: run {
+            toast("下載失敗：沒有內容"); id?.let { NativeBridge.saved(it, false, "NO_BODY", 0) }; return
+        }
         toast("⬇ 下載中：$name")
+        saving.incrementAndGet()
         io.execute {
             val t0 = System.currentTimeMillis()
+            var uri: android.net.Uri? = null
+            var n = 0L
             try {
                 val cv = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
                     put(MediaStore.Downloads.RELATIVE_PATH, "Download/VideoHelper")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
-                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)!!
-                var n = 0L
-                contentResolver.openOutputStream(uri)!!.use { out -> body.use { n = it.copyTo(out) } }
-                cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); contentResolver.update(uri, cv, null, null)
-                Metrics.log("download", JSONObject().put("name", name).put("bytes", n).put("ms", System.currentTimeMillis() - t0).put("status", r.statusCode))
-                runOnUiThread { toast("✅ 已存到 下載/VideoHelper：$name（${n / 1024} KB）") }
+                val u = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: error("MediaStore insert")
+                uri = u
+                contentResolver.openOutputStream(u)!!.use { out -> body.use { n = it.copyTo(out, 256 * 1024) } }
+                cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); contentResolver.update(u, cv, null, null)
+                Metrics.log("download", JSONObject().put("bytes", n).put("ms", System.currentTimeMillis() - t0).put("status", r.statusCode))
+                NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", true, "存好 ${DownloadGate.sizeText(n)}", host)
+                id?.let { NativeBridge.saved(it, true, "", n) }
+                toast("✅ 已存到 下載/VideoHelper：$name（${DownloadGate.sizeText(n)}）")
             } catch (e: Exception) {
-                runOnUiThread { toast("❌ 下載失敗：${e.message}") }
+                uri?.let { u -> runCatching { contentResolver.delete(u, null, null) } }      // 不留半成品
+                NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", false, "失敗：${e.javaClass.simpleName}", host)
+                id?.let { NativeBridge.saved(it, false, "SAVE_FAILED", n) }
+                toast("❌ 下載失敗（已刪掉沒寫完的檔案）")
+            } finally {
+                saving.decrementAndGet()
             }
         }
+    }
+
+    /** App 啟動時清掉上次沒寫完的下載（App 被關、當機留下的 IS_PENDING=1）；正在存的時候不清 */
+    private fun cleanupPending() {
+        if (saving.get() > 0) return
+        val n = runCatching {
+            val sel = "${MediaStore.Downloads.IS_PENDING}=1 AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?"
+            val args = arrayOf("Download/VideoHelper%")
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                contentResolver.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI, Bundle().apply {
+                    putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, sel)
+                    putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+                    putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                })
+            } else {
+                @Suppress("DEPRECATION")
+                contentResolver.delete(MediaStore.setIncludePending(MediaStore.Downloads.EXTERNAL_CONTENT_URI), sel, args)
+            }
+        }.getOrDefault(0)
+        if (n > 0) runOnUiThread { NativeBridge.note("清掉上次沒寫完的下載 $n 個") }
     }
 
     // ---------- 選單 ----------
@@ -370,6 +448,8 @@ class MainActivity : Activity() {
     override fun onBackPressed() = goBackOrExit()
 
     companion object {
+        /** 正在存的下載數（整個程序共用：Activity 重建時不要把還在寫的檔案當成半成品清掉） */
+        val saving = java.util.concurrent.atomic.AtomicInteger(0)
         const val PREF_VH = "builtin_vh"
         const val PROBE_ID = "vh-probe@app"
         const val PROBE_URI = "resource://android/assets/vhprobe/"
