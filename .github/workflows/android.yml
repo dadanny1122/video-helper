@@ -5,9 +5,9 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   pull_request:
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   workflow_dispatch:
 
 permissions:
@@ -126,6 +126,24 @@ jobs:
         run: |
           python3 -I android/tools/bundle_ext.py check-lock
           python3 -I android/tools/bundle_ext.py build --mux android/app/src/webview/assets/mux.min.js
+      # P2-5a：原生端純 Kotlin 單元測試（UrlGuard 跟 nexus/net/guard.py 共用 nexus/net/guard_cases.json）
+      # AGP 9 預設只幫 debug 建單元測試工作（testBuildType＝debug），所以跑 testGeckoDebugUnitTest
+      - name: Unit tests (JUnit)
+        working-directory: android
+        run: gradle --no-daemon testGeckoDebugUnitTest -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+      - name: Unit test counts (fail if none ran)
+        if: always()
+        run: |
+          mkdir -p out/junit && cp -r android/app/build/test-results/testGeckoDebugUnitTest/. out/junit/ || true
+          python3 -I - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          for x in glob.glob("android/app/build/test-results/testGeckoDebugUnitTest/*.xml"):
+              r = ET.parse(x).getroot()
+              t += int(r.get("tests", 0)); f += int(r.get("failures", 0)); e += int(r.get("errors", 0)); s += int(r.get("skipped", 0))
+          print(f"::notice title=JUnit::{t} 個測試，失敗 {f}、錯誤 {e}、略過 {s}")
+          sys.exit(1 if t == 0 or f or e else 0)
+          PY
       - name: Build release APKs (gecko + webview)
         working-directory: android
         run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
