@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.2
+// @version      3.29.3
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -108,6 +108,8 @@
           .catch(e => { o.onerror ? o.onerror(e) : o.ontimeout && o.ontimeout(e); });
       });
   const NATIVE_DL = typeof GM_download === 'function';   // 有沒有「直接存檔」的能力（iPhone 的 Userscripts 沒有）
+  // Android App 內建版：MP4 下載每次都會跳 App 自己的確認畫面（網頁偽造不了），頁內就不再問一次（docs/mobile/03 §12.1-3）
+  const NATIVE_CONFIRM = typeof GM_info === 'object' && !!GM_info && GM_info.scriptHandler === 'VideoHelper Android' && NATIVE_DL;
   const gmDownload = typeof GM_download === 'function' ? GM_download
     : (o => {                                        // 沒有 GM_download：先抓成檔案，再用「下載連結」存
         gmXhr({ url: o.url, headers: o.headers, responseType: 'blob', onprogress: o.onprogress,
@@ -2763,7 +2765,7 @@
         row.addEventListener('click', () => {
           if (s.kind === 'page') { if (!IS_MOBILE) toPc.click(); return; }   // 這行只能交給電腦版（手機送不過去）
           const big = bytes > 2e9 ? '\n\n⚠ 檔案很大，下載完成前請不要關閉這個分頁' : '';
-          if (!vhConfirm(`確定要下載嗎？\n\n${s.label}（${typeText}）\n${sizeText}｜${timeText}${big}`)) return;
+          if (!(s.kind === 'mp4' && NATIVE_CONFIRM) && !vhConfirm(`確定要下載嗎？\n\n${s.label}（${typeText}）\n${sizeText}｜${timeText}${big}`)) return;
           startDownload(s, bytes);
         });
         panel.appendChild(row);
@@ -2829,6 +2831,7 @@
           url: s.url,
           headers: FROM_PAGE(),
           name: baseName + '.mp4',
+          size: Number.isInteger(bytes) && bytes > 0 ? bytes : undefined,   // App 內建版用來核對大小（其他管理器不認這個欄位）
           onprogress: e => {
             const total = e.total || bytes;
             if (!e.loaded) return;

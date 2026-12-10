@@ -191,6 +191,162 @@ function installWebRequest() {
   browser.webRequest.onErrorOccurred.addListener(forgetRequest, filter);
 }
 
+// ---- GM_download（P2-5d，docs/mobile/03 §4.4）----
+// 流程：相容層送 dl → 這裡照網址規則檢查 → download.request 給 App（原生再檢查一次、跳確認畫面）
+//   → App 用長連線告訴我們使用者的決定 → 確認分頁還在同一頁 → 登記「這個分頁＋這一個網址、只一次」
+//   → 叫那一頁的 relay 點連結（瀏覽器自己下載：帶網站 Cookie、自己的 Referer）
+//   → webRequest 只對那一個回應補 Content-Disposition: attachment（GeckoView 才會交給 App 存，不是在分頁裡播）
+//   → 轉址每一次都重新檢查（最多 5 次）；伺服器 IP 不是公開位址就中止 → App 存檔、回報進度與結果 → 送回發出請求的分頁
+const DL = { askMs: 120000, armMs: 30000, maxRedirects: 5, nativeMs: 5000, perTab: 3 };
+const dls = new Map();                           // id（32 hex，這裡產生）→ 一筆下載
+const randHex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+const dlName = n => String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').trim().replace(/^\.+/, '').slice(0, 120).trim() || 'video.mp4';
+const DL_TEXT = {
+  BUSY: '已經有一個下載在等你確認', RATE: '下載太頻繁，等一分鐘再試', REPLAY: '重複的下載要求', STALE: '要求過期了，再按一次下載',
+  NET_OTHER_SITE: '影片不在這個網站的伺服器上', NET_PAGE_NOT_SITE: '這個網站不支援下載', HTTP_STATUS: '網站沒有給檔案（狀態碼不對）',
+  BAD_TYPE: '網站回的不是影片', TOO_SMALL: '檔案太小，不像影片（可能是錯誤頁）', SIZE_MISMATCH: '檔案大小跟查到的不一樣',
+  SAVE_FAILED: '存檔失敗', NO_BODY: '網站沒有給內容', native: 'App 沒有回應',
+};
+const dlText = code => DL_TEXT[code] || (/^(NET_|not-|host-|site-|port|ip|credentials|bad-url)/.test(String(code)) ? '這個網址不能下載（' + code + '）' : '下載失敗（' + String(code).slice(0, 40) + '）');
+function dlPolicy(url, pageUrl) {
+  const fb = cfg.xhr.feedback;
+  if (fb && hostOf(url) === fb.host) return 'host-not-allowed';
+  return xhrPolicy({ url, method: 'GET' }, pageUrl);
+}
+// 公開網路位址才算（跟原生 UrlGuard.ipIsPublic、nexus/net/guard.py 同一份測試案例 nexus/net/guard_cases.json）
+function ipIsPublic(ip) {
+  let s = String(ip || '').split('%')[0];
+  const v4 = t => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(t); if (!m) return null;
+    const b = m.slice(1).map(Number); return b.every((x, i) => x <= 255 && String(x) === m[i + 1]) ? b : null; };
+  const in4 = (b, net, bits) => { const n = net.split('.').map(Number); let k = bits;
+    for (let i = 0; i < 4 && k > 0; i++, k -= 8) { const mask = k >= 8 ? 255 : (0xff << (8 - k)) & 255; if ((b[i] & mask) !== (n[i] & mask)) return false; } return true; };
+  const pub4 = b => ![['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+    ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+    ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]].some(([n, k]) => in4(b, n, k));
+  let b4 = v4(s);
+  if (b4) return pub4(b4);
+  if (!s.includes(':') || s.length > 45 || !/^[0-9a-fA-F:.]+$/.test(s)) return false;
+  let tail = null;
+  const lc = s.lastIndexOf(':');
+  if (s.slice(lc + 1).includes('.')) { tail = v4(s.slice(lc + 1)); if (!tail) return false; s = s.slice(0, lc + 1) + '0:0'; }
+  if (s.split('::').length > 2) return false;
+  const g = p => (p ? p.split(':') : []);
+  let parts;
+  if (s.includes('::')) { const [l, r] = s.split('::'); const L = g(l), R = g(r); if (L.length + R.length > 7) return false;
+    parts = L.concat(Array(8 - L.length - R.length).fill('0'), R); } else parts = g(s);
+  if (parts.length !== 8 || parts.some(p => !/^[0-9a-fA-F]{1,4}$/.test(p))) return false;
+  const w = parts.map(p => parseInt(p, 16));
+  if (tail) { w[6] = tail[0] * 256 + tail[1]; w[7] = tail[2] * 256 + tail[3]; }
+  if (w.slice(0, 5).every(x => x === 0) && w[5] === 0xffff) return pub4([w[6] >> 8, w[6] & 255, w[7] >> 8, w[7] & 255]);
+  const pre = (bits, ...ws) => { let k = bits; for (let i = 0; k > 0; i++, k -= 16) { const mask = k >= 16 ? 0xffff : (0xffff << (16 - k)) & 0xffff;
+    if ((w[i] & mask) !== ((ws[i] || 0) & mask)) return false; } return true; };
+  if (w.every(x => x === 0)) return false;                                        // ::
+  if (w.slice(0, 7).every(x => x === 0) && w[7] === 1) return false;              // ::1
+  return !(pre(48, 0x64, 0xff9b, 1) || pre(64, 0x100) || pre(23, 0x2001) || pre(32, 0x2001, 0xdb8) || pre(16, 0x2002) ||
+           pre(7, 0xfc00) || pre(10, 0xfe80) || pre(8, 0xff00));
+}
+const dlToTab = (d, msg) => browser.tabs.sendMessage(d.tab, Object.assign({ id: d.sid }, msg), { frameId: 0 }).catch(() => {});
+function dlDisarm(d) {
+  clearTimeout(d.timer); clearTimeout(d.armTimer);
+  try { if (d.onHdr) browser.webRequest.onHeadersReceived.removeListener(d.onHdr); } catch (e) {}
+  try { if (d.onStart) browser.webRequest.onResponseStarted.removeListener(d.onStart); } catch (e) {}
+  try { if (d.onUpd) browser.tabs.onUpdated.removeListener(d.onUpd); } catch (e) {}
+  d.onHdr = d.onStart = d.onUpd = null;
+}
+function dlFinish(id, ok, error, quiet) {
+  const d = dls.get(id);
+  if (!d) return;
+  dlDisarm(d); dls.delete(id);
+  stats.dl[ok ? 'ok' : 'fail'] = (stats.dl[ok ? 'ok' : 'fail'] || 0) + 1;
+  if (!quiet) dlToTab(d, { t: 'dl.done', ok: !!ok, error: ok ? '' : String(error || '下載失敗') });
+}
+const nativeCall = msg => Promise.race([tellApp(msg), sleep(DL.nativeMs).then(() => null)])
+  .then(r => { if (typeof r === 'string') { try { return JSON.parse(r); } catch (e) { return null; } } return r; });
+
+async function dlRequest(m, sender) {
+  const tab = sender.tab.id;
+  const sid = Number(m.id);
+  const reply = (d, error) => { dlToTab(d, { t: 'dl.done', ok: false, error }); return { ok: false }; };
+  if (sender.frameId !== 0 || !Number.isInteger(sid) || sid < 1 || typeof m.url !== 'string' || m.url.length > 2048) return reject('dl', m, sender);
+  const why = dlPolicy(m.url, sender.url);
+  if (why) return reply({ tab, sid }, dlText(why));
+  if ([...dls.values()].filter(x => x.tab === tab).length >= DL.perTab) return reply({ tab, sid }, '這個分頁的下載太多了');
+  const id = randHex(16);
+  const d = { id, tab, sid, url: m.url, cur: m.url, pageUrl: stripHash(sender.url), state: 'ask', redirects: 0 };
+  dls.set(id, d);
+  const req = { action: 'download.request', id, tabId: tab, frameId: 0, pageUrl: d.pageUrl, url: m.url, name: dlName(m.name), ts: Date.now() };
+  if (Number.isInteger(m.size) && m.size > 0) req.size = m.size;
+  const r = await nativeCall(req);
+  if (!r || !r.ok) { dlFinish(id, false, dlText((r && r.error) || 'native')); return { ok: false }; }
+  d.timer = setTimeout(() => dlFinish(id, false, '確認畫面太久沒回應'), DL.askMs);
+  return { ok: true };
+}
+
+function dlArm(d) {
+  d.state = 'armed';
+  const filter = { urls: allHosts().map(h => '*://*.' + h + '/*'), tabId: d.tab, types: ['main_frame'] };
+  d.onHdr = det => dlHeaders(d, det);
+  d.onStart = det => {
+    if (det.url !== d.cur) return;
+    try { browser.webRequest.onResponseStarted.removeListener(d.onStart); } catch (e) {}
+    d.onStart = null;
+    if (det.ip && !ipIsPublic(det.ip)) {                       // 寫檔前中止（App 刪掉半成品）
+      try { if (port) port.postMessage({ type: 'download.abort', id: d.id }); } catch (e) {}
+      dlFinish(d.id, false, '影片伺服器的位址不安全，已中止');
+    }
+  };
+  // 補標頭沒對上 → 分頁會被導去直接播影片（07 §2-2）→ 回上一頁＋告訴腳本
+  d.onUpd = (tabId, info) => {
+    if (tabId !== d.tab || !info.url || d.state !== 'armed' || stripHash(info.url) !== stripHash(d.cur)) return;
+    try { browser.tabs.goBack(d.tab); } catch (e) {}
+    dlFinish(d.id, false, '下載沒有開始（網頁被導去播放影片，已回上一頁）');
+  };
+  browser.webRequest.onHeadersReceived.addListener(d.onHdr, filter, ['blocking', 'responseHeaders']);
+  browser.webRequest.onResponseStarted.addListener(d.onStart, filter);
+  browser.tabs.onUpdated.addListener(d.onUpd);
+  d.armTimer = setTimeout(() => { if (d.state === 'armed') dlFinish(d.id, false, '下載沒有開始（逾時）'); }, DL.armMs);
+}
+
+function dlHeaders(d, det) {
+  if (det.url !== d.cur || d.state !== 'armed') return {};
+  const hs = det.responseHeaders || [];
+  const st = det.statusCode;
+  if (st >= 300 && st < 400) {
+    const loc = (hs.find(h => h.name.toLowerCase() === 'location') || {}).value;
+    let next = null;
+    try { next = new URL(loc, det.url).href; } catch (e) {}
+    if (!next || ++d.redirects > DL.maxRedirects || dlPolicy(next, d.pageUrl)) {
+      dlFinish(d.id, false, next ? '影片轉到不允許的地方，已停止' : '轉址格式不對');
+      return { cancel: true };
+    }
+    d.cur = next;
+    return {};
+  }
+  if (st < 200 || st >= 300) { dlFinish(d.id, false, dlText('HTTP_STATUS') + '（' + st + '）'); return { cancel: true }; }
+  if (det.ip && !ipIsPublic(det.ip)) { dlFinish(d.id, false, '影片伺服器的位址不安全，已中止'); return { cancel: true }; }
+  const out = hs.filter(h => h.name.toLowerCase() !== 'content-disposition');
+  out.push({ name: 'Content-Disposition', value: 'attachment' });
+  d.state = 'saving';
+  try { browser.webRequest.onHeadersReceived.removeListener(d.onHdr); } catch (e) {}
+  d.onHdr = null;
+  clearTimeout(d.armTimer);
+  dlToTab(d, { t: 'dl.progress', loaded: 0, total: 0 });
+  return { responseHeaders: out };
+}
+
+async function dlDecision(m) {
+  const d = dls.get(String(m.id));
+  if (!d || d.state !== 'ask') return;
+  clearTimeout(d.timer);
+  if (!m.ok) return dlFinish(d.id, false, '已取消');
+  let t = null;
+  try { t = await browser.tabs.get(d.tab); } catch (e) {}
+  if (!t || normUrl(t.url) !== normUrl(d.pageUrl)) return dlFinish(d.id, false, '分頁已經換頁，沒有下載');   // 07 §2-3
+  dlArm(d);
+  const r = await browser.tabs.sendMessage(d.tab, { t: 'dl.go', url: d.url, page: d.pageUrl }, { frameId: 0 }).catch(() => null);
+  if (!r || !r.ok) dlFinish(d.id, false, '頁面已經換了，沒有下載');
+}
+
 // ---- 誰送來的：只收自己的內容腳本、而且是腳本宣告的網站 ----
 function hostOk(url) {
   try {
@@ -210,7 +366,7 @@ const stripHash = u => String(u || '').split('#')[0];
 const normUrl = u => { try { const x = new URL(u); return x.origin + x.pathname.replace(/\/+$/, '') + x.search; } catch (e) { return stripHash(u); } };
 
 // 診斷（P2-3 實機：選單訊息完全沒到 background）：收到幾則、為什麼被拒、relay 自己的狀態；只記數字和網域
-const stats = { rx: {}, rej: {}, lastRej: null, relay: null, xhr: {}, dup: 0, wr: 0 };
+const stats = { rx: {}, rej: {}, lastRej: null, relay: null, xhr: {}, dl: {}, dup: 0, wr: 0 };
 const hostOf = u => { try { return new URL(u).hostname; } catch (e) { return String(u || '').slice(0, 40); } };
 function reject(why, m, sender) {
   stats.rej[why] = (stats.rej[why] || 0) + 1;
@@ -247,6 +403,7 @@ async function onContent(m, sender) {
     return { ok: true };
   }
   if (m.t === 'xhr') { doXhr(m, sender); return { ok: true }; }           // 結果另外用 xhr.done 送回去
+  if (m.t === 'dl') return dlRequest(m, sender);                          // 結果另外用 dl.progress／dl.done 送回去
   if (m.t === 'xhr.abort') { const ac = xhrInflight.get(tab + ':' + Number(m.id)); if (ac) ac.abort(); return { ok: true }; }
   if (m.t === 'clip') {
     if (typeof m.text !== 'string' || m.text.length > LIMITS.clip) return { ok: false };
@@ -262,6 +419,7 @@ async function onContent(m, sender) {
 browser.runtime.onMessage.addListener(onContent);
 browser.tabs.onRemoved.addListener(tab => {
   menus.delete(tab); clipTimes.delete(tab); hsReq.delete(tab);
+  for (const d of [...dls.values()]) if (d.tab === tab && d.state !== 'saving') dlFinish(d.id, false, '', true);   // 還沒開始存的取消；存檔中的讓 App 存完
   for (const [k, ac] of xhrInflight) if (k.startsWith(tab + ':')) ac.abort();     // 分頁關了，還在跑的請求都停掉
 });
 
@@ -305,7 +463,15 @@ async function onPort(m) {
       port.postMessage({ type: 'menu.list', req: m.req, tabId: e ? p.tab : -1, names: e ? e.names : [], how: p.how, ms: Date.now() - t0,
                          dbg: JSON.stringify({ active: p.active, menuTabs: [...menus.keys()], hs: Object.fromEntries(hsReq),
                                                rx: stats.rx, rej: stats.rej, lastRej: stats.lastRej, relay: stats.relay, portRx: stats.portRx,
-                                               xhr: stats.xhr, dup: stats.dup, wr: stats.wr }) });
+                                               xhr: stats.xhr, dl: stats.dl, dup: stats.dup, wr: stats.wr }) });
+    } else if (m.type === 'download.decision') {
+      await dlDecision(m);
+    } else if (m.type === 'download.progress') {
+      const d = dls.get(String(m.id));
+      if (d) dlToTab(d, { t: 'dl.progress', loaded: Number(m.bytes) || 0, total: Number(m.total) > 0 ? Number(m.total) : 0 });
+    } else if (m.type === 'download.done') {
+      const d = dls.get(String(m.id));
+      if (d) dlFinish(d.id, !!m.ok, dlText(String(m.why || 'SAVE_FAILED')));
     } else if (m.type === 'menu.invoke') {
       const e = menus.get(m.tabId);
       if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {
@@ -351,4 +517,5 @@ function connect() {
 })();
 
 // 給自動測試用（不會被網頁叫到：網頁沒有擴充 API）
-if (typeof globalThis.__VH_TEST__ === 'object') Object.assign(globalThis.__VH_TEST__, { snapshotCode, onContent, hostOk, onPort, connect, xhrPolicy, onSendHeaders, refByMarker, setCfg: c => { cfg = c; } });
+if (typeof globalThis.__VH_TEST__ === 'object') Object.assign(globalThis.__VH_TEST__, { snapshotCode, onContent, hostOk, onPort, connect, xhrPolicy, onSendHeaders, refByMarker, setCfg: c => { cfg = c; },
+  ipIsPublic, dlPolicy, dlName, dls, dlHeaders, dlDecision, onPortMsg: m => onPort(m) });

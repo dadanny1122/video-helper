@@ -61,6 +61,8 @@ object VhPort {
             override fun onPortMessage(message: Any, port: WebExtension.Port) {
                 android.util.Log.i("VHPort", "app rx ${message.javaClass.simpleName} ${message.toString().take(160)}")
                 val m = message as? JSONObject ?: return
+                // P2-5d：擴充發現伺服器 IP 不安全 → 中止正在存的那一個（App 刪掉半成品）
+                if (m.optString("type") == "download.abort") { MainActivity.abortDownload(m.optString("id").take(32)); return }
                 if (m.optString("type") != "menu.list") return
                 val req = m.optInt("req", -1)
                 val took = synchronized(this@VhPort) { sentAt.remove(req) }?.let { System.currentTimeMillis() - it }
@@ -100,7 +102,7 @@ object VhPort {
     }
 
     /** 下載的決定／結果送給 background（沒有長連線就丟掉；background 那邊有逾時） */
-    fun send(m: JSONObject) { port?.postMessage(m) }
+    fun send(m: JSONObject) { main.post { runCatching { port?.postMessage(m) } } }   // GeckoView 的 Port 要在主執行緒用；存檔在背景執行緒
 
     fun invoke(tabId: Int, index: Int) {
         port?.postMessage(JSONObject().put("type", "menu.invoke").put("tabId", tabId).put("i", index))
