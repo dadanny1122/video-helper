@@ -252,7 +252,13 @@ jobs:
           script: python3 -I .github/android_emulator_test.py out/videohelper-gecko-debug-x86_64.apk /tmp/ubo.xpi out/emulator
       - name: Warn only (not blocking yet)
         if: failure()
-        run: echo "::warning title=P2-8 模擬器::模擬器測試沒過（目前只警告、不擋 PR）；看 artifact p2-emulator"
+        run: |
+          # 測試前的步驟就失敗（打包、KVM、模擬器開不起來）＝沒有 emulator.json：補一則 INCONCLUSIVE 結果，
+          # 讓 .github/emulator_streak.py 跳過這次（不算通過、不歸零），不會誤當成起算點以前的舊 run
+          if [ ! -f out/emulator/emulator.json ]; then
+            echo "::notice title=P2-8 結果::INCONCLUSIVE｜測試前的步驟失敗，沒跑到測試（不算通過）"
+          fi
+          echo "::warning title=P2-8 模擬器::模擬器測試沒過（目前只警告、不擋 PR）；看 artifact p2-emulator"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
