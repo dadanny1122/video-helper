@@ -6,6 +6,9 @@
 4. 內建版開＋uBO：兩個一起跑，腳本照樣有跑、uBO 是啟用的
 5. 內建版關＋uBO：腳本不跑
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
+https：pornhub.com 在 HSTS 預載名單裡，GeckoView 一定改走 https。所以現場產生測試用 CA，代理用它簽的憑證回假網站；
+CA 用 certutil 加進 App profile 的 cert9.db（debug 版才能 run-as；不 root、不改 /system、不動手機）。
+需要 openssl、certutil（libnss3-tools）。
 測試入口（intent extra）只有 debug 版有：android/app/src/geckoDebug/.../TestHooks.kt。
 模擬器不是 Pixel：這裡抓「會不會壞」，手機行為以 Pixel 實機為準。
 用法：python3 -I .github/android_emulator_test.py <debug.apk> <ublock.xpi> <輸出資料夾>
@@ -14,6 +17,7 @@ import http.server
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import threading
@@ -40,6 +44,9 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 })();
 </script></body></html>"""
 REPORTS = {}
+TLS = {'ok': [], 'err': [], 'refused': []}   # 代理看到的 https 連線（主機名稱），失敗時用來判斷原因
+TEST_HOSTS = ('www.pornhub.com', 'example.com')
+CTX = None
 XPI_BYTES = open(XPI, 'rb').read()
 
 
@@ -56,7 +63,19 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_CONNECT(self):
-        self.reply(502)
+        host = self.path.split(':')[0]
+        if host not in TEST_HOSTS:          # 其他網站（uBO 更新清單、Mozilla 服務）一律拒絕
+            TLS['refused'].append(host)
+            return self.reply(502)
+        self.send_response(200, 'Connection Established')
+        self.end_headers()
+        try:
+            conn = CTX.wrap_socket(self.connection, server_side=True)
+            TLS['ok'].append(host)
+            Site(conn, self.client_address, self.server)
+        except Exception as e:
+            TLS['err'].append(f'{host}: {e}'[:200])
+        self.close_connection = True
 
     def do_GET(self):
         host = (self.headers.get('Host') or '').split(':')[0]
@@ -74,6 +93,45 @@ class Site(http.server.BaseHTTPRequestHandler):
         return self.reply(404)
 
     do_POST = do_HEAD = do_GET
+
+
+def make_certs():
+    """測試用 CA（只活 2 天、只存在這次 CI）＋假網站憑證（www.pornhub.com、example.com）"""
+    d = os.path.join(OUT, 'tls')
+    os.makedirs(d, exist_ok=True)
+    def sh(*a):
+        subprocess.run(a, check=True, capture_output=True, cwd=d)
+    sh('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '2',
+       '-subj', '/CN=Video Helper CI Test CA', '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+    sh('openssl', 'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'leaf.key', '-out', 'leaf.csr', '-subj', '/CN=www.pornhub.com')
+    with open(os.path.join(d, 'leaf.ext'), 'w') as f:
+        f.write('subjectAltName=' + ','.join('DNS:' + h for h in TEST_HOSTS) + '\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n')
+    sh('openssl', 'x509', '-req', '-in', 'leaf.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'leaf.pem', '-days', '2', '-extfile', 'leaf.ext')
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(os.path.join(d, 'leaf.pem'), os.path.join(d, 'leaf.key'))
+    os.remove(os.path.join(d, 'ca.key'))       # 簽完就丟，不留在 artifact
+    os.remove(os.path.join(d, 'leaf.key'))
+    return ctx, os.path.join(d, 'ca.pem')
+
+
+def trust_ca(ca):
+    """把測試 CA 加進 GeckoView profile 的憑證庫（cert9.db）：App 要先停掉；debug 版才能 run-as"""
+    adb('shell', 'am', 'force-stop', PKG)
+    found = adb('shell', 'run-as', PKG, 'find', 'files', '-name', 'cert9.db', check=False).split()
+    if not found:
+        return False, 'profile 裡找不到 cert9.db'
+    prof = os.path.dirname(found[0])
+    db = os.path.join(OUT, 'nssdb')
+    os.makedirs(db, exist_ok=True)
+    for n in ('cert9.db', 'key4.db'):
+        with open(os.path.join(db, n), 'wb') as f:
+            f.write(subprocess.run(['adb', 'exec-out', 'run-as', PKG, 'cat', f'{prof}/{n}'], capture_output=True, check=True).stdout)
+    subprocess.run(['certutil', '-A', '-d', 'sql:' + db, '-n', 'VH CI Test CA', '-t', 'C,,', '-i', ca], check=True, capture_output=True)
+    listed = subprocess.run(['certutil', '-L', '-d', 'sql:' + db], capture_output=True, text=True).stdout
+    adb('push', os.path.join(db, 'cert9.db'), '/data/local/tmp/vh-cert9.db')
+    adb('shell', f"cat /data/local/tmp/vh-cert9.db | run-as {PKG} sh -c 'cat > {prof}/cert9.db'")
+    adb('shell', 'rm', '-f', '/data/local/tmp/vh-cert9.db', check=False)
+    return 'VH CI Test CA' in listed, f'{prof}｜{listed.strip().splitlines()[-1] if listed.strip() else ""}'
 
 
 def adb(*a, check=True, timeout=120):
@@ -147,7 +205,8 @@ def ok(name, cond, detail=''):
 
 def page_case(name, builtin, expect_ui, timeout=90):
     c = f"{name.split()[0]}-{builtin}"
-    launch({'vh.test.builtin': builtin}, f'http://www.pornhub.com/view_video.php?viewkey={c}')
+    n_tls = len(TLS['ok'])
+    launch({'vh.test.builtin': builtin}, f'https://www.pornhub.com/view_video.php?viewkey={c}')
     rep = wait(lambda: REPORTS.get(c), timeout)
     m = metrics()
     ready = [x for x in m if x.get('kind') == 'ext-ready']
@@ -158,7 +217,7 @@ def page_case(name, builtin, expect_ui, timeout=90):
                        'ready': ready[-1:] and {k: ready[-1].get(k) for k in ('ok', 'version', 'matches', 'ms')}}, ensure_ascii=False))
     ui = rep['ui'] if rep else None
     ok(f'{name}：腳本{"有跑" if expect_ui else "沒跑"}', rep is not None and ((ui > 0) if expect_ui else (ui == 0)),
-       f'網頁回報 {rep}' if rep else '網頁沒回報（頁面沒載入？）')
+       f'網頁回報 {rep}' if rep else f"網頁沒回報（https 成功 {len(TLS['ok']) - n_tls} 次、失敗 {TLS['err'][-2:]}）")
     cr = crashed()
     ok(f'{name}：App 沒當掉', not cr, ' / '.join(cr[:3]))
     return m
@@ -170,10 +229,12 @@ def ext_list(m):
 
 
 def main():
+    global CTX
+    CTX, ca = make_certs()
     srv = http.server.ThreadingHTTPServer(('0.0.0.0', PORT), Site)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-    # GeckoView 設定檔：所有 http／https 走代理（10.0.2.2＝模擬器看到的主機）；關掉 HTTPS-First，假網站用 http
+    # GeckoView 設定檔：所有 http／https 走代理（10.0.2.2＝模擬器看到的主機）；HSTS 照常（pornhub 走 https）
     cfg = os.path.join(OUT, 'geckoview-config.yaml')
     with open(cfg, 'w') as f:
         f.write('prefs:\n'
@@ -181,9 +242,7 @@ def main():
                 f'  network.proxy.http: "10.0.2.2"\n  network.proxy.http_port: {PORT}\n'
                 f'  network.proxy.ssl: "10.0.2.2"\n  network.proxy.ssl_port: {PORT}\n'
                 '  network.proxy.no_proxies_on: ""\n'
-                '  network.proxy.allow_hijacking_localhost: true\n'
-                '  dom.security.https_first: false\n'
-                '  dom.security.https_only_mode: false\n')
+                '  network.proxy.allow_hijacking_localhost: true\n')
     adb('push', cfg, f'/data/local/tmp/{PKG}-geckoview-config.yaml')
     adb('shell', 'chmod', '644', f'/data/local/tmp/{PKG}-geckoview-config.yaml')
     adb('install', '-r', '-g', APK, timeout=300)
@@ -193,6 +252,9 @@ def main():
     # 暖身：第一次開 GeckoView 要解壓、建 profile，很慢；等內建擴充裝好再開始算
     launch({'vh.test.builtin': 'on'})
     ok('第一次啟動：內建版回報 ext.ready', wait(lambda: any(x.get('kind') == 'ext-ready' for x in metrics()), 180) is not None)
+    # profile 建好了才有 cert9.db：停掉 App、加入測試 CA
+    good, detail = trust_ca(ca)
+    ok('測試 CA 加進 GeckoView 憑證庫', good, detail)
 
     page_case('1 內建版關', 'off', expect_ui=False)
     page_case('2 內建版開', 'on', expect_ui=True)
@@ -218,7 +280,7 @@ def main():
         f.write(adb('logcat', '-d', '-s', 'VHMetrics:I', 'VHPort:*', 'GeckoConsole:*', check=False))
     fails = [r['name'] for r in results if not r['ok']]
     with open(os.path.join(OUT, 'emulator.json'), 'w', encoding='utf-8') as f:
-        json.dump({'results': results, 'reports': REPORTS}, f, ensure_ascii=False, indent=1)
+        json.dump({'results': results, 'reports': REPORTS, 'tls': TLS}, f, ensure_ascii=False, indent=1)
     print(f"{len(results) - len(fails)}/{len(results)} 通過", flush=True)
     if fails:
         print('::error title=P2-8 模擬器::不通過：' + '、'.join(fails), flush=True)

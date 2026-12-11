@@ -235,6 +235,9 @@ jobs:
           gradle --no-daemon assembleGeckoDebug -PgeckoviewArtifact=geckoview-x86_64 -PgeckoviewVersion=$v -PvhAbi=x86_64
           mkdir -p ../out && cp app/build/outputs/apk/gecko/debug/*.apk ../out/videohelper-gecko-debug-x86_64.apk
           ls -l ../out
+      # 測試用 CA 要加進 GeckoView 的憑證庫（cert9.db）：certutil
+      - name: NSS tools
+        run: sudo apt-get install -y --no-install-recommends libnss3-tools && certutil -H >/dev/null 2>&1; which certutil openssl
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
