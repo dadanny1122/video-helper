@@ -5,6 +5,8 @@
 3. 裝 uBlock Origin（固定版本、核對 sha256；權限確認框照樣跳，用 uiautomator 按「安裝」）
 4. 內建版開＋uBO：兩個一起跑，腳本照樣有跑、uBO 是啟用的
 5. 內建版關＋uBO：腳本不跑
+（P2-10 方案 B：3～5、A3、A4 這些跟 uBO 有關的項目在模擬器上「只記錄、不算通過條件」——模擬器裝不住 uBO（http 裝了重開會消失、
+ https 裝不上），Pixel 實機正常（40→100 分、重開都在）；uBO 共存以 Pixel 實機為準。說明：docs/mobile/08 §6）
 A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知廣告網路的資源（寫在 HTML 裡的 script／img／iframe、
    網頁程式動態加的 script／img／iframe、fetch、XHR），每種用不同的子網域；代理有沒有收到連線＝有沒有被擋。
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
@@ -301,7 +303,14 @@ def launch(extras, url=None, label=''):
     adb(*cmd)
 
 
+DIAG = {'on': False}   # True＝目前的項目只記錄、不算通過條件（P2-10 方案 B：模擬器上跟 uBO 有關的）
+
+
 def ok(name, cond, detail=''):
+    if DIAG['on']:
+        results.append({'name': '（診斷）' + name, 'ok': bool(cond), 'detail': detail, 'diag': True})
+        print(f"{'✅' if cond else '➖'}（診斷，不算通過條件）{name}{'：' + detail if detail else ''}", flush=True)
+        return
     results.append({'name': name, 'ok': bool(cond), 'detail': detail})
     print(f"{'✅' if cond else '❌'} {name}{'：' + detail if detail else ''}", flush=True)
     # GitHub 每個步驟最多只顯示 10 則 notice、10 則 warning：通過的只印在紀錄和摘要，不通過的才發 warning，
@@ -346,8 +355,9 @@ UBO_ID = 'uBlock0@raymondhill.net'
 
 
 def UBO_URL():
-    """P2-10：uBO 改從 https 安裝（跟實機從 AMO 裝一樣走 https；模擬器信任測試 CA）。http 備案時才用 http"""
-    return f"{'https' if MODE['scheme'] == 'https' else 'http'}://example.com/vh-test/ubo.xpi"
+    """uBO 從 http 安裝（P2-10 實驗：改 https 會 InstallException: -1、裝不上，可能是擴充安裝只信任瀏覽器內建根憑證；
+    不為了測試降低安全設定，所以留在 http。模擬器上 uBO 的項目只記錄，見 docs/mobile/08 §6）"""
+    return 'http://example.com/vh-test/ubo.xpi'
 
 
 def ubo_rules():
@@ -485,6 +495,7 @@ def run_cases():
     a2 = ad_case('A2 擋廣告：內建版開', 'on', 'r1')
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
     TRACE['on'] = True                 # 從這裡開始，每次重開 App 前記下擴充紀錄（找 uBO 在哪一步不見）
+    DIAG['on'] = True                  # 方案 B：從裝 uBO 開始的項目只記錄、不算通過條件
     launch({'vh.test.builtin': 'on', 'vh.test.install': UBO_URL()}, label='3 裝 uBO')
     ok(L + '3 裝 uBO：跳出權限確認、按下「安裝」', tap_text('安裝', 90))
     inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
@@ -502,42 +513,7 @@ def run_cases():
     RUN['ubo_diagnosis'] = diagnose_ubo(a2, a3, a4)
     for nm, v in RUN['ubo_diagnosis'].items():
         print(f"::notice title=P2-10 uBO 判讀 {nm}::{v['verdict']}", flush=True)
-    ubo_extra_diagnostics()
-
-
-def ubo_present():
-    lst = wait(lambda: ext_list(metrics()), 20) or []
-    u = [e for e in lst if e.get('id') == UBO_ID]
-    return ('啟用' if u[0].get('enabled') else '停用') if u else '不在清單'
-
-
-def ubo_extra_diagnostics():
-    """診斷（不算通過條件、只記錄）：
-    D1 重新裝 uBO 後，內建版開著重開 3 次、再關內建版重開 2 次，每次記 uBO 在不在 → 分辨「跟強制關閉次數有關」還是「跟內建版關閉有關」
-    D2 uBO 裝好、內建版開著，App 連續開 2 分鐘不強制關閉，再量一次擋廣告 → 分辨「初始化一直被砍掉」"""
-    d = {'restart_sequence': []}
-    try:
-        if ubo_present() == '不在清單':
-            launch({'vh.test.builtin': 'on', 'vh.test.install': UBO_URL()}, label='D 重新裝 uBO')
-            d['reinstall_tapped'] = tap_text('安裝', 90)
-            inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
-            d['reinstall_ok'] = bool(inst and inst[-1].get('ok'))
-        for i, b in enumerate(['on', 'on', 'on', 'off', 'off'], 1):
-            launch({'vh.test.builtin': b}, label=f'D1 第 {i} 次重開（內建版{b}）')
-            time.sleep(8)
-            d['restart_sequence'].append({'n': i, 'builtin': b, 'ubo': ubo_present()})
-        if d['restart_sequence'][-1]['ubo'] == '不在清單':
-            launch({'vh.test.builtin': 'on', 'vh.test.install': UBO_URL()}, label='D2 前重新裝 uBO')
-            tap_text('安裝', 90)
-            wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
-        RUN['ubo_extra'] = d
-        d['long_run'] = ad_case('D2 擋廣告：內建版開＋uBO，App 連續開 2 分鐘', 'on', 'diag', ubo=True, r2_after=120, list_at='0,30,60,120,130')
-    except Exception as e:
-        d['error'] = str(e)[:300]
-    RUN['ubo_extra'] = d
-    seq = '、'.join(f"{x['n']}({x['builtin']}):{x['ubo']}" for x in d['restart_sequence'])
-    lr = d.get('long_run', {}).get('round2_after_15s', {})
-    print(f"::notice title=P2-10 uBO 診斷 D1／D2::重開順序 {seq}｜連續開 2 分鐘後擋 {len(lr.get('blocked', []))}/8、外觀藏 {len(lr.get('cos_hidden', []))}/{len(COSMETIC)}", flush=True)
+    DIAG['on'] = False
 
 
 def main():
@@ -574,7 +550,7 @@ def main():
         write_config([('network.stricttransportsecurity.preloadlist', 'false')])
         MODE.update(scheme='http', label='（http 備案）')
     run_cases()
-    cases_ok = all(r['ok'] for r in results if r['name'] != results[0]['name']) if results else False
+    cases_ok = all(r['ok'] for r in results if r['name'] != results[0]['name'] and not r.get('diag')) if results else False
     if good:
         RUN['status'] = 'HTTPS_USER_CA_PASS' if cases_ok else 'HTTPS_USER_CA_FAIL'
     else:
@@ -591,18 +567,20 @@ def finish():
     except Exception:
         pass
     st = RUN['status']
-    fails = [r['name'] for r in results if not r['ok']]
+    fails = [r['name'] for r in results if not r['ok'] and not r.get('diag')]
+    req = [r for r in results if not r.get('diag')]
+    diag = [r for r in results if r.get('diag')]
     with open(os.path.join(OUT, 'emulator.json'), 'w', encoding='utf-8') as f:
         json.dump({**RUN, 'results': results, 'reports': REPORTS, 'tls': TLS}, f, ensure_ascii=False, indent=1)
     msg = {'HTTPS_USER_CA_PASS': 'https 路徑全部通過', 'HTTPS_USER_CA_FAIL': 'https 路徑有案例不通過',
            'HTTP_FALLBACK_PASS': 'https 沒通，http 備案的功能案例通過（不算 https 通過）',
            'HTTP_FALLBACK_FAIL': 'https 沒通，http 備案也有案例不通過',
            'INCONCLUSIVE': '環境問題、沒跑完（不算通過）'}[st]
-    print(f"::notice title=P2-8 結果::{st}｜{msg}｜{len(results) - len(fails)}/{len(results)} 項通過", flush=True)
+    print(f"::notice title=P2-8 結果::{st}｜{msg}｜必要 {len(req) - len(fails)}/{len(req)} 項通過｜診斷 {sum(r['ok'] for r in diag)}/{len(diag)}（只記錄）", flush=True)
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary, 'a', encoding='utf-8') as f:
-            f.write(f"### P2-8 模擬器：`{st}`\n{msg}\n\n" + ''.join(f"- {'✅' if r['ok'] else '❌'} {r['name']}\n" for r in results))
+            f.write(f"### P2-8 模擬器：`{st}`\n{msg}\n\n" + ''.join(f"- {'✅' if r['ok'] else ('➖' if r.get('diag') else '❌')} {r['name']}\n" for r in results))
     if fails:
         print('::error title=P2-8 模擬器::不通過：' + '、'.join(fails), flush=True)
     if st == 'INCONCLUSIVE':
