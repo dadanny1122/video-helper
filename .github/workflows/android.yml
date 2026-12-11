@@ -5,9 +5,9 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   pull_request:
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   workflow_dispatch:
 
 permissions:
@@ -189,5 +189,79 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: videohelper-android-poc
+          path: out/
+          retention-days: 14
+
+  # P2-8：Android 模擬器（x86_64 GeckoView、debug 版 APK）跑內建擴充：開／關、跟 uBO 一起跑、停用後腳本不跑
+  # https 走 Android 使用者憑證（測試 CA 只裝在這台模擬器）；說明見 docs/mobile/08-P2-8模擬器測試說明.md
+  # 先「只警告、不擋 PR」：連續 5 次 HTTPS_USER_CA_PASS（.github/emulator_streak.py 算）再提議改成必過
+  # 模擬器不是 Pixel：這裡抓「會不會壞」，手機行為以 Pixel 實機為準
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    continue-on-error: true
+    env:
+      # uBlock Origin 固定版本（AMO 官方、Mozilla 簽章）；換版本要一起改網址和 sha256
+      UBO_URL: https://addons.mozilla.org/firefox/downloads/file/5316374/ublock_origin-1.77.4.xpi
+      UBO_SHA256: 5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6.4.1
+        with:
+          gradle-version: '9.9.3'
+      - name: Build built-in extension
+        run: |
+          set -e
+          req=$(grep -m1 '@require .*mux.min.js' video-helper.user.js | awk '{print $3}')
+          url=${req%%#*}; want=${req##*sha256=}
+          curl -fsSL "$url" -o /tmp/mux.min.js
+          [ "$(sha256sum /tmp/mux.min.js | cut -d' ' -f1)" = "$want" ] || { echo "::error::mux.js 指紋不對"; exit 1; }
+          python3 -I android/tools/bundle_ext.py check-lock
+          python3 -I android/tools/bundle_ext.py build --mux /tmp/mux.min.js
+      - name: uBlock Origin (pinned, sha256)
+        run: |
+          set -e
+          curl -fsSL "$UBO_URL" -o /tmp/ubo.xpi
+          got=$(sha256sum /tmp/ubo.xpi | cut -d' ' -f1)
+          [ "$got" = "$UBO_SHA256" ] || { echo "::error::uBO 指紋不對：$got（預期 $UBO_SHA256）"; exit 1; }
+      - name: Build debug APK (x86_64)
+        working-directory: android
+        run: |
+          set -e
+          v=$(sed -n 's/^geckoviewVersion=//p' gradle.properties)
+          gradle --no-daemon assembleGeckoDebug -PgeckoviewArtifact=geckoview-x86_64 -PgeckoviewVersion=$v -PvhAbi=x86_64
+          mkdir -p ../out && cp app/build/outputs/apk/gecko/debug/*.apk ../out/videohelper-gecko-debug-x86_64.apk
+          ls -l ../out
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator test
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d  # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: python3 -I .github/android_emulator_test.py out/videohelper-gecko-debug-x86_64.apk /tmp/ubo.xpi out/emulator
+      - name: Warn only (not blocking yet)
+        if: failure()
+        run: |
+          # 測試前的步驟就失敗（打包、KVM、模擬器開不起來）＝沒有 emulator.json：補一則 INCONCLUSIVE 結果，
+          # 讓 .github/emulator_streak.py 跳過這次（不算通過、不歸零），不會誤當成起算點以前的舊 run
+          if [ ! -f out/emulator/emulator.json ]; then
+            echo "::notice title=P2-8 結果::INCONCLUSIVE｜測試前的步驟失敗，沒跑到測試（不算通過）"
+          fi
+          echo "::warning title=P2-8 模擬器::模擬器測試沒過（目前只警告、不擋 PR）；看 artifact p2-emulator"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: p2-emulator
           path: out/
           retention-days: 14

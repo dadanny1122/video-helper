@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   userscript:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       # HLS（m3u8）解析：腳本和電腦版都用同一份固定假資料測（不連網）

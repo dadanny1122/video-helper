@@ -1,0 +1,54 @@
+package io.github.dadanny1122.videohelper
+
+import android.app.Activity
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
+
+/**
+ * P2-8：模擬器 CI 的測試入口，只有 debug 版有（src/geckoDebug）。
+ * release 版用的是 src/geckoRelease/TestHooks.kt（空殼：什麼都不做），所以給 Pixel 的 APK 裡沒有這段程式。
+ * 用法見 .github/android_emulator_test.py（adb shell am start 帶 extra）。
+ */
+object TestHooks {
+    const val ENABLED = true
+    /** 只准從測試網站裝擴充（CI 的假網站經代理回 xpi）；不接受任意網址 */
+    private const val INSTALL_PREFIX = "http://example.com/vh-test/"
+
+    /** GeckoView 讀 /data/local/tmp 的設定檔（CI 用它設代理，把網路導到假網站） */
+    fun configFile(a: Activity): String? = "/data/local/tmp/${a.packageName}-geckoview-config.yaml"
+
+    /** onCreate 一開始：vh.test.builtin=on/off → 內建版開關（之後 ensureBuiltIn 照這個值套用） */
+    fun beforeStart(a: Activity, prefs: SharedPreferences, key: String) {
+        when (a.intent?.getStringExtra("vh.test.builtin")) {
+            "on" -> prefs.edit().putBoolean(key, true).commit()
+            "off" -> prefs.edit().putBoolean(key, false).commit()
+        }
+    }
+
+    /** 開第一頁前等 ext.ready 最多幾毫秒（模擬器慢，CI 傳 30000；預設跟 release 一樣 1000） */
+    fun readyWaitMs(a: Activity): Long = (a.intent?.getLongExtra("vh.test.readyWaitMs", 1000L) ?: 1000L).coerceIn(0L, 60_000L)
+
+    /** vh.test.install=網址 → 安裝擴充（一樣會跳權限確認，CI 用 uiautomator 按「安裝」）；完成後列出所有擴充狀態 */
+    fun afterStart(a: Activity, ctl: WebExtensionController, wire: (WebExtension) -> Unit) {
+        val url = a.intent?.getStringExtra("vh.test.install")
+        if (url != null) {
+            if (!url.startsWith(INSTALL_PREFIX)) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
+            ctl.install(url).accept({ e ->
+                e?.let(wire)
+                Metrics.log("test-install", JSONObject().put("ok", e != null).put("id", e?.id ?: ""))
+                listExtensions(ctl)
+            }, { err -> Metrics.log("test-install", JSONObject().put("ok", false).put("error", err.toString().take(200))) })
+        } else listExtensions(ctl)
+    }
+
+    private fun listExtensions(ctl: WebExtensionController) {
+        ctl.list().accept({ l ->
+            val arr = JSONArray()
+            l.orEmpty().forEach { e -> arr.put(JSONObject().put("id", e.id).put("enabled", e.metaData.enabled).put("builtIn", e.isBuiltIn).put("version", e.metaData.version)) }
+            Metrics.log("test-ext-list", JSONObject().put("exts", arr))
+        }, {})
+    }
+}
