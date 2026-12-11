@@ -5,6 +5,10 @@
 3. 裝 uBlock Origin（固定版本、核對 sha256；權限確認框照樣跳，用 uiautomator 按「安裝」）
 4. 內建版開＋uBO：兩個一起跑，腳本照樣有跑、uBO 是啟用的
 5. 內建版關＋uBO：腳本不跑
+A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知廣告網路的資源（寫在 HTML 裡的 script／img／iframe、
+   網頁程式動態加的 script／img／iframe、fetch、XHR），每種用不同的子網域；代理有沒有收到連線＝有沒有被擋。
+   A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
+   腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -63,6 +67,25 @@ TLS = {'ok': [], 'err': [], 'refused': []}   # 代理看到的 https 連線（�
 TEST_HOSTS = ('www.pornhub.com', 'example.com')
 CTX = None
 XPI_BYTES = open(XPI, 'rb').read()
+# 擋廣告測試頁：每種載入方式用自己的子網域（都在腳本的 AD_DOMAINS 和 uBO 的預設清單裡）
+AD_RES = {
+    'HTML script': 's-script.exoclick.com', 'HTML img': 's-img.trafficjunky.net', 'HTML iframe': 's-frame.doubleclick.net',
+    '動態 script': 'd-script.exosrv.com', '動態 img': 'd-img.juicyads.com', '動態 iframe': 'd-frame.adnxs.com',
+    'fetch': 'd-fetch.googlesyndication.com', 'XHR': 'd-xhr.popads.net',
+}
+ADS_PAGE = ("""<!doctype html><html><head><meta charset="utf-8"><title>ads</title>
+<script src="https://%(HTML script)s/ad.js"></script></head><body><div id="player"><video></video></div>
+<img src="https://%(HTML img)s/b.gif"><iframe src="https://%(HTML iframe)s/f.html"></iframe>
+<script>
+(function () {
+  var c = new URLSearchParams(location.search).get('c');
+  function add(tag, src) { try { var e = document.createElement(tag); e.src = src; document.body.appendChild(e); } catch (x) {} }
+  add('script', 'https://%(動態 script)s/ad.js'); add('img', 'https://%(動態 img)s/b.gif'); add('iframe', 'https://%(動態 iframe)s/f.html');
+  try { fetch('https://%(fetch)s/x').catch(function () {}); } catch (x) {}
+  try { var r = new XMLHttpRequest(); r.open('GET', 'https://%(XHR)s/x'); r.send(); } catch (x) {}
+  setTimeout(function () { new Image().src = '/vh-test/report?c=' + c + '&ui=' + document.querySelectorAll('.vh-ui').length + '&ms=8000'; }, 8000);
+})();
+</script></body></html>""" % AD_RES).encode()
 MODE = {'scheme': 'https', 'label': ''}   # 走哪種連線；http 備案時名稱前面加「（http 備案）」
 RUN = {'status': 'INCONCLUSIVE', 'https': {}, 'fallback': {'used': False}, 'setup': {}}
 results = []
@@ -104,6 +127,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             return self.reply(204)
         if host == 'example.com' and path == '/vh-test/ubo.xpi':
             return self.reply(200, XPI_BYTES, 'application/x-xpinstall')
+        if host == 'www.pornhub.com' and path.startswith('/vh-test/ads'):
+            return self.reply(200, ADS_PAGE, 'text/html; charset=utf-8')
         if host == 'www.pornhub.com' and path.startswith('/view_video.php'):
             # 「關」的案例要等滿 20 秒才算沒出現；「開」的案例出現就回報（至少等 2 秒讓介面長齊）
             body = (PAGE % (20001 if 'off' in path else 2000)).encode()
@@ -163,6 +188,10 @@ def write_config(extra=()):
             f'  network.proxy.ssl: "10.0.2.2"\n  network.proxy.ssl_port: {PORT}\n'
             '  network.proxy.no_proxies_on: ""\n'
             '  network.proxy.allow_hijacking_localhost: true\n'
+            # 擋廣告量法靠「代理有沒有收到連線」：關掉預先連線、DNS 預取、預測，免得瀏覽器在擋之前就先連（只在測試設定檔）
+            '  network.http.speculative-parallel-limit: 0\n'
+            '  network.dns.disablePrefetch: true\n'
+            '  network.predictor.enabled: false\n'
             + ''.join(f'  {k}: {v}\n' for k, v in extra))
     cfg = os.path.join(OUT, 'geckoview-config.yaml')
     with open(cfg, 'w') as f:
@@ -266,6 +295,24 @@ def page_case(name, builtin, expect_ui, timeout=90):
     return m
 
 
+def ad_case(name, builtin, expect):
+    """擋廣告（真實資源類型）：expect='base'＝8 種都要連得出去；'some'＝至少擋下 1 種"""
+    name = MODE['label'] + name
+    key = f"ads{name.split()[0]}-{builtin}".replace('（', '').replace('）', '')
+    key = re.sub(r'[^A-Za-z0-9-]', '', key)
+    n0 = len(TLS['refused'])
+    launch({'vh.test.builtin': builtin}, f"{MODE['scheme']}://www.pornhub.com/vh-test/ads?c={key}")
+    rep = wait(lambda: REPORTS.get(key), 60)
+    time.sleep(2)
+    seen = set(TLS['refused'][n0:])
+    attempted = [t for t, h in AD_RES.items() if h in seen]
+    blocked = [t for t, h in AD_RES.items() if h not in seen]
+    RUN.setdefault('adblock', {})[name] = {'blocked': blocked, 'attempted': attempted, 'page_reported': rep is not None}
+    good = rep is not None and (len(attempted) == len(AD_RES) if expect == 'base' else len(blocked) >= 1)
+    ok(f'{name}：{"8 種都連得出去（量法有效）" if expect == "base" else "至少擋下 1 種"}', good,
+       f"擋下 {len(blocked)}/{len(AD_RES)}：{'、'.join(blocked) or '（沒有）'}" + ('' if rep else '｜網頁沒回報'))
+
+
 def ext_list(m):
     lst = [x for x in m if x.get('kind') == 'test-ext-list']
     return lst[-1]['exts'] if lst else []
@@ -274,7 +321,9 @@ def ext_list(m):
 def run_cases():
     L = MODE['label']
     page_case('1 內建版關', 'off', expect_ui=False)
+    ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)
+    ad_case('A2 擋廣告：內建版開', 'on', 'some')
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
     launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'})
     ok(L + '3 裝 uBO：跳出權限確認、按下「安裝」', tap_text('安裝', 90))
@@ -287,7 +336,9 @@ def run_cases():
     ok(L + '4 內建版開＋uBO：兩個都是啟用的',
        any(e['id'] == 'uBlock0@raymondhill.net' and e['enabled'] for e in lst) and any(e['id'] == 'video-helper@app' and e['enabled'] for e in lst),
        json.dumps(lst, ensure_ascii=False))
+    ad_case('A3 擋廣告：內建版開＋uBO', 'on', 'some')
     page_case('5 內建版關＋uBO', 'off', expect_ui=False)
+    ad_case('A4 擋廣告：內建版關＋uBO', 'off', 'some')
 
 
 def main():
