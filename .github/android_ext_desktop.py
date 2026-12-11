@@ -224,14 +224,14 @@ def main():
         # 害真正的相容層握不到手。現在要證明「別的擴充也在跑」時一切照常
         other = wd.install(S.xpi())
         ok('同時裝另一個也在網頁世界跑程式的擴充', other == 'vh-spike@app', str(other))
-        time.sleep(2)                                     # background 註冊內容腳本
+        # P2-8：等 background 回報 ext.ready（內容腳本註冊好了）才開頁，跟 App 的 openFirst 一樣；不再固定睡 2 秒
+        ready = stub_wait(stub_dir, lambda x: x['kind'] == 'msg' and x['m'].get('action') == 'ext.ready', 15)
+        ok('開頁前先收到 ext.ready', bool(ready and ready['m'].get('ok')), json.dumps(ready and ready['m'], ensure_ascii=False))
         r = visit('http://www.pornhub.com/view_video.php?viewkey=test')
         ok('腳本在 Pornhub 假網頁有跑', r['ui'] > 0, f"{r['ui']} 個介面元素")
         leak = r['leak'] or {}
         ok('網頁看不到 GM_*、設定、快照、握手函式', all(leak.get(k) == 'undefined' for k in ('gmInfo', 'gmGet', 'snap', 'cfg', 'hs')) and r['snapNow'] == 'undefined' and r['hs'] == 'undefined', json.dumps(leak))
         ok('沒開分頁偽裝時標題不變', r['title'] == '原本的標題', r['title'])
-        ready = stub_wait(stub_dir, lambda x: x['kind'] == 'msg' and x['m'].get('action') == 'ext.ready')
-        ok('回報 App：ext.ready', bool(ready and ready['m'].get('ok')), json.dumps(ready and ready['m'], ensure_ascii=False))
         ok('跟 App 的長連線', bool(stub_wait(stub_dir, lambda x: x['kind'] == 'port' and x['m'].get('type') == 'hello')))
 
         # P2-3：App 問腳本選單 → 點「手機模式」→ 重新整理 → 再點一次，值要接著變（設定有存起來、快照有換新）
