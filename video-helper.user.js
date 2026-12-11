@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.6
+// @version      3.29.8
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -68,6 +68,21 @@
 
 (function () {
   'use strict';
+
+  // v3.29.7（Android P2-9）防重複執行：同一個網頁只跑一份。暴力猴和 Android 內建版都開著、或腳本被注入兩次時，
+  // 兩份都在網頁本身執行（@inject-into page），第二份看到記號就整個不跑，只在主控台留一行。
+  // 記號放在 window 自己的屬性（不可改、不可刪）：網頁不能先放一個假的讓腳本不跑——
+  // 腳本在 document-start 跑，比網頁的程式早；HTML 裡 id="__vhRunning" 的元素不是 window 自己的屬性，也騙不過。
+  try {
+    const KEY = '__vhRunning';
+    const mine = 'vh:' + ((typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '?');
+    const d = Object.getOwnPropertyDescriptor(window, KEY);
+    if (d && typeof d.value === 'string' && d.value.startsWith('vh:')) {
+      console.info(`[Video Helper] 這個網頁已經有一份在跑（${d.value.slice(3)}），這份（${mine.slice(3)}）不跑`);
+      return;
+    }
+    Object.defineProperty(window, KEY, { value: mine, writable: false, configurable: false, enumerable: false });
+  } catch (e) {}
   var VH_EN = false;                                   // v3.23.0 英文版：設定讀到之後才決定（下面 I18N 那段）
   function T(s) { return VH_EN ? vhTr(s) : s; }
 
@@ -1981,26 +1996,46 @@
           }
           return bottom;
         };
+        // v3.29.7：範圍用「看得到的畫面」（手機用 visualViewport；網頁比螢幕寬時 innerWidth 會比畫面大，框會被夾在畫面外）。
+        // 存下的位置超出畫面（換手機、轉橫直、網站版面變了）→ 拉回畫面內，第一次修正時把修好的位置存回去
+        const viewW = () => (IS_MOBILE && PW.visualViewport ? PW.visualViewport.width : PW.innerWidth);
+        const viewH = () => (IS_MOBILE && PW.visualViewport ? PW.visualViewport.height : PW.innerHeight);
+        let posChecked = false;
         const place = () => {
           const w = box.offsetWidth || 200, h = box.offsetHeight || 40;
           const right = pos ? pos.right : 20;
           const top = pos ? pos.top : headerBottom() + 10;
-          box.style.right = clamp(right, 0, PW.innerWidth - w) + 'px';
-          box.style.top = clamp(top, 0, PW.innerHeight - h) + 'px';
+          const r = clamp(right, 0, Math.max(0, viewW() - w)), t = clamp(top, 0, Math.max(0, viewH() - h));
+          box.style.right = r + 'px';
+          box.style.top = t + 'px';
+          if (pos && !posChecked && box.offsetWidth) {
+            posChecked = true;
+            if (r !== pos.right || t !== pos.top) { pos = { right: r, top: t }; store.set('estPos', pos); }
+          }
         };
+        // v3.29.7：手機上在框上滑動＝捲動網頁（以前會被當成拖動，框跟著手指跑掉）；要拖的話先按住不動約 0.35 秒。
+        // 框是 touch-action:none（拖的時候網頁不能跟著捲），所以滑動時由這裡自己捲網頁。滑鼠照舊：按下移動就是拖。
+        const HOLD_MS = 350;
         let drag = null;
         box.addEventListener('pointerdown', e => {
           // v3.29.2：起點用框自己設定的 right／top，不用畫面上量到的位置——手機上 vvPin 會用 translate 把框挪進看得到的畫面，
           // 量到的位置已經含那段位移，再寫回 right 等於多挪一次（Pixel 實機：拖一下框就跑到左邊畫面外，還存起來每個網站都歪）
           const r = box.getBoundingClientRect();
           const sr = parseFloat(box.style.right), stp = parseFloat(box.style.top);
-          drag = { x: e.clientX, y: e.clientY, right: isFinite(sr) ? sr : PW.innerWidth - r.right, top: isFinite(stp) ? stp : r.top, moved: false };
+          drag = { x: e.clientX, y: e.clientY, right: isFinite(sr) ? sr : PW.innerWidth - r.right, top: isFinite(stp) ? stp : r.top,
+                   moved: false, scrolled: false, touch: e.pointerType === 'touch', t0: Date.now(), ly: e.clientY, lx: e.clientX };
           try { box.setPointerCapture(e.pointerId); } catch (err) {}
         });
         box.addEventListener('pointermove', e => {
           if (!drag) return;
           const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-          if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+          if (!drag.moved && !drag.scrolled && Math.hypot(dx, dy) < 8) return;
+          if (drag.touch && !drag.moved && (drag.scrolled || Date.now() - drag.t0 < HOLD_MS)) {
+            drag.scrolled = true;                       // 沒按住就滑 → 捲網頁，不拖框
+            PW.scrollBy(drag.lx - e.clientX, drag.ly - e.clientY);
+            drag.lx = e.clientX; drag.ly = e.clientY;
+            return;
+          }
           drag.moved = true;
           pos = { right: drag.right - dx, top: drag.top + dy };
           place();
@@ -2008,10 +2043,17 @@
         box.addEventListener('pointerup', () => {
           if (!drag) return;
           if (drag.moved) store.set('estPos', pos);
-          else collapsed = !collapsed;                  // 沒有拖 → 當成點一下
+          else if (!drag.scrolled) collapsed = !collapsed;   // 沒有拖、也沒有捲 → 當成點一下
+          drag = null;
+        });
+        box.addEventListener('pointercancel', () => {   // 系統把手勢收走（來電、切 App）：當作沒發生，不存位置
+          if (drag && drag.moved) { pos = store.get('estPos', null); place(); }
           drag = null;
         });
         box.addEventListener('dblclick', () => { pos = null; store.set('estPos', null); place(); });
+        // v3.29.8：點評估框的動作不要再傳給網頁（Pixel 驗收：XVideos 收到這下點擊，網站自己的程式就想跳轉）
+        ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend', 'contextmenu']
+          .forEach(t => box.addEventListener(t, e => e.stopPropagation()));
 
         setInterval(() => {
           const main = getMain();
@@ -3151,6 +3193,29 @@
           recentEvents: events.slice(0, 20),
           userBlockStored: store.get('userBlock', null),
           storageTest: (() => { try { const t = Date.now(); gmSetValue('vh_test', t); return gmGetValue('vh_test') === t ? 'ok' : 'mismatch'; } catch (e) { return 'error: ' + e.message; } })(),
+          // v3.29.8（Android P2-9）介面跑出畫面時用：畫面大小、body／html 會影響 position:fixed 的樣式、每個最上層介面的位置
+          layout: (() => {
+            try {
+              const vv = PW.visualViewport;
+              const cs = el => {
+                const c = getComputedStyle(el);
+                return { position: c.position, transform: c.transform, filter: c.filter, perspective: c.perspective, contain: c.contain,
+                         willChange: c.willChange, overflow: c.overflow, width: c.width, height: c.height, top: c.top, left: c.left, zoom: c.zoom };
+              };
+              const r = el => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
+              return {
+                mobile: IS_MOBILE, dpr: PW.devicePixelRatio, inner: [PW.innerWidth, PW.innerHeight],
+                vv: vv ? { w: Math.round(vv.width), h: Math.round(vv.height), x: Math.round(vv.offsetLeft), y: Math.round(vv.offsetTop), scale: vv.scale } : null,
+                doc: { clientW: document.documentElement.clientWidth, scrollW: document.documentElement.scrollWidth, scrollX: Math.round(PW.scrollX), scrollY: Math.round(PW.scrollY) },
+                html: cs(document.documentElement), body: cs(document.body),
+                bodyClass: String(document.body.className || '').slice(0, 200),
+                ui: [...document.querySelectorAll('body > .vh-ui, body > .vh-ui > *')]
+                  .filter(e => getComputedStyle(e).position === 'fixed').slice(0, 15)
+                  .map(e => ({ text: (e.innerText || '').trim().slice(0, 12), rect: r(e),
+                               style: { left: e.style.left, right: e.style.right, top: e.style.top, bottom: e.style.bottom, translate: e.style.translate, display: e.style.display } })),
+              };
+            } catch (e) { return 'error: ' + e.message; }
+          })(),
           otherHosts: [...new Set(performance.getEntriesByType('resource').map(e => {
             try { return baseOf(new URL(e.name).hostname); } catch (er) { return ''; }
           }))].filter(h => h && h !== HOME),

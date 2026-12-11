@@ -399,6 +399,46 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [ { format: 'mp
   const dup3 = await page3.evaluate(() => ({ ui: document.querySelectorAll('.vh-ui').length, snap: typeof window.__VH_SNAP__ }));
   ok(dup3.ui === ph.ui && dup3.snap === 'undefined', `快照、快照、腳本、腳本的順序：也只跑一份（${dup3.ui} 個）`);
 
+  // P2-9（腳本 3.29.7 起）：暴力猴版和內建版都開著（兩個來源各注入一份）→ 只能跑一份
+  // 暴力猴版用原始腳本＋最簡單的 GM 函式模擬（@inject-into page：跟內建版一樣在網頁本身執行）
+  const raw = fs.readFileSync(path.join(__dirname, '..', 'video-helper.user.js'), 'utf8');
+  const rawVer = (raw.match(/^\/\/ @version\s+(\S+)/m) || [])[1];
+  const vmCopy = `(function () {
+    const GM_info = { script: { version: ${JSON.stringify(rawVer)}, name: 'Video Helper' }, scriptHandler: 'Violentmonkey', injectInto: 'page' };
+    const GM_getValue = (k, d) => d, GM_setValue = () => {}, GM_registerMenuCommand = () => {}, GM_setClipboard = () => {};
+    const GM_download = () => {}, GM_xmlhttpRequest = () => ({ abort() {} }), unsafeWindow = window;
+    const GM = { info: GM_info, getValue: async (k, d) => d, setValue: async () => {}, setClipboard: () => {}, xmlHttpRequest: () => ({ abort() {} }) };
+    ${raw}
+  })();`;
+  const pageWith = async (content, tag) => {
+    const pg = await (await browser.newContext()).newPage();
+    await pg.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
+    const logs = [];
+    pg.on('console', m => logs.push(m.text()));
+    pg.on('pageerror', e => errors.push(tag + '：' + String(e)));
+    await pg.addInitScript({ content });
+    await pg.goto('https://www.pornhub.com/view_video.php?viewkey=test');
+    await pg.waitForTimeout(1500);
+    const r = await pg.evaluate(() => {
+      const before = window.__vhRunning;
+      try { window.__vhRunning = 'vh:fake'; } catch (e) {}
+      try { delete window.__vhRunning; } catch (e) {}
+      return { ui: document.querySelectorAll('.vh-ui').length, shields: [...document.querySelectorAll('.vh-ui')].filter(e => /🛡/.test(e.textContent || '') && !e.querySelector('.vh-ui')).length,
+               before, after: window.__vhRunning };
+    });
+    r.skipped = logs.filter(t => /已經有一份在跑/.test(t)).length;
+    return r;
+  };
+  const vmOnly = await pageWith(vmCopy, '暴力猴版一份');
+  ok(vmOnly.ui > 0, `暴力猴版（原始腳本 ${rawVer}）單獨跑：有介面（${vmOnly.ui} 個）`);
+  const both = await pageWith(fakeRelay + '\n' + snap + '\n' + bundle + '\n' + vmCopy, '內建版＋暴力猴版');
+  ok(both.ui === ph.ui && both.skipped === 1, `內建版＋暴力猴版：只跑一份（介面 ${both.ui} 個，內建版單份 ${ph.ui} 個；主控台「不跑」${both.skipped} 次）`);
+  const both2 = await pageWith(vmCopy + '\n' + fakeRelay + '\n' + snap + '\n' + bundle, '暴力猴版＋內建版');
+  ok(both2.ui === vmOnly.ui && both2.skipped === 1, `暴力猴版先、內建版後：也只跑一份（介面 ${both2.ui} 個，暴力猴版單份 ${vmOnly.ui} 個）`);
+  const vm2 = await pageWith(vmCopy + '\n' + vmCopy, '暴力猴版兩份');
+  ok(vm2.ui === vmOnly.ui && vm2.skipped === 1, `暴力猴版注入兩份：只跑一份（介面 ${vm2.ui} 個）`);
+  ok(both.before === 'vh:' + rawVer && both.after === both.before, `網頁改不掉、刪不掉「已在跑」的記號（${both.before} → ${both.after}）`);
+
   const cn = await visit('https://cn.pornhub.com/');
   ok(cn.ui > 0, 'cn.pornhub.com（台灣會被轉到這裡）也有跑');
   const xh = await visit('https://xhamster2.com/');
