@@ -97,7 +97,8 @@ ADS_PAGE = ("""<!doctype html><html><head><meta charset="utf-8"><title>ads</titl
       return cs.display === 'none' || cs.visibility === 'hidden' || e.getBoundingClientRect().height === 0; });
     new Image().src = '/vh-test/report?c=' + c + '&r=' + r + '&ui=' + document.querySelectorAll('.vh-ui').length + '&ms=8000&cos=' + encodeURIComponent(hidden.join('|'));
     // 第二輪：第一輪回報後，從這頁打開算滿 15 秒再重新載入同一頁（App 不重開，uBO 有時間初始化）
-    if (r === '1') setTimeout(function () { location.href = location.pathname + '?c=' + c + '&r=2'; }, 7000);
+    var d = parseInt(q.get('d') || '15', 10) * 1000 - 8000;
+    if (r === '1') setTimeout(function () { location.href = location.pathname + '?c=' + c + '&r=2'; }, Math.max(1000, d));
   }, 8000);
 })();
 </script></body></html>""" % dict(AD_RES, __cos__=json.dumps(COSMETIC))).encode()
@@ -266,7 +267,26 @@ def tap_text(text, sec=60):
     return True
 
 
-def launch(extras, url=None):
+TRACE = {'on': False, 'label': ''}
+
+
+def addon_snapshot():
+    """診斷用：強制關閉 App 之前，記下 profile 的擴充紀錄（extensions.json 裡有沒有 uBO）和這段時間 Gecko 的 addons 紀錄"""
+    if not TRACE['on']:
+        return
+    try:
+        lines = [l for l in adb('logcat', '-d', check=False).splitlines() if 'addons.' in l][-12:]
+        ej = adb('shell', f"run-as {PKG} sh -c 'cat files/mozilla/*/extensions.json 2>/dev/null'", check=False)
+        st = adb('shell', f"run-as {PKG} sh -c 'stat -c %n:%s:%Y files/mozilla/*/extensions.json files/mozilla/*/addonStartup.json.lz4 2>/dev/null'", check=False)
+        RUN.setdefault('addon_trace', []).append({'after': TRACE['label'], 'ubo_in_extensions_json': UBO_ID in ej,
+                                                   'files': st.strip().splitlines(), 'addons_log': lines})
+    except Exception as e:
+        RUN.setdefault('addon_trace', []).append({'after': TRACE['label'], 'error': str(e)[:200]})
+
+
+def launch(extras, url=None, label=''):
+    addon_snapshot()
+    TRACE['label'] = label or json.dumps(extras, ensure_ascii=False)
     adb('shell', 'am', 'force-stop', PKG)
     adb('logcat', '-c', check=False)
     adb('logcat', '-b', 'crash', '-c', check=False)
@@ -334,6 +354,13 @@ def ubo_rules():
             pat = re.compile(r'(^|\|\||[\s.])' + re.escape(base) + r'(\^|$|\s|/)', re.M)
             out[t] = {'domain': base, 'lists': sorted(n for n, txt in texts.items() if pat.search(txt))[:8]}
         out['_files'] = len(texts)
+        # 外觀過濾探針的選擇器有沒有出現在 uBO 內建清單（通用隱藏規則 ##選擇器）；沒出現的探針，藏不藏都不能當證據
+        cos = {}
+        for sel in COSMETIC:
+            core = re.sub(r'^[a-z]+', '', sel)            # ins.adsbygoogle → .adsbygoogle；div#ad_banner → #ad_banner
+            pat = re.compile(r'(^|,)\s*##(' + re.escape(sel) + '|' + re.escape(core) + r')\s*$', re.M)
+            cos[sel] = sorted(n for n, txt in texts.items() if pat.search(txt))[:6]
+        out['_cosmetic'] = cos
     except Exception as e:
         out['_error'] = str(e)[:200]
     return out
@@ -371,14 +398,14 @@ def ubo_state(lists):
     return out
 
 
-def ad_case(name, builtin, expect, ubo=False):
+def ad_case(name, builtin, expect, ubo=False, r2_after=15, list_at='0,5,15,25'):
     """擋廣告（真實資源類型）兩輪：第 1 輪＝App 冷啟動第一頁（真實體驗，記錄）；第 2 輪＝同一個 App 15 秒後重新載入。
     expect：'base'＝兩輪 8 種都要連得出去；'r1'＝第 1 輪至少擋 1 種（內建版）；'r2'＝第 2 輪至少擋 1 種（uBO 的組）"""
     name = MODE['label'] + name
     key = re.sub(r'[^A-Za-z0-9-]', '', f"ads{name.split()[0]}-{builtin}")
-    launch({'vh.test.builtin': builtin, 'vh.test.listAt': '0,5,15,25'}, f"{MODE['scheme']}://www.pornhub.com/vh-test/ads?c={key}&r=1")
+    launch({'vh.test.builtin': builtin, 'vh.test.listAt': list_at}, f"{MODE['scheme']}://www.pornhub.com/vh-test/ads?c={key}&r=1&d={r2_after}", label=name)
     wait(lambda: REPORTS.get(f'{key}#1'), 60)
-    wait(lambda: REPORTS.get(f'{key}#2'), 60)
+    wait(lambda: REPORTS.get(f'{key}#2'), r2_after + 60)
     time.sleep(3)
     m = metrics()
     lists = [x for x in m if x.get('kind') == 'test-ext-list']
@@ -389,6 +416,9 @@ def ad_case(name, builtin, expect, ubo=False):
     d = f"第 1 輪（冷啟動）擋 {n1}/8：{'、'.join(r1.get('blocked', [])) or '（沒有）'}｜第 2 輪（15 秒後）擋 {n2}/8：{'、'.join(r2.get('blocked', [])) or '（沒有）'}"
     if ubo:
         d += f"｜uBO 在清單：{rec['ubo_in_list']}｜外觀過濾藏起 {len(r2.get('cos_hidden', []))}/{len(COSMETIC)}"
+    if expect == 'diag':
+        print(f'（診斷，不算通過條件）{name}：{d}', flush=True)
+        return rec
     if expect == 'base':
         good = r1.get('page_reported') and r2.get('page_reported') and n1 == 0 and n2 == 0
         title = '兩輪 8 種都連得出去（量法有效）'
@@ -446,7 +476,8 @@ def run_cases():
     page_case('2 內建版開', 'on', expect_ui=True)
     a2 = ad_case('A2 擋廣告：內建版開', 'on', 'r1')
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
-    launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'})
+    TRACE['on'] = True                 # 從這裡開始，每次重開 App 前記下擴充紀錄（找 uBO 在哪一步不見）
+    launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'}, label='3 裝 uBO')
     ok(L + '3 裝 uBO：跳出權限確認、按下「安裝」', tap_text('安裝', 90))
     inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
     ok(L + '3 裝 uBO：安裝完成', bool(inst and inst[-1].get('ok')), json.dumps(inst and inst[-1], ensure_ascii=False))
@@ -463,6 +494,42 @@ def run_cases():
     RUN['ubo_diagnosis'] = diagnose_ubo(a2, a3, a4)
     for nm, v in RUN['ubo_diagnosis'].items():
         print(f"::notice title=P2-10 uBO 判讀 {nm}::{v['verdict']}", flush=True)
+    ubo_extra_diagnostics()
+
+
+def ubo_present():
+    lst = wait(lambda: ext_list(metrics()), 20) or []
+    u = [e for e in lst if e.get('id') == UBO_ID]
+    return ('啟用' if u[0].get('enabled') else '停用') if u else '不在清單'
+
+
+def ubo_extra_diagnostics():
+    """診斷（不算通過條件、只記錄）：
+    D1 重新裝 uBO 後，內建版開著重開 3 次、再關內建版重開 2 次，每次記 uBO 在不在 → 分辨「跟強制關閉次數有關」還是「跟內建版關閉有關」
+    D2 uBO 裝好、內建版開著，App 連續開 2 分鐘不強制關閉，再量一次擋廣告 → 分辨「初始化一直被砍掉」"""
+    d = {'restart_sequence': []}
+    try:
+        if ubo_present() == '不在清單':
+            launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'}, label='D 重新裝 uBO')
+            d['reinstall_tapped'] = tap_text('安裝', 90)
+            inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
+            d['reinstall_ok'] = bool(inst and inst[-1].get('ok'))
+        for i, b in enumerate(['on', 'on', 'on', 'off', 'off'], 1):
+            launch({'vh.test.builtin': b}, label=f'D1 第 {i} 次重開（內建版{b}）')
+            time.sleep(8)
+            d['restart_sequence'].append({'n': i, 'builtin': b, 'ubo': ubo_present()})
+        if d['restart_sequence'][-1]['ubo'] == '不在清單':
+            launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'}, label='D2 前重新裝 uBO')
+            tap_text('安裝', 90)
+            wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
+        RUN['ubo_extra'] = d
+        d['long_run'] = ad_case('D2 擋廣告：內建版開＋uBO，App 連續開 2 分鐘', 'on', 'diag', ubo=True, r2_after=120, list_at='0,30,60,120,130')
+    except Exception as e:
+        d['error'] = str(e)[:300]
+    RUN['ubo_extra'] = d
+    seq = '、'.join(f"{x['n']}({x['builtin']}):{x['ubo']}" for x in d['restart_sequence'])
+    lr = d.get('long_run', {}).get('round2_after_15s', {})
+    print(f"::notice title=P2-10 uBO 診斷 D1／D2::重開順序 {seq}｜連續開 2 分鐘後擋 {len(lr.get('blocked', []))}/8、外觀藏 {len(lr.get('cos_hidden', []))}/{len(COSMETIC)}", flush=True)
 
 
 def main():
