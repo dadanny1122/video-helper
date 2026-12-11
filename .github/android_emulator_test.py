@@ -17,6 +17,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import ssl
 import subprocess
 import sys
@@ -114,24 +115,138 @@ def make_certs():
     return ctx, os.path.join(d, 'ca.pem')
 
 
-def trust_ca(ca):
-    """把測試 CA 加進 GeckoView profile 的憑證庫（cert9.db）：App 要先停掉；debug 版才能 run-as"""
+CA_NICK = 'VH CI Test CA'
+DB_FILES = ('cert9.db', 'cert9.db-wal', 'cert9.db-shm', 'cert9.db-journal')
+
+
+def runas(cmd, check=False):
+    """在 App 身分下跑 shell 指令（debug 版才能 run-as）"""
+    return adb('shell', f"run-as {PKG} sh -c '{cmd}'", check=check)
+
+
+def pull(path, dst):
+    r = subprocess.run(['adb', 'exec-out', 'run-as', PKG, 'cat', path], capture_output=True)
+    with open(dst, 'wb') as f:
+        f.write(r.stdout)
+    return r.returncode == 0
+
+
+def app_procs():
+    """這個 App 的所有程序（主程序、GeckoView 的 :tab／:gpu／:media 子程序）"""
+    return [x for x in adb('shell', 'ps', '-A', '-o', 'NAME', check=False).split() if x == PKG or x.startswith(PKG + ':')]
+
+
+def stop_app():
     adb('shell', 'am', 'force-stop', PKG)
-    found = adb('shell', 'run-as', PKG, 'find', 'files', '-name', 'cert9.db', check=False).split()
-    if not found:
-        return False, 'profile 裡找不到 cert9.db'
-    prof = os.path.dirname(found[0])
-    db = os.path.join(OUT, 'nssdb')
-    os.makedirs(db, exist_ok=True)
-    for n in ('cert9.db', 'key4.db'):
-        with open(os.path.join(db, n), 'wb') as f:
-            f.write(subprocess.run(['adb', 'exec-out', 'run-as', PKG, 'cat', f'{prof}/{n}'], capture_output=True, check=True).stdout)
-    subprocess.run(['certutil', '-A', '-d', 'sql:' + db, '-n', 'VH CI Test CA', '-t', 'C,,', '-i', ca], check=True, capture_output=True)
-    listed = subprocess.run(['certutil', '-L', '-d', 'sql:' + db], capture_output=True, text=True).stdout
-    adb('push', os.path.join(db, 'cert9.db'), '/data/local/tmp/vh-cert9.db')
-    adb('shell', f"cat /data/local/tmp/vh-cert9.db | run-as {PKG} sh -c 'cat > {prof}/cert9.db'")
-    adb('shell', 'rm', '-f', '/data/local/tmp/vh-cert9.db', check=False)
-    return 'VH CI Test CA' in listed, f'{prof}｜{listed.strip().splitlines()[-1] if listed.strip() else ""}'
+    left = wait(lambda: not app_procs() or None, 15)
+    return left is not None, app_procs()
+
+
+def sqlite_check(path):
+    import sqlite3
+    try:
+        c = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+        r = c.execute('PRAGMA integrity_check').fetchone()[0]
+        mode = c.execute('PRAGMA journal_mode').fetchone()[0]
+        c.close()
+        return r, mode
+    except Exception as e:
+        return f'error: {e}', ''
+
+
+def snapshot(src_dir, dst_dir, name):
+    """一致性備份：SQLite backup API 把（主檔＋WAL）合成一個乾淨的資料庫檔，不直接複製可能不一致的檔案"""
+    import sqlite3
+    src = sqlite3.connect(os.path.join(src_dir, name))
+    dst = sqlite3.connect(os.path.join(dst_dir, name))
+    with dst:
+        src.backup(dst)
+    dst.execute('PRAGMA journal_mode=DELETE')
+    src.close()
+    dst.close()
+
+
+def ca_listed(d):
+    out = subprocess.run(['certutil', '-L', '-d', 'sql:' + d], capture_output=True, text=True).stdout
+    line = [l for l in out.splitlines() if l.startswith(CA_NICK)]
+    return bool(line) and 'C' in line[0].split()[-1].split(',')[0], (line[0].strip() if line else '')
+
+
+def trust_ca(ca):
+    """把測試 CA 加進每一個 GeckoView profile 的 cert9.db，每一步都留紀錄（emulator.json 的 trust）：
+    1. App 和子程序全部停掉才動檔案  2. 列出所有 profile、哪個在用  3. 列出 cert9.db／-wal／-shm／-journal
+    4. 拉回電腦 → SQLite backup 成一致的檔案 → integrity_check → certutil 加 CA
+    5. 推到同一個資料夾的暫存檔、核對大小，再刪舊的 -wal／-shm／-journal、rename 換上（同資料夾 rename 是原子動作），舊檔留 .vh-bak
+    6. 從手機重新拉回 → integrity_check → certutil 確認 CA 在、信任是 C"""
+    log = {'profiles': [], 'procs_before': [], 'ok': False}
+    stopped, left = stop_app()
+    log['procs_before'] = left
+    if not stopped:
+        log['error'] = f'App 停不掉：{left}'
+        return False, log
+    log['profiles_ini'] = runas('cat files/mozilla/profiles.ini 2>/dev/null')[:800]
+    dbs = [x for x in runas('find files -name cert9.db').split() if x.endswith('/cert9.db')]
+    if not dbs:
+        log['error'] = 'profile 裡找不到 cert9.db'
+        return False, log
+    for db_path in dbs:
+        prof = os.path.dirname(db_path)
+        p = {'profile': prof, 'files': {}, 'steps': []}
+        log['profiles'].append(p)
+        # 哪個 profile 在用：看 prefs.js 等最近有沒有被寫（mtime）
+        p['recent'] = runas(f'stat -c "%n %s %Y" {prof}/prefs.js {prof}/times.json {prof}/storage.sqlite 2>/dev/null').strip()
+        for n in DB_FILES + ('key4.db',):
+            st = runas(f'stat -c "%s %Y" {prof}/{n} 2>/dev/null').strip()
+            p['files'][n] = st or '（沒有）'
+        tag = re.sub(r'[^A-Za-z0-9_.-]', '_', prof)
+        raw = os.path.join(OUT, 'nssdb', tag, 'raw')
+        clean = os.path.join(OUT, 'nssdb', tag, 'clean')
+        back = os.path.join(OUT, 'nssdb', tag, 'device-after')
+        for d in (raw, clean, back):
+            os.makedirs(d, exist_ok=True)
+        try:
+            for n in DB_FILES + ('key4.db', 'key4.db-wal', 'key4.db-shm', 'key4.db-journal'):
+                if p['files'].get(n, '（沒有）') != '（沒有）' or n.startswith('key4.db'):
+                    if runas(f'test -f {prof}/{n} && echo y').strip() == 'y':
+                        pull(f'{prof}/{n}', os.path.join(raw, n))
+            for n in ('cert9.db', 'key4.db'):
+                snapshot(raw, clean, n)
+            p['steps'].append({'raw_integrity': sqlite_check(os.path.join(raw, 'cert9.db')), 'clean_integrity': sqlite_check(os.path.join(clean, 'cert9.db'))})
+            r = subprocess.run(['certutil', '-A', '-d', 'sql:' + clean, '-n', CA_NICK, '-t', 'C,,', '-i', ca], capture_output=True, text=True)
+            has, line = ca_listed(clean)
+            integ = sqlite_check(os.path.join(clean, 'cert9.db'))
+            p['steps'].append({'certutil_add': r.returncode, 'stderr': r.stderr.strip()[:200], 'ca_in_local_copy': line, 'integrity': integ})
+            if r.returncode or not has or integ[0] != 'ok':
+                p['result'] = '電腦上加 CA 失敗'
+                continue
+            # 換檔前再確認一次 App 沒在跑（資料庫沒被使用）
+            stopped, left = stop_app()
+            if not stopped:
+                p['result'] = f'換檔前 App 又在跑：{left}'
+                continue
+            local = os.path.join(clean, 'cert9.db')
+            size = os.path.getsize(local)
+            adb('push', local, '/data/local/tmp/vh-cert9.db')
+            adb('shell', f"cat /data/local/tmp/vh-cert9.db | run-as {PKG} sh -c 'cat > {prof}/cert9.db.vh-new'")
+            adb('shell', 'rm', '-f', '/data/local/tmp/vh-cert9.db', check=False)
+            got = runas(f'stat -c %s {prof}/cert9.db.vh-new').strip()
+            if got != str(size):
+                p['result'] = f'推上去大小不對：{got} ≠ {size}'
+                runas(f'rm -f {prof}/cert9.db.vh-new')
+                continue
+            runas(f'cp {prof}/cert9.db {prof}/cert9.db.vh-bak; rm -f {prof}/cert9.db-wal {prof}/cert9.db-shm {prof}/cert9.db-journal; mv {prof}/cert9.db.vh-new {prof}/cert9.db')
+            # 從手機重新拉回驗證（key4.db 用剛剛的一致性備份，certutil -L 需要它）
+            pull(f'{prof}/cert9.db', os.path.join(back, 'cert9.db'))
+            shutil.copy(os.path.join(clean, 'key4.db'), os.path.join(back, 'key4.db'))
+            integ = sqlite_check(os.path.join(back, 'cert9.db'))
+            has, line = ca_listed(back)
+            left_files = {n: runas(f'stat -c %s {prof}/{n} 2>/dev/null').strip() or '（沒有）' for n in DB_FILES}
+            p['steps'].append({'device_integrity': integ, 'ca_on_device': line, 'files_after': left_files})
+            p['result'] = 'ok' if integ[0] == 'ok' and has else '手機上的檔案沒有 CA 或資料庫不完整'
+        except Exception as e:
+            p['result'] = f'例外：{e}'[:300]
+    log['ok'] = all(p.get('result') == 'ok' for p in log['profiles'])
+    return log['ok'], log
 
 
 def adb(*a, check=True, timeout=120):
@@ -228,6 +343,22 @@ def ext_list(m):
     return lst[-1]['exts'] if lst else []
 
 
+def finish(trust, stopped=''):
+    adb('shell', 'screencap', '-p', '/sdcard/vh-last.png', check=False)
+    adb('pull', '/sdcard/vh-last.png', os.path.join(OUT, 'last.png'), check=False)
+    with open(os.path.join(OUT, 'logcat.txt'), 'w') as f:
+        f.write(adb('logcat', '-d', '-s', 'VHMetrics:I', 'VHPort:*', 'GeckoConsole:*', check=False))
+    fails = [r['name'] for r in results if not r['ok']]
+    with open(os.path.join(OUT, 'emulator.json'), 'w', encoding='utf-8') as f:
+        json.dump({'results': results, 'reports': REPORTS, 'tls': TLS, 'trust': trust, 'stopped': stopped}, f, ensure_ascii=False, indent=1)
+    print(f"{len(results) - len(fails)}/{len(results)} 通過", flush=True)
+    if fails:
+        print('::error title=P2-8 模擬器::不通過：' + '、'.join(fails), flush=True)
+    return 1 if fails else 0
+
+
+
+
 def main():
     global CTX
     CTX, ca = make_certs()
@@ -253,8 +384,19 @@ def main():
     launch({'vh.test.builtin': 'on'})
     ok('第一次啟動：內建版回報 ext.ready', wait(lambda: any(x.get('kind') == 'ext-ready' for x in metrics()), 180) is not None)
     # profile 建好了才有 cert9.db：停掉 App、加入測試 CA
-    good, detail = trust_ca(ca)
-    ok('測試 CA 加進 GeckoView 憑證庫', good, detail)
+    good, TRUST = trust_ca(ca)
+    ok('測試 CA 加進每個 GeckoView profile 的憑證庫（手機上重新拉回驗證）', good,
+       json.dumps([{k: p.get(k) for k in ('profile', 'result')} for p in TRUST['profiles']], ensure_ascii=False))
+    # 實際 TLS 驗證：用假網站真的交握，GeckoView 要接受測試 CA 簽的憑證（沒有忽略憑證錯誤的設定）
+    n0, e0 = len(TLS['ok']), len(TLS['err'])
+    launch({'vh.test.builtin': 'off'}, 'https://www.pornhub.com/view_video.php?viewkey=0-off')
+    rep = wait(lambda: REPORTS.get('0-off'), 60)
+    tls_ok = rep is not None and len(TLS['err']) == e0 and len(TLS['ok']) > n0
+    ok('實際 TLS 連線：GeckoView 信任測試 CA', tls_ok,
+       f"交握成功 {len(TLS['ok']) - n0} 次、失敗 {TLS['err'][e0:][:3]}、網頁回報 {rep}")
+    if not good or not tls_ok:
+        # 照規定：CA 信任沒成功就停下來回報證據，不跑後面的案例、不降低安全設定
+        return finish(TRUST, stopped='CA 信任沒成功，後面的案例沒跑')
 
     page_case('1 內建版關', 'off', expect_ui=False)
     page_case('2 內建版開', 'on', expect_ui=True)
@@ -274,17 +416,7 @@ def main():
        json.dumps(lst, ensure_ascii=False))
     page_case('5 內建版關＋uBO', 'off', expect_ui=False)
 
-    adb('shell', 'screencap', '-p', '/sdcard/vh-last.png', check=False)
-    adb('pull', '/sdcard/vh-last.png', os.path.join(OUT, 'last.png'), check=False)
-    with open(os.path.join(OUT, 'logcat.txt'), 'w') as f:
-        f.write(adb('logcat', '-d', '-s', 'VHMetrics:I', 'VHPort:*', 'GeckoConsole:*', check=False))
-    fails = [r['name'] for r in results if not r['ok']]
-    with open(os.path.join(OUT, 'emulator.json'), 'w', encoding='utf-8') as f:
-        json.dump({'results': results, 'reports': REPORTS, 'tls': TLS}, f, ensure_ascii=False, indent=1)
-    print(f"{len(results) - len(fails)}/{len(results)} 通過", flush=True)
-    if fails:
-        print('::error title=P2-8 模擬器::不通過：' + '、'.join(fails), flush=True)
-    return 1 if fails else 0
+    return finish(TRUST)
 
 
 if __name__ == '__main__':
