@@ -5,9 +5,9 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   pull_request:
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   workflow_dispatch:
 
 permissions:
@@ -193,7 +193,8 @@ jobs:
           retention-days: 14
 
   # P2-8：Android 模擬器（x86_64 GeckoView、debug 版 APK）跑內建擴充：開／關、跟 uBO 一起跑、停用後腳本不跑
-  # 先「只警告、不擋 PR」：連續 5 次都過（中間沒靠重跑才過）再改成必過（記在 P2-10 驗收報告）
+  # https 走 Android 使用者憑證（測試 CA 只裝在這台模擬器）；說明見 docs/mobile/08-P2-8模擬器測試說明.md
+  # 先「只警告、不擋 PR」：連續 5 次 HTTPS_USER_CA_PASS（.github/emulator_streak.py 算）再提議改成必過
   # 模擬器不是 Pixel：這裡抓「會不會壞」，手機行為以 Pixel 實機為準
   emulator:
     runs-on: ubuntu-24.04
@@ -235,12 +236,6 @@ jobs:
           gradle --no-daemon assembleGeckoDebug -PgeckoviewArtifact=geckoview-x86_64 -PgeckoviewVersion=$v -PvhAbi=x86_64
           mkdir -p ../out && cp app/build/outputs/apk/gecko/debug/*.apk ../out/videohelper-gecko-debug-x86_64.apk
           ls -l ../out
-      # 測試用 CA 要加進 GeckoView 的憑證庫（cert9.db）：certutil
-      - name: NSS tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends libnss3-tools
-          command -v certutil openssl
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
