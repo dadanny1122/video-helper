@@ -13,7 +13,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0-poc"
-        ndk { abiFilters += "arm64-v8a" }   // Pixel 只要 arm64，不打 universal
+        // Pixel 只要 arm64，不打 universal；P2-8 模擬器 CI 傳 -PvhAbi=x86_64（配 -PgeckoviewArtifact=geckoview-x86_64）
+        ndk { abiFilters += (providers.gradleProperty("vhAbi").orNull ?: "arm64-v8a") }
     }
 
     // 兩個引擎各一個 APK：可以同時裝在 Pixel 上比較（D2、D4）

@@ -38,6 +38,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TestHooks.beforeStart(this, prefs, PREF_VH)     // P2-8：只有 debug 版有作用（模擬器 CI）
         val rt = runtime(this)
         shell = Shell(this, { current?.loadUri(it) }) { anchor -> showMenu(anchor) }
         view = GeckoView(this)
@@ -52,6 +53,7 @@ class MainActivity : Activity() {
             override fun onEnabled(extension: WebExtension) = wire(extension)
         })
         ctl.list().accept({ list -> list?.forEach { wire(it) }; autoUpdate() }, {})
+        TestHooks.afterStart(this, ctl) { wire(it) }    // P2-8：只有 debug 版有作用
         io.execute { cleanupPending() }     // P2-5c：上次沒寫完的下載
         // 內建擴充（不用簽章、可用 Native Messaging；只有登記在 BuiltIns 的拿得到 NativeBridge）
         // ensureBuiltIn：版本一樣不重裝、不一樣才換（P2-1 V5 實測，升降版設定都保留）
@@ -96,7 +98,7 @@ class MainActivity : Activity() {
         h.post(object : Runnable {
             override fun run() {
                 val waited = System.currentTimeMillis() - t0
-                if (VhReady.at > 0 || waited > 1000) {
+                if (VhReady.at > 0 || waited > TestHooks.readyWaitMs(this@MainActivity)) {
                     Metrics.log("ready-gate", JSONObject().put("waitedMs", waited).put("ready", VhReady.at > 0))
                     s.loadUri(url)
                 } else h.postDelayed(this, 50)
@@ -556,6 +558,7 @@ class MainActivity : Activity() {
             GeckoRuntimeSettings.Builder()
                 .consoleOutput(true)
                 .remoteDebuggingEnabled(true)   // PoC：讓電腦版 Firefox 的 about:debugging 檢查擴充（要開 USB 偵錯才有效）
+                .apply { TestHooks.configFile(a)?.let { configFilePath(it) } }   // P2-8：只有 debug 版有（CI 用它設代理）
                 .build()
         ).also { rt = it }
     }

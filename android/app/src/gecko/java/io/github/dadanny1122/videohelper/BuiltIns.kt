@@ -31,10 +31,12 @@ object VhReady {
         private set
 
     fun mark(m: JSONObject) {
-        info = JSONObject().put("ok", m.optBoolean("ok")).put("version", m.optString("version").take(40))
+        val i = JSONObject().put("ok", m.optBoolean("ok")).put("version", m.optString("version").take(40))
             .put("matches", m.optInt("matches")).put("ms", m.optLong("ms"))
             .put("error", if (m.isNull("error")) "" else m.optString("error").take(200))   // 沒錯誤時是 JSON null，不要顯示成「null」
+        info = i
         at = System.currentTimeMillis()
+        Metrics.log("ext-ready", JSONObject(i.toString()))   // P2-8：模擬器 CI 用 logcat 等這行（不含網址）
     }
 
     fun reset() { at = 0L }
