@@ -51,7 +51,7 @@ class MainActivity : Activity() {
             override fun onInstalled(extension: WebExtension) = wire(extension)
             override fun onEnabled(extension: WebExtension) = wire(extension)
         })
-        ctl.list().accept({ list -> list?.forEach { wire(it) } }, {})
+        ctl.list().accept({ list -> list?.forEach { wire(it) }; autoUpdate() }, {})
         io.execute { cleanupPending() }     // P2-5c：上次沒寫完的下載
         // 內建擴充（不用簽章、可用 Native Messaging；只有登記在 BuiltIns 的拿得到 NativeBridge）
         // ensureBuiltIn：版本一樣不重裝、不一樣才換（P2-1 V5 實測，升降版設定都保留）
@@ -357,20 +357,26 @@ class MainActivity : Activity() {
             menu.add("Video Helper 內建版（測試中）：${if (vhOn()) "開" else "關"}").setOnMenuItemClickListener { toggleVh(); true }
             menu.add("腳本選單…").setOnMenuItemClickListener { scriptMenu(); true }
             menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
-            menu.add("安裝 Violentmonkey（AMO）").setOnMenuItemClickListener { installAmo("violentmonkey"); true }
-            menu.add("安裝 uBlock Origin（AMO，選用）").setOnMenuItemClickListener { installAmo("ublock-origin"); true }
-            menu.add("安裝 Video Helper 腳本").setOnMenuItemClickListener { current?.loadUri(USERSCRIPT); true }
-            menu.add("V-C 隔離測試頁").setOnMenuItemClickListener { current?.loadUri(ISOLATION_PAGE); true }
-            menu.add("原生紀錄（V-C）").setOnMenuItemClickListener { showLog(); true }
-            menu.add("P2 驗證：開始（約 3 分鐘）").setOnMenuItemClickListener {
-                Spike.run(this@MainActivity, runtime(this@MainActivity).webExtensionController, { u -> current?.loadUri(u) }, ::toast) {
-                    runOnUiThread { Spike.show(this@MainActivity, io, ::toast) }
-                }
-                true
-            }
-            menu.add("P2 驗證結果").setOnMenuItemClickListener { Spike.show(this@MainActivity, io, ::toast); true }
+            // 測試、除錯用的放到「進階」裡（P2-7：一般使用不會看到）
+            menu.add("進階…").setOnMenuItemClickListener { advanced(); true }
             show()
         }
+    }
+
+    /** 進階／除錯（P2-7）：測試頁、驗證工具、原生紀錄 */
+    private fun advanced() {
+        val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）", "V-C 隔離測試頁", "P2 驗證：開始（約 3 分鐘）", "P2 驗證結果")
+        AlertDialog.Builder(this).setTitle("進階").setItems(items) { _, i ->
+            when (i) {
+                0 -> showLog()
+                1 -> current?.loadUri(USERSCRIPT)
+                2 -> current?.loadUri(ISOLATION_PAGE)
+                3 -> Spike.run(this, runtime(this).webExtensionController, { u -> current?.loadUri(u) }, ::toast) {
+                    runOnUiThread { Spike.show(this, io, ::toast) }
+                }
+                4 -> Spike.show(this, io, ::toast)
+            }
+        }.setNegativeButton("關閉", null).show()
     }
 
     private fun pickTab() {
@@ -387,16 +393,58 @@ class MainActivity : Activity() {
             { e -> toast("❌ 安裝失敗：$e") })
     }
 
+    /**
+     * 擴充功能（P2-7）：內建的 Video Helper（開關）、從 AMO 裝的（啟用／停用／移除／權限）、推薦清單、檢查更新。
+     * 內建的測試擴充（探針、P2 驗證）不列出來。
+     */
     private fun extensions() {
         val ctl = runtime(this).webExtensionController
         ctl.list().accept({ list ->
-            val exts = list.orEmpty()
-            val items = exts.map { e ->
+            val exts = list.orEmpty().filter { !it.isBuiltIn }
+            val items = (listOf("Video Helper（內建）\n${if (vhOn()) "✅ 開" else "⬜ 關"}｜點一下切換") + exts.map { e ->
                 val m = e.metaData
-                "${m.name} ${m.version}\n${if (m.enabled) "✅ 啟用" else "⬜ 停用"}｜簽章：${signed(m.signedState)}｜${if (e.isBuiltIn) "內建" else "外部"}"
-            }.toTypedArray()
-            AlertDialog.Builder(this).setTitle("擴充功能（${exts.size}）").setItems(items) { _, i -> extDetail(exts[i]) }
+                "${m.name} ${m.version}\n${if (m.enabled) "✅ 啟用" else "⬜ 停用"}｜${signed(m.signedState)}"
+            }).toTypedArray()
+            AlertDialog.Builder(this).setTitle("擴充功能").setItems(items) { _, i -> if (i == 0) toggleVh() else extDetail(exts[i - 1]) }
+                .setPositiveButton("檢查更新") { _, _ -> updateAll(false) }
+                .setNeutralButton("推薦擴充…") { _, _ -> recommended(exts.map { it.id }.toSet()) }
                 .setNegativeButton("關閉", null).show()
+        }, {})
+    }
+
+    /** 推薦清單：只列 AMO 上有 Mozilla 簽章的；裝之前一定先看權限（InstallPrompts） */
+    private fun recommended(installed: Set<String>) {
+        val recs = listOf(
+            Triple("uBlock Origin（擋廣告，選用）", "ublock-origin", "uBlock0@raymondhill.net"),
+            Triple("Violentmonkey（想用腳本最新版、或自己的其他腳本才需要）", "violentmonkey", "{aecec67f-0d10-4fa7-b7c7-609a2db280cf}"),
+        )
+        val items = recs.map { (name, _, id) -> name + if (id in installed) "（已安裝）" else "" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("推薦擴充").setItems(items) { _, i ->
+            if (recs[i].third in installed) toast("已經裝了") else installAmo(recs[i].second)
+        }.setNegativeButton("關閉", null).show()
+    }
+
+    /** 從 AMO 裝的擴充每天檢查一次更新（安全更新要跟上）；要新權限的更新會先問使用者（onUpdatePrompt） */
+    private fun autoUpdate() {
+        if (System.currentTimeMillis() - prefs.getLong(PREF_UPDATE_AT, 0) > 24 * 3600_000L) updateAll(true)
+    }
+
+    private fun updateAll(silent: Boolean) {
+        val ctl = runtime(this).webExtensionController
+        prefs.edit().putLong(PREF_UPDATE_AT, System.currentTimeMillis()).apply()
+        ctl.list().accept({ list ->
+            val exts = list.orEmpty().filter { !it.isBuiltIn }
+            if (exts.isEmpty()) { if (!silent) toast("沒有要更新的擴充"); return@accept }
+            var left = exts.size
+            val updated = mutableListOf<String>()
+            fun done() { if (--left == 0 && (!silent || updated.isNotEmpty()))
+                toast(if (updated.isEmpty()) "擴充都是最新版" else "已更新：${updated.joinToString("、")}") }
+            exts.forEach { e ->
+                ctl.update(e).accept({ n ->
+                    if (n != null && n.metaData.version != e.metaData.version) { wire(n); updated += "${n.metaData.name} ${n.metaData.version}" }
+                    runOnUiThread { done() }
+                }, { err -> NativeBridge.note("更新 ${e.metaData.name} 失敗：${err?.javaClass?.simpleName}"); runOnUiThread { done() } })
+            }
         }, {})
     }
 
@@ -430,11 +478,16 @@ class MainActivity : Activity() {
     private fun showLog() {
         val r = VhReady.info
         val t = "內建版：${if (vhOn()) "開" else "關"}｜${if (r == null) "還沒回報" else "版本 ${r.optString("version")}、${r.optInt("matches")} 個網站、註冊花 ${r.optLong("ms")} ms${r.optString("error").let { if (it.isNotEmpty()) "、錯誤：$it" else "" }}"}\n\n" + NativeBridge.summary()
-        AlertDialog.Builder(this).setTitle("原生紀錄（V-C）").setMessage(t)
-            .setPositiveButton("複製") { _, _ ->
+        // 清除、匯出（JSON，給驗收用；只有網域，沒有網址和檔名）（P2-7、03 §4.2 第 12 條）
+        AlertDialog.Builder(this).setTitle("原生紀錄").setMessage(t)
+            .setPositiveButton("複製（JSON）") { _, _ ->
+                val j = NativeBridge.log.toJson().put("app", JSONObject().put("builtinOn", vhOn()).put("ready", r ?: JSONObject.NULL))
                 (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("vh", t))
-            }.setNegativeButton("關閉", null).show()
+                    .setPrimaryClip(android.content.ClipData.newPlainText("vh-log", j.toString(2)))
+                toast("已複製原生紀錄（JSON）")
+            }
+            .setNeutralButton("清除") { _, _ -> NativeBridge.log.clear(); toast("已清除原生紀錄") }
+            .setNegativeButton("關閉", null).show()
     }
 
     /** 安裝擴充前一定給使用者看權限（D3），使用者同意才裝 */
@@ -451,8 +504,19 @@ class MainActivity : Activity() {
             }
             return r
         }
-        override fun onUpdatePrompt(extension: WebExtension, newPermissions: Array<String>, newOrigins: Array<String>, newDataCollectionPermissions: Array<String>): GeckoResult<AllowOrDeny> =
-            GeckoResult.fromValue(AllowOrDeny.DENY)   // PoC：更新要新權限一律先拒絕（之後做成問使用者）
+        /** 更新要新權限：先問使用者，不同意就不更新（P2-7） */
+        override fun onUpdatePrompt(extension: WebExtension, newPermissions: Array<String>, newOrigins: Array<String>, newDataCollectionPermissions: Array<String>): GeckoResult<AllowOrDeny> {
+            val r = GeckoResult<AllowOrDeny>()
+            runOnUiThread {
+                AlertDialog.Builder(this@MainActivity).setTitle("${extension.metaData.name} 的更新要新權限")
+                    .setMessage("新權限：\n${newPermissions.joinToString("\n").ifEmpty { "（沒有）" }}\n\n新網站：\n${newOrigins.joinToString("\n").ifEmpty { "（沒有）" }}\n\n不同意就維持舊版。")
+                    .setPositiveButton("同意並更新") { _, _ -> r.complete(AllowOrDeny.ALLOW) }
+                    .setNegativeButton("不要") { _, _ -> r.complete(AllowOrDeny.DENY) }
+                    .setOnCancelListener { r.complete(AllowOrDeny.DENY) }
+                    .show()
+            }
+            return r
+        }
     }
 
     private fun toast(s: String) = runOnUiThread { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
@@ -481,6 +545,7 @@ class MainActivity : Activity() {
             Thread { runCatching { s.close() } }.start()
         }
         const val PREF_VH = "builtin_vh"
+        const val PREF_UPDATE_AT = "ext_update_at"
         const val PROBE_ID = "vh-probe@app"
         const val PROBE_URI = "resource://android/assets/vhprobe/"
         const val USERSCRIPT = "https://raw.githubusercontent.com/dadanny1122/video-helper/main/video-helper.user.js"
