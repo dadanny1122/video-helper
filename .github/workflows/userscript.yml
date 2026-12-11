@@ -28,7 +28,7 @@ jobs:
   # 腳本檔用 S1 同一套 GitHub 簽章（attest-build-provenance）；不另開 Release（電腦版「檢查更新」看的是最新 Release）
   tag:
     needs: compat
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write          # 推 tag（沒有 --force，已存在就失敗，不會覆蓋）
       id-token: write          # 簽章
@@ -68,7 +68,7 @@ jobs:
 
   notify:
     needs: tag                 # 版本衝突（tag 那步失敗）就不貼 Discord
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:

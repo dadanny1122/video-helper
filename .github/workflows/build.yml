@@ -43,7 +43,7 @@ jobs:
   # 1. 在 Linux 上編 Windows 版的迷你 ffmpeg（只會接檔、換包裝，約 2 MB）
   #    編過一次就存起來；build.sh 或 FFmpeg 版本沒變就直接拿存好的
   ffmpeg:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Reuse a previous build
