@@ -7,7 +7,9 @@
 5. 內建版關＋uBO：腳本不跑
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 https：pornhub.com 在 HSTS 預載名單裡，GeckoView 一定改走 https。所以現場產生測試用 CA，代理用它簽的憑證回假網站；
-CA 用 certutil 加進 App profile 的 cert9.db（debug 版才能 run-as；不 root、不改 /system、不動手機）。
+依序試：(A) certutil 加進 App profile 的 cert9.db（debug 版 run-as）→ 沒通就 (1) 診斷，再 (2) adb root 裝進模擬器的
+使用者憑證＋測試設定檔開 security.enterprise_roots.enabled → 還沒通就 (C) http 備案（測試設定檔關 HSTS 預載）把功能案例跑完。
+http 備案不算 TLS 通過：TLS 項目照樣不通過、job 失敗。全部只在模擬器和測試設定檔；App、release、手機都不動。
 需要 openssl、certutil（libnss3-tools）。
 測試入口（intent extra）只有 debug 版有：android/app/src/geckoDebug/.../TestHooks.kt。
 模擬器不是 Pixel：這裡抓「會不會壞」，手機行為以 Pixel 實機為準。
@@ -318,10 +320,14 @@ def ok(name, cond, detail=''):
     print(f"::notice title=P2-8 模擬器 {name}::{'通過' if cond else '不通過'}｜{detail}", flush=True)
 
 
+MODE = {'scheme': 'https', 'label': ''}   # 走哪種連線；http 備案時名稱前面加「（http 備案）」
+
+
 def page_case(name, builtin, expect_ui, timeout=90):
     c = f"{name.split()[0]}-{builtin}"
+    name = MODE['label'] + name
     n_tls = len(TLS['ok'])
-    launch({'vh.test.builtin': builtin}, f'https://www.pornhub.com/view_video.php?viewkey={c}')
+    launch({'vh.test.builtin': builtin}, f"{MODE['scheme']}://www.pornhub.com/view_video.php?viewkey={c}")
     rep = wait(lambda: REPORTS.get(c), timeout)
     m = metrics()
     ready = [x for x in m if x.get('kind') == 'ext-ready']
@@ -341,6 +347,84 @@ def page_case(name, builtin, expect_ui, timeout=90):
 def ext_list(m):
     lst = [x for x in m if x.get('kind') == 'test-ext-list']
     return lst[-1]['exts'] if lst else []
+
+
+def write_config(extra=()):
+    """GeckoView 測試設定檔（只有 debug 版讀）：所有 http／https 走代理（10.0.2.2＝模擬器看到的主機）；extra＝這一階段多加的設定"""
+    cfg = os.path.join(OUT, 'geckoview-config.yaml')
+    with open(cfg, 'w') as f:
+        f.write('prefs:\n'
+                '  network.proxy.type: 1\n'
+                f'  network.proxy.http: "10.0.2.2"\n  network.proxy.http_port: {PORT}\n'
+                f'  network.proxy.ssl: "10.0.2.2"\n  network.proxy.ssl_port: {PORT}\n'
+                '  network.proxy.no_proxies_on: ""\n'
+                '  network.proxy.allow_hijacking_localhost: true\n'
+                + ''.join(f'  {k}: {v}\n' for k, v in extra))
+    adb('push', cfg, f'/data/local/tmp/{PKG}-geckoview-config.yaml')
+    adb('shell', 'chmod', '644', f'/data/local/tmp/{PKG}-geckoview-config.yaml')
+    with open(os.path.join(OUT, f'geckoview-config-{len(extra)}.yaml'), 'w') as f:
+        f.write(open(cfg).read())
+
+
+def tls_check(title, key):
+    """實際 TLS 驗證：開假網站，GeckoView 要接受測試 CA 簽的憑證才算過（沒有忽略憑證錯誤的設定）"""
+    n0, e0 = len(TLS['ok']), len(TLS['err'])
+    launch({'vh.test.builtin': 'off'}, f'https://www.pornhub.com/view_video.php?viewkey={key}-off')
+    rep = wait(lambda: REPORTS.get(f'{key}-off'), 60)
+    good = rep is not None and len(TLS['err']) == e0 and len(TLS['ok']) > n0
+    ok(title, good, f"交握成功 {len(TLS['ok']) - n0} 次、失敗 {TLS['err'][e0:][:3]}、網頁回報 {rep}")
+    return good
+
+
+def sha(path):
+    import hashlib
+    return hashlib.sha256(open(path, 'rb').read()).hexdigest()[:16] if os.path.exists(path) else ''
+
+
+def diagnose(trust, tls_dir):
+    """(1) 診斷：NSS 自己驗證假網站憑證；GeckoView 開過之後憑證庫有沒有被動過、CA 還在不在"""
+    d = {}
+    for p in trust.get('profiles', []):
+        prof = p['profile']
+        tag = re.sub(r'[^A-Za-z0-9_.-]', '_', prof)
+        base = os.path.join(OUT, 'nssdb', tag)
+        after, later = os.path.join(base, 'device-after'), os.path.join(base, 'device-later')
+        os.makedirs(later, exist_ok=True)
+        x = {}
+        # NSS 驗證：在拉回來的憑證庫副本加入假網站憑證，用 certutil -V 驗 SSL 伺服器用途
+        v = os.path.join(base, 'verify')
+        if os.path.exists(os.path.join(after, 'cert9.db')):
+            shutil.copytree(after, v, dirs_exist_ok=True)
+            subprocess.run(['certutil', '-A', '-d', 'sql:' + v, '-n', 'vh-leaf', '-t', ',,', '-i', os.path.join(tls_dir, 'leaf.pem')], capture_output=True)
+            r = subprocess.run(['certutil', '-V', '-d', 'sql:' + v, '-n', 'vh-leaf', '-u', 'V'], capture_output=True, text=True)
+            x['nss_verify'] = (r.stdout + r.stderr).strip()[-300:]
+        # GeckoView 開過（TLS 驗證那次）之後再拉一次
+        stop_app()
+        pull(f'{prof}/cert9.db', os.path.join(later, 'cert9.db'))
+        if os.path.exists(os.path.join(after, 'key4.db')):
+            shutil.copy(os.path.join(after, 'key4.db'), os.path.join(later, 'key4.db'))
+        x['sha_written'] = sha(os.path.join(after, 'cert9.db'))
+        x['sha_after_gecko'] = sha(os.path.join(later, 'cert9.db'))
+        x['changed_by_gecko'] = x['sha_written'] != x['sha_after_gecko']
+        x['ca_after_gecko'] = ca_listed(later)[1]
+        x['files_now'] = {n: runas(f'stat -c "%s %Y" {prof}/{n} 2>/dev/null').strip() or '（沒有）' for n in DB_FILES}
+        d[prof] = x
+    ok('(1) 診斷：NSS 驗證假網站憑證、GeckoView 開過後的憑證庫', True, json.dumps(d, ensure_ascii=False)[:1500])
+    return d
+
+
+def user_store(ca):
+    """(2) 把測試 CA 裝進模擬器的「使用者憑證」（adb root；只有模擬器）"""
+    adb('root', check=False)
+    adb('wait-for-device', timeout=60)
+    time.sleep(3)
+    h = subprocess.run(['openssl', 'x509', '-subject_hash_old', '-noout', '-in', ca], capture_output=True, text=True, check=True).stdout.strip()
+    dst = f'/data/misc/user/0/cacerts-added/{h}.0'
+    adb('push', ca, f'/data/local/tmp/{h}.0')
+    out = adb('shell', f'mkdir -p /data/misc/user/0/cacerts-added && cp /data/local/tmp/{h}.0 {dst} && chown system:system {dst} '
+                       f'&& chmod 644 {dst} && (restorecon {dst} 2>/dev/null; true) && ls -lZ {dst}', check=False).strip()
+    whoami = adb('shell', 'id -u', check=False).strip()
+    return dst in out, f'root={whoami == "0"}｜{out[-200:]}'
 
 
 def finish(trust, stopped=''):
@@ -366,16 +450,7 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     # GeckoView 設定檔：所有 http／https 走代理（10.0.2.2＝模擬器看到的主機）；HSTS 照常（pornhub 走 https）
-    cfg = os.path.join(OUT, 'geckoview-config.yaml')
-    with open(cfg, 'w') as f:
-        f.write('prefs:\n'
-                '  network.proxy.type: 1\n'
-                f'  network.proxy.http: "10.0.2.2"\n  network.proxy.http_port: {PORT}\n'
-                f'  network.proxy.ssl: "10.0.2.2"\n  network.proxy.ssl_port: {PORT}\n'
-                '  network.proxy.no_proxies_on: ""\n'
-                '  network.proxy.allow_hijacking_localhost: true\n')
-    adb('push', cfg, f'/data/local/tmp/{PKG}-geckoview-config.yaml')
-    adb('shell', 'chmod', '644', f'/data/local/tmp/{PKG}-geckoview-config.yaml')
+    write_config()
     adb('install', '-r', '-g', APK, timeout=300)
     adb('shell', 'am', 'set-debug-app', '--persistent', PKG)
     print(adb('shell', 'getprop', 'ro.build.version.release').strip(), 'API', adb('shell', 'getprop', 'ro.build.version.sdk').strip(), flush=True)
@@ -384,34 +459,41 @@ def main():
     launch({'vh.test.builtin': 'on'})
     ok('第一次啟動：內建版回報 ext.ready', wait(lambda: any(x.get('kind') == 'ext-ready' for x in metrics()), 180) is not None)
     # profile 建好了才有 cert9.db：停掉 App、加入測試 CA
+    # ---- (A) GeckoView profile 的憑證庫 ----
     good, TRUST = trust_ca(ca)
     ok('測試 CA 加進每個 GeckoView profile 的憑證庫（手機上重新拉回驗證）', good,
        json.dumps([{k: p.get(k) for k in ('profile', 'result')} for p in TRUST['profiles']], ensure_ascii=False))
-    # 實際 TLS 驗證：用假網站真的交握，GeckoView 要接受測試 CA 簽的憑證（沒有忽略憑證錯誤的設定）
-    n0, e0 = len(TLS['ok']), len(TLS['err'])
-    launch({'vh.test.builtin': 'off'}, 'https://www.pornhub.com/view_video.php?viewkey=0-off')
-    rep = wait(lambda: REPORTS.get('0-off'), 60)
-    tls_ok = rep is not None and len(TLS['err']) == e0 and len(TLS['ok']) > n0
-    ok('實際 TLS 連線：GeckoView 信任測試 CA', tls_ok,
-       f"交握成功 {len(TLS['ok']) - n0} 次、失敗 {TLS['err'][e0:][:3]}、網頁回報 {rep}")
-    if not good or not tls_ok:
-        # 照規定：CA 信任沒成功就停下來回報證據，不跑後面的案例、不降低安全設定
-        return finish(TRUST, stopped='CA 信任沒成功，後面的案例沒跑')
+    https = good and tls_check('實際 TLS 連線（profile 憑證庫）：GeckoView 信任測試 CA', '0a')
+    TRUST['method'] = 'profile cert9.db' if https else ''
+    if not https:
+        TRUST['diagnose'] = diagnose(TRUST, os.path.dirname(ca))
+        # ---- (B) Android 使用者憑證＋enterprise_roots（只寫在測試設定檔）----
+        put, detail = user_store(ca)
+        ok('(2) 測試 CA 裝進模擬器的使用者憑證', put, detail)
+        write_config([('security.enterprise_roots.enabled', 'true')])
+        https = put and tls_check('(2) 實際 TLS 連線（Android 使用者憑證＋enterprise_roots）：GeckoView 信任測試 CA', '0b')
+        TRUST['method'] = 'android user store + enterprise_roots' if https else ''
+    if not https:
+        # ---- (C) 兩種 https 都沒通：http 備案（測試設定檔關掉 HSTS 預載名單），只為了把功能案例跑完 ----
+        # 這組結果不算 TLS 通過；上面的 TLS 項目照樣是「不通過」，job 會失敗（目前只警告）
+        write_config([('network.stricttransportsecurity.preloadlist', 'false')])
+        MODE.update(scheme='http', label='（http 備案）')
+        TRUST['method'] = 'http fallback（HSTS 預載關閉，只在測試設定檔）'
 
     page_case('1 內建版關', 'off', expect_ui=False)
     page_case('2 內建版開', 'on', expect_ui=True)
 
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
     launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'})
-    ok('3 裝 uBO：跳出權限確認、按下「安裝」', tap_text('安裝', 90))
+    ok(MODE['label'] + '3 裝 uBO：跳出權限確認、按下「安裝」', tap_text('安裝', 90))
     inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
-    ok('3 裝 uBO：安裝完成', bool(inst and inst[-1].get('ok')), json.dumps(inst and inst[-1], ensure_ascii=False))
+    ok(MODE['label'] + '3 裝 uBO：安裝完成', bool(inst and inst[-1].get('ok')), json.dumps(inst and inst[-1], ensure_ascii=False))
     ubo = [e for e in (wait(lambda: ext_list(metrics()), 30) or []) if e.get('id') == 'uBlock0@raymondhill.net']
-    ok('3 裝 uBO：uBO 是啟用的', bool(ubo and ubo[0].get('enabled')), json.dumps(ubo, ensure_ascii=False))
+    ok(MODE['label'] + '3 裝 uBO：uBO 是啟用的', bool(ubo and ubo[0].get('enabled')), json.dumps(ubo, ensure_ascii=False))
 
     m = page_case('4 內建版開＋uBO', 'on', expect_ui=True)
     lst = ext_list(m)
-    ok('4 內建版開＋uBO：兩個都是啟用的',
+    ok(MODE['label'] + '4 內建版開＋uBO：兩個都是啟用的',
        any(e['id'] == 'uBlock0@raymondhill.net' and e['enabled'] for e in lst) and any(e['id'] == 'video-helper@app' and e['enabled'] for e in lst),
        json.dumps(lst, ensure_ascii=False))
     page_case('5 內建版關＋uBO', 'off', expect_ui=False)
