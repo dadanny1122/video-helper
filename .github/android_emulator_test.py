@@ -277,8 +277,11 @@ def addon_snapshot():
     try:
         lines = [l for l in adb('logcat', '-d', check=False).splitlines() if 'addons.' in l][-12:]
         ej = adb('shell', f"run-as {PKG} sh -c 'cat files/mozilla/*/extensions.json 2>/dev/null'", check=False)
+        # uBO 的安裝檔還在不在 profile 的擴充資料夾（Gecko 啟動掃描時找不到檔案就會把紀錄刪掉）
+        xpis = adb('shell', f"run-as {PKG} sh -c 'ls -la files/mozilla/*/extensions/ 2>&1; ls -la files/mozilla/*/extensions/staged/ 2>&1'", check=False)
         st = adb('shell', f"run-as {PKG} sh -c 'stat -c %n:%s:%Y files/mozilla/*/extensions.json files/mozilla/*/addonStartup.json.lz4 2>/dev/null'", check=False)
         RUN.setdefault('addon_trace', []).append({'after': TRACE['label'], 'ubo_in_extensions_json': UBO_ID in ej,
+                                                   'ubo_xpi_file': UBO_ID in xpis, 'extensions_dir': xpis.strip().splitlines()[-12:],
                                                    'files': st.strip().splitlines(), 'addons_log': lines})
     except Exception as e:
         RUN.setdefault('addon_trace', []).append({'after': TRACE['label'], 'error': str(e)[:200]})
@@ -340,6 +343,11 @@ def page_case(name, builtin, expect_ui, timeout=90):
 
 
 UBO_ID = 'uBlock0@raymondhill.net'
+
+
+def UBO_URL():
+    """P2-10：uBO 改從 https 安裝（跟實機從 AMO 裝一樣走 https；模擬器信任測試 CA）。http 備案時才用 http"""
+    return f"{'https' if MODE['scheme'] == 'https' else 'http'}://example.com/vh-test/ubo.xpi"
 
 
 def ubo_rules():
@@ -477,7 +485,7 @@ def run_cases():
     a2 = ad_case('A2 擋廣告：內建版開', 'on', 'r1')
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
     TRACE['on'] = True                 # 從這裡開始，每次重開 App 前記下擴充紀錄（找 uBO 在哪一步不見）
-    launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'}, label='3 裝 uBO')
+    launch({'vh.test.builtin': 'on', 'vh.test.install': UBO_URL()}, label='3 裝 uBO')
     ok(L + '3 裝 uBO：跳出權限確認、按下「安裝」', tap_text('安裝', 90))
     inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
     ok(L + '3 裝 uBO：安裝完成', bool(inst and inst[-1].get('ok')), json.dumps(inst and inst[-1], ensure_ascii=False))
@@ -510,7 +518,7 @@ def ubo_extra_diagnostics():
     d = {'restart_sequence': []}
     try:
         if ubo_present() == '不在清單':
-            launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'}, label='D 重新裝 uBO')
+            launch({'vh.test.builtin': 'on', 'vh.test.install': UBO_URL()}, label='D 重新裝 uBO')
             d['reinstall_tapped'] = tap_text('安裝', 90)
             inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
             d['reinstall_ok'] = bool(inst and inst[-1].get('ok'))
@@ -519,7 +527,7 @@ def ubo_extra_diagnostics():
             time.sleep(8)
             d['restart_sequence'].append({'n': i, 'builtin': b, 'ubo': ubo_present()})
         if d['restart_sequence'][-1]['ubo'] == '不在清單':
-            launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'}, label='D2 前重新裝 uBO')
+            launch({'vh.test.builtin': 'on', 'vh.test.install': UBO_URL()}, label='D2 前重新裝 uBO')
             tap_text('安裝', 90)
             wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
         RUN['ubo_extra'] = d

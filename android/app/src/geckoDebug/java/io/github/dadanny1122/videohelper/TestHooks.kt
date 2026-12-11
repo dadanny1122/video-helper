@@ -14,8 +14,8 @@ import org.mozilla.geckoview.WebExtensionController
  */
 object TestHooks {
     const val ENABLED = true
-    /** 只准從測試網站裝擴充（CI 的假網站經代理回 xpi）；不接受任意網址 */
-    private const val INSTALL_PREFIX = "http://example.com/vh-test/"
+    /** 只准從測試網站裝擴充（CI 的假網站經代理回 xpi）；不接受任意網址。P2-10：https 是正式路徑（測試 CA），http 只給 http 備案用 */
+    private val INSTALL_PREFIXES = listOf("https://example.com/vh-test/", "http://example.com/vh-test/")
 
     /** GeckoView 讀 /data/local/tmp 的設定檔（CI 用它設代理，把網路導到假網站） */
     fun configFile(a: Activity): String? = "/data/local/tmp/${a.packageName}-geckoview-config.yaml"
@@ -39,7 +39,7 @@ object TestHooks {
         }
         val url = a.intent?.getStringExtra("vh.test.install")
         if (url != null) {
-            if (!url.startsWith(INSTALL_PREFIX)) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
+            if (INSTALL_PREFIXES.none { url.startsWith(it) }) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
             ctl.install(url).accept({ e ->
                 e?.let(wire)
                 Metrics.log("test-install", JSONObject().put("ok", e != null).put("id", e?.id ?: ""))
