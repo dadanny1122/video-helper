@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.7
+// @version      3.29.8
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -2051,6 +2051,9 @@
           drag = null;
         });
         box.addEventListener('dblclick', () => { pos = null; store.set('estPos', null); place(); });
+        // v3.29.8：點評估框的動作不要再傳給網頁（Pixel 驗收：XVideos 收到這下點擊，網站自己的程式就想跳轉）
+        ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend', 'contextmenu']
+          .forEach(t => box.addEventListener(t, e => e.stopPropagation()));
 
         setInterval(() => {
           const main = getMain();
@@ -3190,6 +3193,29 @@
           recentEvents: events.slice(0, 20),
           userBlockStored: store.get('userBlock', null),
           storageTest: (() => { try { const t = Date.now(); gmSetValue('vh_test', t); return gmGetValue('vh_test') === t ? 'ok' : 'mismatch'; } catch (e) { return 'error: ' + e.message; } })(),
+          // v3.29.8（Android P2-9）介面跑出畫面時用：畫面大小、body／html 會影響 position:fixed 的樣式、每個最上層介面的位置
+          layout: (() => {
+            try {
+              const vv = PW.visualViewport;
+              const cs = el => {
+                const c = getComputedStyle(el);
+                return { position: c.position, transform: c.transform, filter: c.filter, perspective: c.perspective, contain: c.contain,
+                         willChange: c.willChange, overflow: c.overflow, width: c.width, height: c.height, top: c.top, left: c.left, zoom: c.zoom };
+              };
+              const r = el => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
+              return {
+                mobile: IS_MOBILE, dpr: PW.devicePixelRatio, inner: [PW.innerWidth, PW.innerHeight],
+                vv: vv ? { w: Math.round(vv.width), h: Math.round(vv.height), x: Math.round(vv.offsetLeft), y: Math.round(vv.offsetTop), scale: vv.scale } : null,
+                doc: { clientW: document.documentElement.clientWidth, scrollW: document.documentElement.scrollWidth, scrollX: Math.round(PW.scrollX), scrollY: Math.round(PW.scrollY) },
+                html: cs(document.documentElement), body: cs(document.body),
+                bodyClass: String(document.body.className || '').slice(0, 200),
+                ui: [...document.querySelectorAll('body > .vh-ui, body > .vh-ui > *')]
+                  .filter(e => getComputedStyle(e).position === 'fixed').slice(0, 15)
+                  .map(e => ({ text: (e.innerText || '').trim().slice(0, 12), rect: r(e),
+                               style: { left: e.style.left, right: e.style.right, top: e.style.top, bottom: e.style.bottom, translate: e.style.translate, display: e.style.display } })),
+              };
+            } catch (e) { return 'error: ' + e.message; }
+          })(),
           otherHosts: [...new Set(performance.getEntriesByType('resource').map(e => {
             try { return baseOf(new URL(e.name).hostname); } catch (er) { return ''; }
           }))].filter(h => h && h !== HOME),
