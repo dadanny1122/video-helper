@@ -37,6 +37,10 @@ android {
     }
 
     buildTypes {
+        // P3-0 驗證（不合併）：-Pp3spike=true 打的 debug 版換套件名稱，可以跟 Pixel 上的正式 App 同時安裝、不動到它的設定
+        getByName("debug") {
+            if (providers.gradleProperty("p3spike").orNull == "true") { applicationIdSuffix = ".p3"; versionNameSuffix = "-p3spike" }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -60,6 +64,8 @@ val geckoVersion = providers.gradleProperty("geckoviewVersion").get()
 dependencies {
     "geckoImplementation"("org.mozilla.geckoview:$geckoArtifact:$geckoVersion")
     "webviewImplementation"("androidx.webkit:webkit:1.14.0")
+    // P3-0 驗證（只在 debug）：App 自己下載用 OkHttp（D5 已同意；正式版在 P3-2 才加、版本鎖進 components.lock）
+    "geckoDebugImplementation"("com.squareup.okhttp3:okhttp:4.12.0")
     // P2-5a：純 Kotlin 的 JUnit 測試（UrlGuard）；android.jar 的 org.json 只是空殼，測試要真的實作
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

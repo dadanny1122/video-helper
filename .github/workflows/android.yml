@@ -177,6 +177,15 @@ jobs:
         working-directory: android
         run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
 
+      # P3-0 驗證（只在 android/p3-0-spike 分支，不合併）：給 Pixel 的實驗 APK——arm64 debug 版、套件名稱加 .p3，
+      # 可以跟正式 App 同時安裝；用 CI 機器自己的 debug 金鑰簽（只是實驗）
+      - name: P3-0 spike APK (arm64 debug, .p3)
+        working-directory: android
+        run: |
+          set -e
+          gradle --no-daemon assembleGeckoDebug -Pp3spike=true -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+          mkdir -p ../out && cp app/build/outputs/apk/gecko/debug/*.apk ../out/videohelper-gecko-p3spike.apk
+          echo "::notice title=P3-0 實驗 APK::$(sha256sum ../out/videohelper-gecko-p3spike.apk | cut -d' ' -f1)（套件 io.github.dadanny1122.videohelper.p3）"
       - name: APK size and SHA-256
         run: |
           set -e

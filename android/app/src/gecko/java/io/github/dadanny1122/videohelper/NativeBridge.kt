@@ -100,6 +100,7 @@ object NativeBridge {
                 if (!r.ok || q == null) return no(r.code)
                 // 原生確認畫面：使用者按「下載」才登記放行（60 秒內、只用一次）；結果用長連線告訴 background
                 val site = sites?.siteOfPage(UrlGuard.hostOf(q.pageUrl))?.name ?: q.host
+                TestHooks.onDownloadRequest(q)      // P3-0 驗證：只有 debug 版有作用
                 a.runOnUiThread {
                     DownloadConfirm.ask(a, "要下載這部影片嗎？", listOf(
                         "網站：$site", "檔名：${q.name}", "大小：${DownloadGate.sizeText(q.size)}", "影片伺服器：${q.host}", "存到：下載/VideoHelper", "", DownloadConfirm.KEEP_NOTE,

@@ -12,4 +12,6 @@ object TestHooks {
     fun beforeStart(a: Activity, prefs: SharedPreferences, key: String) {}
     fun readyWaitMs(a: Activity): Long = 1000L
     fun afterStart(a: Activity, ctl: WebExtensionController, wire: (WebExtension) -> Unit) {}
+    fun onDownloadRequest(q: DownloadPolicy.Request) {}
+    fun p3Menu(a: Activity) {}
 }

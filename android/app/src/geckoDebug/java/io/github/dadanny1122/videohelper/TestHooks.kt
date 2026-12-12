@@ -48,6 +48,10 @@ object TestHooks {
         } else listExtensions(ctl)
     }
 
+    /** P3-0 驗證（docs/mobile/09）：記下最近一次下載請求；⋮ → 進階 →「P3-0 驗證」 */
+    fun onDownloadRequest(q: DownloadPolicy.Request) = P3Spike.onRequest(q)
+    fun p3Menu(a: Activity) = P3Spike.menu(a)
+
     private fun listExtensions(ctl: WebExtensionController, at: Long = -1) {
         ctl.list().accept({ l ->
             val arr = JSONArray()
