@@ -102,7 +102,7 @@ object NativeBridge {
                 val site = sites?.siteOfPage(UrlGuard.hostOf(q.pageUrl))?.name ?: q.host
                 a.runOnUiThread {
                     DownloadConfirm.ask(a, "要下載這部影片嗎？", listOf(
-                        "網站：$site", "檔名：${q.name}", "大小：${DownloadGate.sizeText(q.size)}", "影片伺服器：${q.host}", "存到：下載/VideoHelper",
+                        "網站：$site", "檔名：${q.name}", "大小：${DownloadGate.sizeText(q.size)}", "影片伺服器：${q.host}", "存到：下載/VideoHelper", "", DownloadConfirm.KEEP_NOTE,
                     )) { ok ->
                         if (ok) gate(a).approve(q)
                         log.add(BuiltIns.VIDEO_HELPER.id, "download.confirm", ok, if (ok) "使用者按下載" else "使用者取消", q.host)

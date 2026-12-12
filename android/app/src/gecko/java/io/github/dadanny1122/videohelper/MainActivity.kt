@@ -251,7 +251,7 @@ class MainActivity : Activity() {
         }
         val name = DownloadGate.fileName(header(r, "Content-Disposition"), r.uri)
         val from = DownloadGate.sourceText(r.uri)
-        DownloadConfirm.ask(this, "要下載這個檔案嗎？", listOf("來源：$from", "檔名：$name", "大小：${DownloadGate.sizeText(len)}", "存到：下載/VideoHelper")) { ok ->
+        DownloadConfirm.ask(this, "要下載這個檔案嗎？", listOf("來源：$from", "檔名：$name", "大小：${DownloadGate.sizeText(len)}", "存到：下載/VideoHelper", "", DownloadConfirm.KEEP_NOTE)) { ok ->
             NativeBridge.log.add("", "download.other", ok, if (ok) "使用者按下載" else "使用者取消", DownloadGate.hostOrEmpty(r.uri.removePrefix("blob:")))
             if (ok) store(r, name, "", null, len ?: -1) else drop(r)
         }
@@ -278,7 +278,8 @@ class MainActivity : Activity() {
         toast("⬇ 下載中：$name")
         // GeckoView 預設 30 秒收不到資料就算失敗；影片網站有時會停一下（P2-5d 實機：停了 30 秒就失敗）→ 放寬到 120 秒
         runCatching { r.setReadTimeoutMillis(120_000) }
-        saving.incrementAndGet()
+        // P2 收尾 F2：下載中讓螢幕保持亮著（只在 App 畫面上有效、只在下載期間；全部下載結束就恢復）
+        if (saving.incrementAndGet() == 1) runOnUiThread { window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         id?.let { active[it] = body }
         io.execute {
             val t0 = System.currentTimeMillis()
@@ -321,9 +322,9 @@ class MainActivity : Activity() {
                 NativeBridge.log.add(if (id != null) BuiltIns.VIDEO_HELPER.id else "", "download.save", false,
                     "失敗：${e.javaClass.simpleName} ${e.message.orEmpty().take(50)}｜已收 ${DownloadGate.sizeText(n)}｜最後 ${idle} 秒沒資料", host)
                 id?.let { NativeBridge.saved(it, false, "SAVE_FAILED", n) }
-                toast("❌ 下載失敗（已刪掉沒寫完的檔案）")
+                toast("❌ 下載中斷，已刪掉沒寫完的檔案。常見原因：關了螢幕、切到別的 App 或網路斷了；請把 App 留在畫面上再試一次")
             } finally {
-                saving.decrementAndGet()
+                if (saving.decrementAndGet() == 0) runOnUiThread { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
                 id?.let { active.remove(it) }
             }
         }
