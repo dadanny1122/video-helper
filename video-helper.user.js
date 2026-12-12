@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.8
+// @version      3.29.9
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -625,6 +625,8 @@
         this.shield.style.cssText = 'position:fixed;bottom:20px;left:20px;z-index:2147483647;background:linear-gradient(135deg,rgba(16,185,129,.95),rgba(14,165,233,.95));' +
           'color:#fff;padding:7px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(14,165,233,.35),0 0 0 1px rgba(255,255,255,.18) inset;letter-spacing:.2px;font:bold 13px Inter,"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;cursor:pointer;';
         this.shield.title = '點一下：查看這頁連到的其他網站';
+        // v3.29.9（P2 收尾 F3）：點兩下盾牌（老闆鍵）時不要選到盾牌上的字（GeckoView 會把連點兩下當成選字）
+        Object.assign(this.shield.style, { userSelect: 'none', webkitUserSelect: 'none', webkitTouchCallout: 'none' });
         if (IS_MOBILE) Object.assign(this.shield.style, { left: '12px', bottom: '16px', padding: '9px 16px', fontSize: '14px' });
         // v3.28.0：手機老闆鍵＝快速點兩下盾牌（老闆鍵有開才有效；第一下照樣打開面板）
         let shieldTap = 0;
@@ -3212,7 +3214,23 @@
                 ui: [...document.querySelectorAll('body > .vh-ui, body > .vh-ui > *')]
                   .filter(e => getComputedStyle(e).position === 'fixed').slice(0, 15)
                   .map(e => ({ text: (e.innerText || '').trim().slice(0, 12), rect: r(e),
-                               style: { left: e.style.left, right: e.style.right, top: e.style.top, bottom: e.style.bottom, translate: e.style.translate, display: e.style.display } })),
+                               style: { left: e.style.left, right: e.style.right, top: e.style.top, bottom: e.style.bottom, translate: e.style.translate, display: e.style.display },
+                               // v3.29.9（P2 收尾 F1）：按鈕中心點上面最上層是誰（xHamster 按鈕點不到：是不是被網頁的東西蓋住）
+                               topAt: (() => {
+                                 const b = e.getBoundingClientRect();
+                                 if (!b.width || !b.height) return null;
+                                 return document.elementsFromPoint(b.left + b.width / 2, b.top + b.height / 2).slice(0, 4).map(x => {
+                                   const c = getComputedStyle(x);
+                                   return { tag: x.tagName.toLowerCase(), id: (x.id || '').slice(0, 40), cls: String(x.className || '').slice(0, 60),
+                                            ours: !!x.closest('.vh-ui'), z: c.zIndex, pos: c.position, pe: c.pointerEvents };
+                                 });
+                               })() })),
+                // 瀏覽器「最上層」的東西（<dialog> 對話框、popover、全螢幕）會蓋在所有 z-index 之上
+                topLayer: (() => {
+                  const q = sel => { try { return [...document.querySelectorAll(sel)].slice(0, 3).map(x => x.tagName.toLowerCase() + (x.id ? '#' + x.id : '') + (x.className ? '.' + String(x.className).split(/\s+/)[0] : '')); } catch (e) { return 'n/a'; } };
+                  return { modal: q(':modal'), popover: q(':popover-open'), fullscreen: document.fullscreenElement ? document.fullscreenElement.tagName : null,
+                           inert: q('[inert]'), htmlPE: getComputedStyle(document.documentElement).pointerEvents, bodyPE: getComputedStyle(document.body).pointerEvents };
+                })(),
               };
             } catch (e) { return 'error: ' + e.message; }
           })(),
@@ -3221,6 +3239,12 @@
           }))].filter(h => h && h !== HOME),
         };
         const text = JSON.stringify(report, null, 1);
+        // v3.29.9（P2 收尾 F4）：先用暴力猴／內建版的剪貼簿（不需要使用者手勢，從 App 的腳本選單按也寫得進去）；
+        // 都沒有才用網頁的剪貼簿，再不行就跳複製框
+        const hasGmClip = typeof GM_setClipboard === 'function' || typeof GMN.setClipboard === 'function';
+        if (hasGmClip) {
+          try { gmClip(text); vhAlert('✅ 診斷資料已複製，直接貼給開發者就好'); return; } catch (e) {}
+        }
         navigator.clipboard.writeText(text).then(
           () => vhAlert('✅ 診斷資料已複製，直接貼給開發者就好'),
           () => vhPrompt('請複製下面的內容：', text));
