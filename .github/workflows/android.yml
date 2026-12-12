@@ -6,8 +6,9 @@ on:
   push:
     branches: [main]
     paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+  # P2 收尾：PR 一律觸發（emulator 要設成 required check，沒觸發的 PR 會一直等不到）；
+  # 有沒有改到 Android 相關檔案由下面的 changes job 判斷，沒改到就跳過（跳過的 required check 算通過）
   pull_request:
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   workflow_dispatch:
 
 permissions:
@@ -18,9 +19,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 這次有沒有改到 Android 相關檔案（跟 push 的 paths 同一份清單）；push、手動觸發一律當作有
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.f.outputs.android }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then echo "android=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          if echo "$changed" | grep -qE '^(android/|video-helper\.user\.js$|\.github/workflows/android\.yml$|\.github/android_|\.github/emulator_streak\.py$|nexus/net/(guard_cases|sites)\.json$)'; then a=true; else a=false; fi
+          echo "android=$a" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Android CI::這個 PR 有改到 Android 相關檔案：$a（false＝build、ext-tests、emulator 跳過）"
+
   # P2：內建擴充的自動測試（打包工具單元測試、Chromium 跑打包結果、桌面 Firefox 裝真的擴充）
   # 桌面 Firefox 不是 GeckoView：這裡確認程式寫對；手機行為以 Pixel 實機為準
   ext-tests:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04   # Playwright 1.48.2 的 --with-deps 在 Ubuntu 26.04 找不到字型套件（2026-12-11）
     timeout-minutes: 15
     steps:
@@ -67,6 +91,8 @@ jobs:
           retention-days: 14
 
   build:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04   # Playwright 1.48.2 的 --with-deps 在 Ubuntu 26.04 找不到字型套件（2026-12-11）
     timeout-minutes: 40
     steps:
@@ -197,6 +223,8 @@ jobs:
   # 先「只警告、不擋 PR」：連續 5 次 HTTPS_USER_CA_PASS（.github/emulator_streak.py 算）再提議改成必過
   # 模擬器不是 Pixel：這裡抓「會不會壞」，手機行為以 Pixel 實機為準
   emulator:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     continue-on-error: true
