@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.29.9
+// @version      3.29.10
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -82,6 +82,50 @@
       return;
     }
     Object.defineProperty(window, KEY, { value: mine, writable: false, configurable: false, enumerable: false });
+  } catch (e) {}
+
+  // v3.29.10（P2 收尾 F1）點腳本按鈕的備援：有些網站（xHamster 手機版）在觸控時取消預設動作，手機瀏覽器就不產生 click，
+  // 腳本的按鈕（都是聽 click）點了沒反應；但 pointer 事件照常會到。Pixel 診斷：按鈕上面沒有東西蓋住（3.29.9 topAt）。
+  // 做法：只看「觸控、點在腳本介面上、輕點（移動 < 10px、0.7 秒內放開）」；放開後 0.5 秒內按鈕沒收到 click，就替它補一次 click。
+  // 一般網站 click 會正常到，不會補；滑鼠不處理。最近 12 個事件記在 tapTrace（🔧 診斷看得到），補了幾次記在 tapFixed。
+  const tapTrace = [];
+  let tapFixed = 0;
+  try {
+    const inUi = t => t && t.closest && t.closest('.vh-ui') ? t : null;
+    let down = null, pending = null;
+    const note = (e, extra) => {
+      if (!inUi(e.target)) return;
+      const rec = { type: e.type, pt: e.pointerType || '', t: Date.now() % 100000, ...extra };
+      tapTrace.push(rec);
+      if (tapTrace.length > 12) tapTrace.shift();
+      setTimeout(() => { rec.prevented = e.defaultPrevented; }, 0);   // 網頁有沒有取消預設動作（整個傳遞結束後才看得到）
+    };
+    addEventListener('pointerdown', e => {
+      note(e);
+      down = e.isTrusted && e.pointerType === 'touch' && inUi(e.target) ? { x: e.clientX, y: e.clientY, t: Date.now(), el: e.target } : null;
+    }, true);
+    addEventListener('pointerup', e => {
+      note(e);
+      if (!down || !e.isTrusted || e.pointerType !== 'touch' || Date.now() - down.t > 700 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) { down = null; return; }
+      const el = down.el;
+      down = null;
+      if (!el.isConnected) return;
+      pending = { el, timer: setTimeout(() => {
+        if (!pending || pending.el !== el) return;
+        pending = null;
+        if (!el.isConnected) return;
+        tapFixed++;
+        tapTrace.push({ type: 'vh-fix-click', t: Date.now() % 100000 });
+        try { el.click(); } catch (er) {}
+      }, 500) };
+    }, true);
+    addEventListener('click', e => {
+      note(e, { trusted: e.isTrusted });
+      if (pending && e.isTrusted && (e.target === pending.el || (e.target.contains && e.target.contains(pending.el)) || (pending.el.contains && pending.el.contains(e.target)))) {
+        clearTimeout(pending.timer); pending = null;               // 正常的 click 到了，不用補
+      }
+    }, true);
+    ['touchstart', 'touchend'].forEach(t => addEventListener(t, note, true));
   } catch (e) {}
   var VH_EN = false;                                   // v3.23.0 英文版：設定讀到之後才決定（下面 I18N 那段）
   function T(s) { return VH_EN ? vhTr(s) : s; }
@@ -3234,6 +3278,7 @@
               };
             } catch (e) { return 'error: ' + e.message; }
           })(),
+          tapTrace: tapTrace.slice(), tapFixed,
           otherHosts: [...new Set(performance.getEntriesByType('resource').map(e => {
             try { return baseOf(new URL(e.name).hostname); } catch (er) { return ''; }
           }))].filter(h => h && h !== HOME),
