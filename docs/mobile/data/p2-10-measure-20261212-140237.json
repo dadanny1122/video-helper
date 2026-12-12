@@ -1,0 +1,37 @@
+{
+ "device": {
+  "model": "Pixel 11 Pro",
+  "android": "17",
+  "webview": "158.0.8127.92",
+  "url": "https://dadanny1122.github.io/video-helper/practice/",
+  "time": "2026-12-12 14:01:03"
+ },
+ "results": [
+  {
+   "app": "gecko",
+   "package": "io.github.dadanny1122.videohelper",
+   "apk_bytes": 95657131,
+   "cold_start_ms_median": 106,
+   "mah": 1.36,
+   "mah_on_battery": 1.3605,
+   "seconds": 60,
+   "cpu_seconds": 98.64,
+   "cpu_percent_one_core": 164.4,
+   "pss_kb_app": 893066,
+   "pss_kb_webview_procs": 0,
+   "processes": {
+    "io.github.dadanny1122.videohelper": 283226,
+    "io.github.dadanny1122.videohelper:crashhelper_disable_art_image_": 9524,
+    "io.github.dadanny1122.videohelper:gpu_disable_art_image_": 217180,
+    "io.github.dadanny1122.videohelper:sandboxed_tab_disable_art_image_29": 56473,
+    "io.github.dadanny1122.videohelper:sandboxed_tab_disable_art_image_11": 237451,
+    "io.github.dadanny1122.videohelper:utility_disable_art_image_": 21101,
+    "io.github.dadanny1122.videohelper:media": 19215,
+    "io.github.dadanny1122.videohelper:sandboxed_tab_disable_art_image_30": 48896
+   },
+   "temp_start_c": 30.3,
+   "temp_end_c": 30.8,
+   "vhmetrics": []
+  }
+ ]
+}

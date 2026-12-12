@@ -14,8 +14,8 @@ import org.mozilla.geckoview.WebExtensionController
  */
 object TestHooks {
     const val ENABLED = true
-    /** 只准從測試網站裝擴充（CI 的假網站經代理回 xpi）；不接受任意網址 */
-    private const val INSTALL_PREFIX = "http://example.com/vh-test/"
+    /** 只准從測試網站裝擴充（CI 的假網站經代理回 xpi）；不接受任意網址。P2-10：https 是正式路徑（測試 CA），http 只給 http 備案用 */
+    private val INSTALL_PREFIXES = listOf("https://example.com/vh-test/", "http://example.com/vh-test/")
 
     /** GeckoView 讀 /data/local/tmp 的設定檔（CI 用它設代理，把網路導到假網站） */
     fun configFile(a: Activity): String? = "/data/local/tmp/${a.packageName}-geckoview-config.yaml"
@@ -31,11 +31,15 @@ object TestHooks {
     /** 開第一頁前等 ext.ready 最多幾毫秒（模擬器慢，CI 傳 30000；預設跟 release 一樣 1000） */
     fun readyWaitMs(a: Activity): Long = (a.intent?.getLongExtra("vh.test.readyWaitMs", 1000L) ?: 1000L).coerceIn(0L, 60_000L)
 
-    /** vh.test.install=網址 → 安裝擴充（一樣會跳權限確認，CI 用 uiautomator 按「安裝」）；完成後列出所有擴充狀態 */
+    /** vh.test.install=網址 → 安裝擴充（一樣會跳權限確認，CI 用 uiautomator 按「安裝」）；完成後列出所有擴充狀態
+     *  vh.test.listAt=0,5,15,25 → 啟動後這幾秒各列一次擴充清單（P2-10 uBO 診斷：分辨「清單記太早」和「真的不見」） */
     fun afterStart(a: Activity, ctl: WebExtensionController, wire: (WebExtension) -> Unit) {
+        a.intent?.getStringExtra("vh.test.listAt")?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.filter { it in 0..120 }?.take(10)?.forEach { sec ->
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ listExtensions(ctl, sec) }, sec * 1000)
+        }
         val url = a.intent?.getStringExtra("vh.test.install")
         if (url != null) {
-            if (!url.startsWith(INSTALL_PREFIX)) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
+            if (INSTALL_PREFIXES.none { url.startsWith(it) }) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
             ctl.install(url).accept({ e ->
                 e?.let(wire)
                 Metrics.log("test-install", JSONObject().put("ok", e != null).put("id", e?.id ?: ""))
@@ -44,11 +48,11 @@ object TestHooks {
         } else listExtensions(ctl)
     }
 
-    private fun listExtensions(ctl: WebExtensionController) {
+    private fun listExtensions(ctl: WebExtensionController, at: Long = -1) {
         ctl.list().accept({ l ->
             val arr = JSONArray()
             l.orEmpty().forEach { e -> arr.put(JSONObject().put("id", e.id).put("enabled", e.metaData.enabled).put("builtIn", e.isBuiltIn).put("version", e.metaData.version)) }
-            Metrics.log("test-ext-list", JSONObject().put("exts", arr))
+            Metrics.log("test-ext-list", JSONObject().put("exts", arr).put("at", at))
         }, {})
     }
 }

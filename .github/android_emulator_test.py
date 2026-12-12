@@ -5,6 +5,12 @@
 3. 裝 uBlock Origin（固定版本、核對 sha256；權限確認框照樣跳，用 uiautomator 按「安裝」）
 4. 內建版開＋uBO：兩個一起跑，腳本照樣有跑、uBO 是啟用的
 5. 內建版關＋uBO：腳本不跑
+（P2-10 方案 B：3～5、A3、A4 這些跟 uBO 有關的項目在模擬器上「只記錄、不算通過條件」——模擬器裝不住 uBO（http 裝了重開會消失、
+ https 裝不上），Pixel 實機正常（40→100 分、重開都在）；uBO 共存以 Pixel 實機為準。說明：docs/mobile/08 §6）
+A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知廣告網路的資源（寫在 HTML 裡的 script／img／iframe、
+   網頁程式動態加的 script／img／iframe、fetch、XHR），每種用不同的子網域；代理有沒有收到連線＝有沒有被擋。
+   A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
+   腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -37,6 +43,7 @@ import sys
 import threading
 import time
 import traceback
+import zipfile
 
 PKG = 'io.github.dadanny1122.videohelper'
 ACT = PKG + '/.MainActivity'
@@ -63,6 +70,42 @@ TLS = {'ok': [], 'err': [], 'refused': []}   # 代理看到的 https 連線（�
 TEST_HOSTS = ('www.pornhub.com', 'example.com')
 CTX = None
 XPI_BYTES = open(XPI, 'rb').read()
+# 擋廣告測試頁：每種載入方式用自己的子網域（都在腳本的 AD_DOMAINS 和 uBO 的預設清單裡）
+AD_RES = {
+    'HTML script': 's-script.exoclick.com', 'HTML img': 's-img.trafficjunky.net', 'HTML iframe': 's-frame.doubleclick.net',
+    '動態 script': 'd-script.exosrv.com', '動態 img': 'd-img.juicyads.com', '動態 iframe': 'd-frame.adnxs.com',
+    'fetch': 'd-fetch.googlesyndication.com', 'XHR': 'd-xhr.popads.net',
+}
+# 外觀過濾探針：EasyList 等常見的通用隱藏規則會藏的元素；被藏（display:none 或沒有大小）＝uBO 的過濾清單有載入、內容腳本有跑。
+# 內建版沒有 uBO 時（A2）也量一次當對照，分得出是誰藏的
+COSMETIC = ['ins.adsbygoogle', 'div#ad_banner', 'div.adsbox', 'div.ad-banner', 'div#google_ads_iframe_1', 'div.advertisement']
+ADS_PAGE = ("""<!doctype html><html><head><meta charset="utf-8"><title>ads</title>
+<script src="https://%(HTML script)s/ad.js"></script></head><body><div id="player"><video></video></div>
+<img src="https://%(HTML img)s/b.gif"><iframe src="https://%(HTML iframe)s/f.html"></iframe>
+<ins class="adsbygoogle" data-ad-client="ca-pub-1" style="display:block;width:300px;height:50px">x</ins>
+<div id="ad_banner" style="width:300px;height:50px">x</div><div class="adsbox" style="width:300px;height:50px">x</div>
+<div class="ad-banner" style="width:300px;height:50px">x</div><div id="google_ads_iframe_1" style="width:300px;height:50px">x</div>
+<div class="advertisement" style="width:300px;height:50px">x</div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), c = q.get('c'), r = q.get('r') || '1';
+  var COS = %(__cos__)s;
+  function add(tag, src) { try { var e = document.createElement(tag); e.src = src; document.body.appendChild(e); } catch (x) {} }
+  add('script', 'https://%(動態 script)s/ad.js'); add('img', 'https://%(動態 img)s/b.gif'); add('iframe', 'https://%(動態 iframe)s/f.html');
+  try { fetch('https://%(fetch)s/x').catch(function () {}); } catch (x) {}
+  try { var x = new XMLHttpRequest(); x.open('GET', 'https://%(XHR)s/x'); x.send(); } catch (e) {}
+  setTimeout(function () {
+    var hidden = COS.filter(function (sel) { var e = document.querySelector(sel); if (!e) return true; var cs = getComputedStyle(e);
+      return cs.display === 'none' || cs.visibility === 'hidden' || e.getBoundingClientRect().height === 0; });
+    new Image().src = '/vh-test/report?c=' + c + '&r=' + r + '&ui=' + document.querySelectorAll('.vh-ui').length + '&ms=8000&cos=' + encodeURIComponent(hidden.join('|'));
+    // 第二輪：第一輪回報後，從這頁打開算滿 15 秒再重新載入同一頁（App 不重開，uBO 有時間初始化）
+    var d = parseInt(q.get('d') || '15', 10) * 1000 - 8000;
+    if (r === '1') setTimeout(function () { location.href = location.pathname + '?c=' + c + '&r=2'; }, Math.max(1000, d));
+  }, 8000);
+})();
+</script></body></html>""" % dict(AD_RES, __cos__=json.dumps(COSMETIC))).encode()
+REFUSED_T = []   # (時間, 主機)：代理拒絕的 https 連線，依時間切出每一輪
+ADS_HITS = []    # (時間, c, r)：測試頁每一輪被載入的時間
 MODE = {'scheme': 'https', 'label': ''}   # 走哪種連線；http 備案時名稱前面加「（http 備案）」
 RUN = {'status': 'INCONCLUSIVE', 'https': {}, 'fallback': {'used': False}, 'setup': {}}
 results = []
@@ -84,6 +127,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         host = self.path.split(':')[0]
         if host not in TEST_HOSTS:          # 其他網站（uBO 更新清單、Mozilla 服務）一律拒絕
             TLS['refused'].append(host)
+            REFUSED_T.append((time.time(), host))
             return self.reply(502)
         self.send_response(200, 'Connection Established')
         self.end_headers()
@@ -100,10 +144,18 @@ class Site(http.server.BaseHTTPRequestHandler):
         path = re.sub(r'^https?://[^/]+', '', self.path)
         if path.startswith('/vh-test/report'):
             q = dict(x.split('=', 1) for x in path.split('?', 1)[1].split('&') if '=' in x)
-            REPORTS[q.get('c')] = {'ui': int(q.get('ui', -1)), 'ms': int(q.get('ms', -1)), 'host': host}
+            rec = {'ui': int(q.get('ui', -1)), 'ms': int(q.get('ms', -1)), 'host': host, 't': time.time()}
+            if 'cos' in q:
+                import urllib.parse
+                rec['cos_hidden'] = [x for x in urllib.parse.unquote(q['cos']).split('|') if x]
+            REPORTS[q.get('c') + ('#' + q['r'] if 'r' in q else '')] = rec
             return self.reply(204)
         if host == 'example.com' and path == '/vh-test/ubo.xpi':
             return self.reply(200, XPI_BYTES, 'application/x-xpinstall')
+        if host == 'www.pornhub.com' and path.startswith('/vh-test/ads'):
+            q = dict(x.split('=', 1) for x in (path.split('?', 1) + [''])[1].split('&') if '=' in x)
+            ADS_HITS.append((time.time(), q.get('c'), q.get('r', '1')))
+            return self.reply(200, ADS_PAGE, 'text/html; charset=utf-8')
         if host == 'www.pornhub.com' and path.startswith('/view_video.php'):
             # 「關」的案例要等滿 20 秒才算沒出現；「開」的案例出現就回報（至少等 2 秒讓介面長齊）
             body = (PAGE % (20001 if 'off' in path else 2000)).encode()
@@ -163,6 +215,10 @@ def write_config(extra=()):
             f'  network.proxy.ssl: "10.0.2.2"\n  network.proxy.ssl_port: {PORT}\n'
             '  network.proxy.no_proxies_on: ""\n'
             '  network.proxy.allow_hijacking_localhost: true\n'
+            # 擋廣告量法靠「代理有沒有收到連線」：關掉預先連線、DNS 預取、預測，免得瀏覽器在擋之前就先連（只在測試設定檔）
+            '  network.http.speculative-parallel-limit: 0\n'
+            '  network.dns.disablePrefetch: true\n'
+            '  network.predictor.enabled: false\n'
             + ''.join(f'  {k}: {v}\n' for k, v in extra))
     cfg = os.path.join(OUT, 'geckoview-config.yaml')
     with open(cfg, 'w') as f:
@@ -213,7 +269,29 @@ def tap_text(text, sec=60):
     return True
 
 
-def launch(extras, url=None):
+TRACE = {'on': False, 'label': ''}
+
+
+def addon_snapshot():
+    """診斷用：強制關閉 App 之前，記下 profile 的擴充紀錄（extensions.json 裡有沒有 uBO）和這段時間 Gecko 的 addons 紀錄"""
+    if not TRACE['on']:
+        return
+    try:
+        lines = [l for l in adb('logcat', '-d', check=False).splitlines() if 'addons.' in l][-12:]
+        ej = adb('shell', f"run-as {PKG} sh -c 'cat files/mozilla/*/extensions.json 2>/dev/null'", check=False)
+        # uBO 的安裝檔還在不在 profile 的擴充資料夾（Gecko 啟動掃描時找不到檔案就會把紀錄刪掉）
+        xpis = adb('shell', f"run-as {PKG} sh -c 'ls -la files/mozilla/*/extensions/ 2>&1; ls -la files/mozilla/*/extensions/staged/ 2>&1'", check=False)
+        st = adb('shell', f"run-as {PKG} sh -c 'stat -c %n:%s:%Y files/mozilla/*/extensions.json files/mozilla/*/addonStartup.json.lz4 2>/dev/null'", check=False)
+        RUN.setdefault('addon_trace', []).append({'after': TRACE['label'], 'ubo_in_extensions_json': UBO_ID in ej,
+                                                   'ubo_xpi_file': UBO_ID in xpis, 'extensions_dir': xpis.strip().splitlines()[-12:],
+                                                   'files': st.strip().splitlines(), 'addons_log': lines})
+    except Exception as e:
+        RUN.setdefault('addon_trace', []).append({'after': TRACE['label'], 'error': str(e)[:200]})
+
+
+def launch(extras, url=None, label=''):
+    addon_snapshot()
+    TRACE['label'] = label or json.dumps(extras, ensure_ascii=False)
     adb('shell', 'am', 'force-stop', PKG)
     adb('logcat', '-c', check=False)
     adb('logcat', '-b', 'crash', '-c', check=False)
@@ -225,7 +303,14 @@ def launch(extras, url=None):
     adb(*cmd)
 
 
+DIAG = {'on': False}   # True＝目前的項目只記錄、不算通過條件（P2-10 方案 B：模擬器上跟 uBO 有關的）
+
+
 def ok(name, cond, detail=''):
+    if DIAG['on']:
+        results.append({'name': '（診斷）' + name, 'ok': bool(cond), 'detail': detail, 'diag': True})
+        print(f"{'✅' if cond else '➖'}（診斷，不算通過條件）{name}{'：' + detail if detail else ''}", flush=True)
+        return
     results.append({'name': name, 'ok': bool(cond), 'detail': detail})
     print(f"{'✅' if cond else '❌'} {name}{'：' + detail if detail else ''}", flush=True)
     # GitHub 每個步驟最多只顯示 10 則 notice、10 則 warning：通過的只印在紀錄和摘要，不通過的才發 warning，
@@ -266,6 +351,137 @@ def page_case(name, builtin, expect_ui, timeout=90):
     return m
 
 
+UBO_ID = 'uBlock0@raymondhill.net'
+
+
+def UBO_URL():
+    """uBO 從 http 安裝（P2-10 實驗：改 https 會 InstallException: -1、裝不上，可能是擴充安裝只信任瀏覽器內建根憑證；
+    不為了測試降低安全設定，所以留在 http。模擬器上 uBO 的項目只記錄，見 docs/mobile/08 §6）"""
+    return 'http://example.com/vh-test/ubo.xpi'
+
+
+def ubo_rules():
+    """uBO 內建的過濾清單裡，8 個測試網域各自出現在哪些檔案（確認測試資源真的對得到 uBO 的規則，不是假設）"""
+    out = {}
+    try:
+        z = zipfile.ZipFile(XPI)
+        texts = {n: z.read(n).decode('utf-8', 'ignore') for n in z.namelist()
+                 if n.startswith('assets/') and not n.endswith(('.json', '.png', '.svg')) and z.getinfo(n).file_size < 20_000_000}
+        for t, h in AD_RES.items():
+            base = '.'.join(h.split('.')[-2:])
+            pat = re.compile(r'(^|\|\||[\s.])' + re.escape(base) + r'(\^|$|\s|/)', re.M)
+            out[t] = {'domain': base, 'lists': sorted(n for n, txt in texts.items() if pat.search(txt))[:8]}
+        out['_files'] = len(texts)
+        # 外觀過濾探針的選擇器有沒有出現在 uBO 內建清單（通用隱藏規則 ##選擇器）；沒出現的探針，藏不藏都不能當證據
+        cos = {}
+        for sel in COSMETIC:
+            core = re.sub(r'^[a-z]+', '', sel)            # ins.adsbygoogle → .adsbygoogle；div#ad_banner → #ad_banner
+            pat = re.compile(r'(^|,)\s*##(' + re.escape(sel) + '|' + re.escape(core) + r')\s*$', re.M)
+            cos[sel] = sorted(n for n, txt in texts.items() if pat.search(txt))[:6]
+        out['_cosmetic'] = cos
+    except Exception as e:
+        out['_error'] = str(e)[:200]
+    return out
+
+
+def ubo_logs():
+    """logcat 裡跟 uBO 有關的行（GeckoView 有開 consoleOutput；沒有就是空的＝無法從這裡觀測）"""
+    return [l for l in adb('logcat', '-d', check=False).splitlines() if re.search(r'uBlock|uBO|raymondhill', l)][-15:]
+
+
+def window_of(key, r):
+    """第 r 輪的時間範圍：測試頁被載入 → 網頁回報"""
+    hit = [t for t, c, rr in ADS_HITS if c == key and rr == r]
+    rep = REPORTS.get(f'{key}#{r}')
+    return (hit[-1] if hit else None, rep['t'] if rep else None), rep
+
+
+def round_result(key, r):
+    (t0, t1), rep = window_of(key, r)
+    if t0 is None or t1 is None:
+        return {'page_reported': False}
+    seen = {h for t, h in REFUSED_T if t0 - 0.5 <= t <= t1 + 1}
+    blocked = [t for t, h in AD_RES.items() if h not in seen]
+    other = sorted({h for t, h in REFUSED_T if t0 - 0.5 <= t <= t1 + 1} - set(AD_RES.values()))
+    return {'page_reported': True, 'blocked': blocked, 'attempted': [t for t in AD_RES if t not in blocked],
+            'cos_hidden': rep.get('cos_hidden', []), 'other_https': other[:20]}
+
+
+def ubo_state(lists):
+    """每個時間點 uBO 在不在清單、是否啟用"""
+    out = {}
+    for x in lists:
+        u = [e for e in x.get('exts', []) if e.get('id') == UBO_ID]
+        out[str(x.get('at'))] = ('啟用' if u[0].get('enabled') else '停用') if u else '不在清單'
+    return out
+
+
+def ad_case(name, builtin, expect, ubo=False, r2_after=15, list_at='0,5,15,25'):
+    """擋廣告（真實資源類型）兩輪：第 1 輪＝App 冷啟動第一頁（真實體驗，記錄）；第 2 輪＝同一個 App 15 秒後重新載入。
+    expect：'base'＝兩輪 8 種都要連得出去；'r1'＝第 1 輪至少擋 1 種（內建版）；'r2'＝第 2 輪至少擋 1 種（uBO 的組）"""
+    name = MODE['label'] + name
+    key = re.sub(r'[^A-Za-z0-9-]', '', f"ads{name.split()[0]}-{builtin}")
+    launch({'vh.test.builtin': builtin, 'vh.test.listAt': list_at}, f"{MODE['scheme']}://www.pornhub.com/vh-test/ads?c={key}&r=1&d={r2_after}", label=name)
+    wait(lambda: REPORTS.get(f'{key}#1'), 60)
+    wait(lambda: REPORTS.get(f'{key}#2'), r2_after + 60)
+    time.sleep(3)
+    m = metrics()
+    lists = [x for x in m if x.get('kind') == 'test-ext-list']
+    r1, r2 = round_result(key, '1'), round_result(key, '2')
+    rec = {'round1_cold': r1, 'round2_after_15s': r2, 'ubo_in_list': ubo_state(lists), 'ubo_logs': ubo_logs() if ubo else []}
+    RUN.setdefault('adblock', {})[name] = rec
+    n1, n2 = len(r1.get('blocked', [])), len(r2.get('blocked', []))
+    d = f"第 1 輪（冷啟動）擋 {n1}/8：{'、'.join(r1.get('blocked', [])) or '（沒有）'}｜第 2 輪（15 秒後）擋 {n2}/8：{'、'.join(r2.get('blocked', [])) or '（沒有）'}"
+    if ubo:
+        d += f"｜uBO 在清單：{rec['ubo_in_list']}｜外觀過濾藏起 {len(r2.get('cos_hidden', []))}/{len(COSMETIC)}"
+    if expect == 'diag':
+        print(f'（診斷，不算通過條件）{name}：{d}', flush=True)
+        return rec
+    if expect == 'base':
+        good = r1.get('page_reported') and r2.get('page_reported') and n1 == 0 and n2 == 0
+        title = '兩輪 8 種都連得出去（量法有效）'
+    elif expect == 'r1':
+        good = r1.get('page_reported') and n1 >= 1
+        title = '第 1 輪至少擋下 1 種'
+    else:
+        good = r2.get('page_reported') and n2 >= 1
+        title = '第 2 輪（等 15 秒後）至少擋下 1 種'
+    ok(f'{name}：{title}', good, d)
+    return rec
+
+
+def diagnose_ubo(a2, a3, a4):
+    """照審查訂的判讀表，把 uBO 的情況分類（只根據觀察到的；看不到的寫「無法觀測」）"""
+    def s(rec):
+        r2 = rec['round2_after_15s']
+        present = any(v == '啟用' for v in rec['ubo_in_list'].values())
+        last = rec['ubo_in_list'].get('25', rec['ubo_in_list'].get('15', '無紀錄'))
+        return r2, present, last
+    out = {}
+    a2b = set(a2['round2_after_15s'].get('blocked', [])) if a2 else set()
+    a2c = set(a2['round2_after_15s'].get('cos_hidden', [])) if a2 else set()
+    for nm, rec, base, cbase in (('A3', a3, a2b, a2c), ('A4', a4, set(), set())):
+        if not rec:
+            continue
+        r2, present, last = s(rec)
+        extra = sorted(set(r2.get('blocked', [])) - base)
+        cos = sorted(set(r2.get('cos_hidden', [])) - cbase)
+        lists_loaded = '有證據（外觀過濾藏起 ' + '、'.join(cos) + '）' if cos else '無法從頁面觀測到（外觀過濾沒有藏任何探針）'
+        if last != '啟用':
+            verdict = 'uBO 仍未出現在清單／未啟用 → 支持載入或註冊問題（檢查 Extension Manager）'
+        elif extra and cos:
+            verdict = 'uBO 出現且有額外攔截 → 支持初始化延遲假說（再看第 1 輪冷啟動）'
+        elif extra:
+            verdict = 'uBO 出現且有額外攔截（外觀過濾沒觀測到）→ 傾向初始化延遲'
+        elif cos:
+            verdict = 'uBO 已初始化、過濾清單有載入（外觀過濾生效）但網路請求沒有額外攔截 → 初始化延遲假說不成立，查 GeckoView 與 uBO 的網路攔截相容性'
+        else:
+            verdict = 'uBO 出現但沒有額外攔截、也看不到過濾清單生效 → 可能是規則或攔截機制問題（看 ubo_rules、ubo_logs）'
+        out[nm] = {'extra_blocked_vs_baseline': extra, 'cosmetic_extra': cos, 'filter_lists_loaded': lists_loaded,
+                   'ubo_last_state': last, 'verdict': verdict}
+    return out
+
+
 def ext_list(m):
     lst = [x for x in m if x.get('kind') == 'test-ext-list']
     return lst[-1]['exts'] if lst else []
@@ -274,9 +490,13 @@ def ext_list(m):
 def run_cases():
     L = MODE['label']
     page_case('1 內建版關', 'off', expect_ui=False)
+    ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)
+    a2 = ad_case('A2 擋廣告：內建版開', 'on', 'r1')
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
-    launch({'vh.test.builtin': 'on', 'vh.test.install': 'http://example.com/vh-test/ubo.xpi'})
+    TRACE['on'] = True                 # 從這裡開始，每次重開 App 前記下擴充紀錄（找 uBO 在哪一步不見）
+    DIAG['on'] = True                  # 方案 B：從裝 uBO 開始的項目只記錄、不算通過條件
+    launch({'vh.test.builtin': 'on', 'vh.test.install': UBO_URL()}, label='3 裝 uBO')
     ok(L + '3 裝 uBO：跳出權限確認、按下「安裝」', tap_text('安裝', 90))
     inst = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-install'], 90)
     ok(L + '3 裝 uBO：安裝完成', bool(inst and inst[-1].get('ok')), json.dumps(inst and inst[-1], ensure_ascii=False))
@@ -287,12 +507,19 @@ def run_cases():
     ok(L + '4 內建版開＋uBO：兩個都是啟用的',
        any(e['id'] == 'uBlock0@raymondhill.net' and e['enabled'] for e in lst) and any(e['id'] == 'video-helper@app' and e['enabled'] for e in lst),
        json.dumps(lst, ensure_ascii=False))
+    a3 = ad_case('A3 擋廣告：內建版開＋uBO', 'on', 'r2', ubo=True)
     page_case('5 內建版關＋uBO', 'off', expect_ui=False)
+    a4 = ad_case('A4 擋廣告：內建版關＋uBO', 'off', 'r2', ubo=True)
+    RUN['ubo_diagnosis'] = diagnose_ubo(a2, a3, a4)
+    for nm, v in RUN['ubo_diagnosis'].items():
+        print(f"::notice title=P2-10 uBO 判讀 {nm}::{v['verdict']}", flush=True)
+    DIAG['on'] = False
 
 
 def main():
     global CTX
     CTX, ca = make_certs()
+    RUN['ubo_rules'] = ubo_rules()      # 8 個測試網域在 uBO 內建清單裡的哪些檔案（先確認規則對得到）
     srv = http.server.ThreadingHTTPServer(('0.0.0.0', PORT), Site)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -323,7 +550,7 @@ def main():
         write_config([('network.stricttransportsecurity.preloadlist', 'false')])
         MODE.update(scheme='http', label='（http 備案）')
     run_cases()
-    cases_ok = all(r['ok'] for r in results if r['name'] != results[0]['name']) if results else False
+    cases_ok = all(r['ok'] for r in results if r['name'] != results[0]['name'] and not r.get('diag')) if results else False
     if good:
         RUN['status'] = 'HTTPS_USER_CA_PASS' if cases_ok else 'HTTPS_USER_CA_FAIL'
     else:
@@ -340,18 +567,20 @@ def finish():
     except Exception:
         pass
     st = RUN['status']
-    fails = [r['name'] for r in results if not r['ok']]
+    fails = [r['name'] for r in results if not r['ok'] and not r.get('diag')]
+    req = [r for r in results if not r.get('diag')]
+    diag = [r for r in results if r.get('diag')]
     with open(os.path.join(OUT, 'emulator.json'), 'w', encoding='utf-8') as f:
         json.dump({**RUN, 'results': results, 'reports': REPORTS, 'tls': TLS}, f, ensure_ascii=False, indent=1)
     msg = {'HTTPS_USER_CA_PASS': 'https 路徑全部通過', 'HTTPS_USER_CA_FAIL': 'https 路徑有案例不通過',
            'HTTP_FALLBACK_PASS': 'https 沒通，http 備案的功能案例通過（不算 https 通過）',
            'HTTP_FALLBACK_FAIL': 'https 沒通，http 備案也有案例不通過',
            'INCONCLUSIVE': '環境問題、沒跑完（不算通過）'}[st]
-    print(f"::notice title=P2-8 結果::{st}｜{msg}｜{len(results) - len(fails)}/{len(results)} 項通過", flush=True)
+    print(f"::notice title=P2-8 結果::{st}｜{msg}｜必要 {len(req) - len(fails)}/{len(req)} 項通過｜診斷 {sum(r['ok'] for r in diag)}/{len(diag)}（只記錄）", flush=True)
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary, 'a', encoding='utf-8') as f:
-            f.write(f"### P2-8 模擬器：`{st}`\n{msg}\n\n" + ''.join(f"- {'✅' if r['ok'] else '❌'} {r['name']}\n" for r in results))
+            f.write(f"### P2-8 模擬器：`{st}`\n{msg}\n\n" + ''.join(f"- {'✅' if r['ok'] else ('➖' if r.get('diag') else '❌')} {r['name']}\n" for r in results))
     if fails:
         print('::error title=P2-8 模擬器::不通過：' + '、'.join(fails), flush=True)
     if st == 'INCONCLUSIVE':

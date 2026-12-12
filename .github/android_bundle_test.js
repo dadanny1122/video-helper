@@ -439,6 +439,47 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [ { format: 'mp
   ok(vm2.ui === vmOnly.ui && vm2.skipped === 1, `暴力猴版注入兩份：只跑一份（介面 ${vm2.ui} 個）`);
   ok(both.before === 'vh:' + rawVer && both.after === both.before, `網頁改不掉、刪不掉「已在跑」的記號（${both.before} → ${both.after}）`);
 
+  // P2-10（Q4 的要求）：重新載入、SPA 換頁、腳本更新都不能多跑一份，也不能讓腳本從此跑不起來
+  const SKIP = t => /已經有一份在跑/.test(t);
+  const openWith = async (content, tag) => {
+    const pg = await (await browser.newContext()).newPage();
+    await pg.route('**/*', r => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: PAGE }));
+    const logs = [];
+    pg.on('console', m => logs.push(m.text()));
+    pg.on('pageerror', e => errors.push(tag + '：' + String(e)));
+    await pg.addInitScript({ content });
+    await pg.goto('https://www.pornhub.com/view_video.php?viewkey=test');
+    await pg.waitForTimeout(1500);
+    return { pg, logs };
+  };
+  const stateOf = pg => pg.evaluate(() => ({ ui: document.querySelectorAll('.vh-ui').length, mark: window.__vhRunning }));
+  {
+    const { pg, logs } = await openWith(fakeRelay + '\n' + snap + '\n' + bundle + '\n' + vmCopy, '重新載入');
+    const a = await stateOf(pg);
+    const s1 = logs.filter(SKIP).length;
+    await pg.reload();
+    await pg.waitForTimeout(1500);
+    const b = await stateOf(pg);
+    const s2 = logs.filter(SKIP).length - s1;
+    ok(a.ui === ph.ui && b.ui === a.ui && s1 === 1 && s2 === 1, `重新載入（內建版＋暴力猴版）：每次都只跑一份、介面還在（${a.ui} → ${b.ui} 個；「不跑」${s1}＋${s2} 次）`);
+    await pg.evaluate(() => { history.pushState({}, '', '/view_video.php?viewkey=spa2'); dispatchEvent(new PopStateEvent('popstate')); });
+    await pg.waitForTimeout(1500);
+    const c = await stateOf(pg);
+    const s3 = logs.filter(SKIP).length - s1 - s2;
+    ok(c.ui > 0 && s3 === 0 && c.mark === b.mark, `SPA 換頁：沒有多跑一份、介面還在（${c.ui} 個，記號 ${c.mark}）`);
+  }
+  {
+    const { pg } = await openWith(vmCopy, '只有暴力猴版');
+    const seen = [(await stateOf(pg)).ui];
+    for (let i = 0; i < 2; i++) { await pg.reload(); await pg.waitForTimeout(1500); seen.push((await stateOf(pg)).ui); }
+    ok(seen.every(n => n === vmOnly.ui), `只有一份時連續重新載入 3 次，每次都正常跑（${seen.join('、')} 個）——不會從此跑不起來`);
+  }
+  const newer = vmCopy.replace(JSON.stringify(rawVer), '"9.9.9"');
+  const mixed = await pageWith(newer + '\n' + vmCopy, '新舊兩版');
+  ok(mixed.ui === vmOnly.ui && mixed.skipped === 1 && mixed.before === 'vh:9.9.9', `腳本更新的瞬間新舊兩版都注入：只跑先到的那份（${mixed.before}，介面 ${mixed.ui} 個）`);
+  const onlyNew = await pageWith(newer, '只有新版');
+  ok(onlyNew.ui === vmOnly.ui && onlyNew.skipped === 0, `更新完只剩新版：正常跑（介面 ${onlyNew.ui} 個）`);
+
   const cn = await visit('https://cn.pornhub.com/');
   ok(cn.ui > 0, 'cn.pornhub.com（台灣會被轉到這裡）也有跑');
   const xh = await visit('https://xhamster2.com/');
