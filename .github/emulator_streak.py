@@ -6,6 +6,7 @@
 - 結果讀 job 的「P2-8 結果」notice：HTTPS_USER_CA_PASS 才 +1；INCONCLUSIVE（環境問題）跳過、不算也不歸零；
   HTTPS_USER_CA_FAIL／HTTP_FALLBACK_PASS／HTTP_FALLBACK_FAIL 歸零（http 備案通過不算 https 通過）。
 - 碰到沒有「P2-8 結果」notice 的 run（這套判定上線前的舊 run）就停：新判定上線後第一個有效 run 是起算點。
+- 被取消（cancelled）或被跳過（skipped）的 run：沒跑完，略過，不算也不歸零。
 用法：python3 .github/emulator_streak.py [owner/repo]（有 GITHUB_TOKEN 環境變數就用，沒有就走公開 API）
 """
 import json
@@ -46,6 +47,10 @@ def main():
             continue                             # 這個 run 沒有 emulator job（路徑沒觸發、或 P2-8 以前）
         if job['status'] != 'completed':
             rows.append((sha[:7], r['event'], 'RUNNING', '不算'))
+            continue
+        if job.get('conclusion') in ('cancelled', 'skipped'):
+            # 被取消（例如連續合併，後一次取代前一次）或被跳過：沒跑完，不算通過也不歸零，也不能當成起算點
+            rows.append((sha[:7], r['event'], job['conclusion'].upper(), '跳過（沒跑完）'))
             continue
         st = status_of(job['id'])
         if st is None:
