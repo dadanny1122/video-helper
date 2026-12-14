@@ -72,7 +72,7 @@ object P3Spike {
             override fun lookup(hostname: String): List<InetAddress> {
                 val r = Dns.SYSTEM.lookup(hostname)
                 dnsLog.put(JSONObject().put("host", hostname).put("ips", JSONArray(r.map { it.hostAddress }))
-                    .put("allPublic", r.all { UrlGuard.ipIsPublic(it.hostAddress ?: "") })))
+                    .put("allPublic", r.all { UrlGuard.ipIsPublic(it.hostAddress ?: "") }))
                 return r
             }
         }).build()
