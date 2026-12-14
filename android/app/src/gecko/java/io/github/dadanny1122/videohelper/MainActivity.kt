@@ -368,8 +368,8 @@ class MainActivity : Activity() {
 
     /** 進階／除錯（P2-7）：測試頁、驗證工具、原生紀錄 */
     private fun advanced() {
-        val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）", "V-C 隔離測試頁", "P2 驗證：開始（約 3 分鐘）", "P2 驗證結果") +
-            (if (TestHooks.ENABLED) arrayOf("P3-0 驗證（debug）") else emptyArray())
+        val items = mutableListOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）", "V-C 隔離測試頁", "P2 驗證：開始（約 3 分鐘）", "P2 驗證結果")
+            .apply { if (TestHooks.ENABLED) add("P3-0 驗證（debug）") }.toTypedArray()
         AlertDialog.Builder(this).setTitle("進階").setItems(items) { _, i ->
             when (i) {
                 5 -> TestHooks.p3Menu(this)
