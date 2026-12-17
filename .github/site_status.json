@@ -12,8 +12,8 @@
   "why": "伺服器：xnxx-cdn.com"
  },
  "YouPorn": {
-  "status": "broken",
-  "why": "影片頁找不到 mediaDefinition（有：[]）"
+  "status": "blocked",
+  "why": "網站回應 403"
  },
  "RedTube": {
   "status": "ok",
