@@ -40,6 +40,13 @@ class UrlGuardTest {
         assertTrue(n >= 30)
     }
 
+    /** P3-2a：比 Python 更嚴的部分。NAT64 把 IPv4 包在 IPv6 裡，要拆開檢查 */
+    @Test fun ipNativeStricter() {
+        for (s in listOf("64:ff9b::a00:1", "64:ff9b::10.0.0.1", "64:ff9b::7f00:1", "64:ff9b::c0a8:101", "64:ff9b::a9fe:a9fe", "64:ff9b:1::808:808", "::10.0.0.1", "fec0::1"))
+            assertFalse(s, UrlGuard.ipIsPublic(s))
+        for (s in listOf("64:ff9b::808:808", "64:ff9b::93.184.216.34")) assertTrue(s, UrlGuard.ipIsPublic(s))
+    }
+
     @Test fun mediaMustBelongToRequestingSite() {
         each("site_match") { c ->
             assertEquals("${c.getString("page")} → ${c.getString("media")}", c.expect(),

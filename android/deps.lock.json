@@ -1,0 +1,7 @@
+{
+  "note": "會包進 Android App 的第三方程式庫（GeckoView 另外寫在 gradle.properties）。換版本要一起改 app/build.gradle.kts 和這裡的 sha256。",
+  "files": [
+    {"file": "okhttp-4.12.0.jar", "sha256": "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0"},
+    {"file": "okio-jvm-3.6.0.jar", "sha256": "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412"}
+  ]
+}
