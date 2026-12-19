@@ -33,6 +33,10 @@ class DownloadStore(private val table: JobTable, private val partDir: File, priv
         }
     }
 
+    /** 這次程序啟動時才發現中斷的工作（給 P3-3 跟系統排程核對） */
+    @Volatile var cutAtStart: List<String> = emptyList()
+        private set
+
     fun partFile(job: DownloadJob) = File(partDir, job.partName)
 
     @Synchronized fun all(): List<DownloadJob> = table.all()
@@ -73,10 +77,12 @@ class DownloadStore(private val table: JobTable, private val partDir: File, priv
     @Synchronized
     fun recover() {
         val t = now()
+        val cut = ArrayList<String>()
         table.all().forEach { j ->
             if (JobRules.expired(j, t)) table.delete(j.id)
-            else JobRules.recover(j, partFile(j).length(), t)?.let(table::put)
+            else JobRules.recover(j, partFile(j).length(), t)?.let { table.put(it); cut += it.id }
         }
+        cutAtStart = cut
         val keep = table.all().filter { it.state != JobState.DONE }.map { it.partName }.toSet()
         partDir.listFiles()?.forEach { if (it.isFile && it.name.endsWith(".part") && it.name !in keep) it.delete() }
     }

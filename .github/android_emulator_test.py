@@ -12,6 +12,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
+B1～B8 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -506,9 +507,72 @@ def jobs_case():
     ok(L + 'J5 同一個程序不會重複恢復（下載中不被誤標）', b.get('again') == 'running', d)
 
 
+def bg_case():
+    """P3-3 背景下載：debug 版的假下載（不連網）跑在真的 Android 系統排程上。工作 1、3、4 很大，2 很小"""
+    L = MODE['label']
+    JOB = '4000'
+
+    def ev(kind, n=None, pid=None):
+        return [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == kind and (n is None or x.get('id') == n) and (pid is None or x.get('pid') != pid)]
+
+    def last(n):
+        p = ev('progress', n)
+        return p[-1]['n'] if p else 0
+
+    def grows(n, more, sec=40, pid=None):
+        base = last(n)
+        return wait(lambda: (lambda p: p and p[-1]['n'] >= base + more and p[-1])(ev('progress', n, pid)), sec)
+
+    def button(action, n):
+        adb('shell', f"am broadcast -n {PKG}/io.github.dadanny1122.videohelper.TransferActionReceiver -a {action} -d vhjob:b{n.zfill(31)}")
+
+    def rerun(n, more, pid=None):
+        """系統自己會再執行，但要等一段時間（退避）→ 催它一下"""
+        for _ in range(4):
+            got = grows(n, more, 12, pid)
+            if got:
+                return got
+            adb('shell', 'cmd', 'jobscheduler', 'run', '-f', PKG, JOB, check=False)
+        return None
+
+    launch({'vh.test.builtin': 'off', 'vh.test.bg': 'start'})
+    a = wait(lambda: ev('start'), 60) or [{}]
+    ok(L + 'B1 背景下載：系統接受排程、開始下載', a[-1].get('scheduled') is True and bool(grows('1', 2)), json.dumps(a[-1], ensure_ascii=False))
+    adb('shell', 'input', 'keyevent', 'HOME')
+    adb('shell', 'input', 'keyevent', 'SLEEP')
+    ok(L + 'B2 回到桌面、關螢幕後繼續下載', bool(grows('1', 10)), f"進度 {last('1')}")
+    adb('shell', 'input', 'keyevent', 'WAKEUP')
+    notes = adb('shell', 'dumpsys', 'notification', '--noredact', check=False)
+    ok(L + 'B3 有下載通知，而且沒有片名', f'pkg={PKG}' in notes and '還有 3 部排隊' in notes and 'VHSECRETNAME' not in notes,
+       '｜'.join(l.strip()[:120] for l in notes.splitlines() if 'android.text' in l)[:400])
+    button('pause', '1')
+    p = wait(lambda: ev('end', '1'), 20) or [{}]
+    ok(L + 'B4 通知按鈕：暫停第 1 個，第 2 個做完，接著做第 3 個',
+       p[-1].get('state') == 'paused' and bool(wait(lambda: ev('end', '2'), 30)) and bool(grows('3', 3)), json.dumps(p[-1], ensure_ascii=False))
+    out = adb('shell', 'cmd', 'jobscheduler', 'timeout', PKG, JOB, check=False).strip()
+    s = wait(lambda: [x for x in metrics() if x.get('kind') == 'bg-stop'], 20) or [{}]
+    n = last('3')
+    g = rerun('3', 2)
+    ok(L + 'B5 系統叫停後自動從原本的進度繼續', s[-1].get('again') is True and bool(g) and g['n'] > n > 0, f'{out}｜{s[-1]}｜{n} → {g}')
+    n = last('3')
+    pid = adb('shell', 'pidof', PKG, check=False).strip()
+    adb('shell', f'kill -9 {pid}', check=False)
+    g = rerun('3', 2, pid=int(pid or 0))
+    ok(L + 'B6 程序被砍掉後，系統重新叫起來、從原本的進度繼續', bool(g) and g['n'] > n > 0, f'pid {pid}｜{n} → {g}')
+    button('cancel', '3')
+    ok(L + 'B7 通知按鈕：取消第 3 個，接著做第 4 個', bool(wait(lambda: [x for x in ev('end', '3') if x['state'] == 'removed'], 20)) and bool(grows('4', 2)))
+    launch({'vh.test.builtin': 'off', 'vh.test.bg': 'check'})           # launch 會先強制停止
+    c = wait(lambda: ev('check'), 60) or [{}]
+    ok(L + 'B8 強制停止後重開：沒有卡在「下載中」或「等待」', c[-1].get('states', '').split(',')[0] == '1:paused' and c[-1]['states'].endswith('4:interrupted')
+       and '3:' not in c[-1]['states'] and 'queued' not in c[-1]['states'] and 'running' not in c[-1]['states'], json.dumps(c[-1], ensure_ascii=False))
+    launch({'vh.test.builtin': 'off', 'vh.test.bg': 'off'})
+    wait(lambda: ev('off'), 60)
+
+
 def run_cases():
     L = MODE['label']
     jobs_case()
+    bg_case()
     page_case('1 內建版關', 'off', expect_ui=False)
     ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)

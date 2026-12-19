@@ -1,6 +1,7 @@
 package io.github.dadanny1122.videohelper
 
 import android.app.Activity
+import android.content.Context
 import android.content.SharedPreferences
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
@@ -11,5 +12,6 @@ object TestHooks {
     fun configFile(a: Activity): String? = null
     fun beforeStart(a: Activity, prefs: SharedPreferences, key: String) {}
     fun readyWaitMs(a: Activity): Long = 1000L
+    fun runner(c: Context): JobRunner? = null
     fun afterStart(a: Activity, ctl: WebExtensionController, wire: (WebExtension) -> Unit) {}
 }
