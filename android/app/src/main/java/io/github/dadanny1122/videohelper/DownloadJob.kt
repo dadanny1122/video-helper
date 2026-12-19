@@ -62,7 +62,7 @@ object JobRules {
     fun idOk(id: String) = ID.matches(id)
 
     private val NEXT: Map<JobState, Set<JobState>> = mapOf(
-        JobState.QUEUED to setOf(JobState.RUNNING, JobState.PAUSED, JobState.FAILED),
+        JobState.QUEUED to setOf(JobState.RUNNING, JobState.PAUSED, JobState.FAILED, JobState.INTERRUPTED),   // INTERRUPTED：系統的背景工作不在了
         JobState.RUNNING to setOf(JobState.VERIFYING, JobState.PAUSED, JobState.INTERRUPTED, JobState.FAILED),
         JobState.VERIFYING to setOf(JobState.DONE, JobState.INTERRUPTED, JobState.FAILED),
         JobState.PAUSED to setOf(JobState.QUEUED),

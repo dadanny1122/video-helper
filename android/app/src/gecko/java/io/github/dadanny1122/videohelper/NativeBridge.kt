@@ -1,6 +1,7 @@
 package io.github.dadanny1122.videohelper
 
 import android.app.Activity
+import android.content.Context
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.WebExtension
@@ -23,7 +24,7 @@ object NativeBridge {
     @Volatile private var sites: UrlGuard.Sites? = null
     @Volatile private var policy: DownloadPolicy? = null
     @Volatile private var gate: DownloadGate? = null
-    private fun load(a: Activity) = synchronized(this) {
+    private fun load(a: Context) = synchronized(this) {
         if (sites == null) {
             val s = UrlGuard.Sites.fromJson(JSONObject(a.assets.open("videohelper/config.json").bufferedReader().use { it.readText() })
                 .getJSONObject("xhr").getJSONArray("sites"))
@@ -31,6 +32,8 @@ object NativeBridge {
         }
     }
     private fun policy(a: Activity): DownloadPolicy { load(a); return policy!! }
+    /** 背景下載用（沒有畫面也能讀） */
+    fun sites(c: Context): UrlGuard.Sites { load(c); return sites!! }
     fun gate(a: Activity): DownloadGate { load(a); return gate!! }
     /** 還沒載入就當沒有（網址列判斷用，不為了它去讀檔） */
     fun gateOrNull(): DownloadGate? = gate

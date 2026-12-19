@@ -37,7 +37,7 @@ class DownloadStoreTest {
 
     @Test fun everyTransition() {
         val allowed = setOf(
-            "queued>running", "queued>paused", "queued>failed",
+            "queued>running", "queued>paused", "queued>failed", "queued>interrupted",
             "running>verifying", "running>paused", "running>interrupted", "running>failed",
             "verifying>done", "verifying>interrupted", "verifying>failed",
             "paused>queued", "interrupted>queued", "interrupted>running", "failed>queued")
@@ -115,6 +115,8 @@ class DownloadStoreTest {
         assertEquals(JobState.PAUSED, table.get(id(3))!!.state); assertTrue(File(dir, "${id(3)}.part").exists())
         assertEquals(JobState.QUEUED, table.get(id(4))!!.state)
         assertNotNull(store.move(id(1), JobState.QUEUED))       // 可以重試
+        val s2 = DownloadStore(table, dir) { t }
+        store.move(id(1), JobState.RUNNING); s2.recover(); assertEquals(listOf(id(1)), s2.cutAtStart)
     }
 
     @Test fun sevenDayCleanup() {

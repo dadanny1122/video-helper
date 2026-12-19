@@ -1,6 +1,7 @@
 package io.github.dadanny1122.videohelper
 
 import android.app.Activity
+import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,6 +39,11 @@ object TestHooks {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ listExtensions(ctl, sec) }, sec * 1000)
         }
         a.intent?.getStringExtra("vh.test.jobs")?.let { mode -> Thread { testJobs(a, mode) }.start() }
+        a.intent?.getStringExtra("vh.test.bg")?.let { mode ->
+            // 要在 Downloads.get 之前寫好（它只在第一次決定用哪個下載）
+            if (mode == "start") a.getSharedPreferences(BG, Context.MODE_PRIVATE).edit().putBoolean("fake", true).commit()
+            Thread { testBg(a, mode) }.start()
+        }
         val url = a.intent?.getStringExtra("vh.test.install")
         if (url != null) {
             if (INSTALL_PREFIXES.none { url.startsWith(it) }) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
@@ -87,6 +93,58 @@ object TestHooks {
             o.put("ok", true)
         }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
         Metrics.log("test-jobs", o)
+    }
+
+    // ---------- P3-3 背景下載：不連網的假下載，測系統排程、通知按鈕、砍程序後恢復 ----------
+    private const val BG = "vhtest"
+    private const val CHUNK = 64 * 1024
+    private fun bgId(n: Int) = "b" + n.toString().padStart(31, '0')
+
+    /** CI 開過背景測試才換成假的；記在檔案裡，因為程序被砍後是系統重新叫起來的，沒有 intent 可以看 */
+    fun runner(c: Context): JobRunner? {
+        if (!c.getSharedPreferences(BG, Context.MODE_PRIVATE).getBoolean("fake", false)) return null
+        val st = DownloadStore.get(c)
+        return run@{ id, ctl, onProgress ->
+            val job = st.move(id, JobState.RUNNING) ?: return@run null
+            val f = st.partFile(job).apply { parentFile?.mkdirs() }
+            val total = job.total!!
+            while (f.length() < total && ctl.stop == null) {
+                f.appendBytes(ByteArray(CHUNK))
+                st.progress(id, f.length(), total, null, null)
+                onProgress(f.length(), total)
+                Metrics.log("test-bg", JSONObject().put("ev", "progress").put("id", id.last().toString()).put("n", f.length() / CHUNK).put("pid", android.os.Process.myPid()))
+                Thread.sleep(300)
+            }
+            val r = when (ctl.stop) {
+                null -> Downloader.Result(JobState.VERIFYING)
+                Downloader.Stop.PAUSE -> Downloader.Result(JobState.PAUSED, StopReason.USER_PAUSED)
+                Downloader.Stop.SYSTEM -> Downloader.Result(JobState.INTERRUPTED, StopReason.SYSTEM_STOPPED)
+                Downloader.Stop.CANCEL -> Downloader.Result(null)
+            }
+            if (r.state == null) st.cancel(id) else st.move(id, r.state, r.reason)
+            Metrics.log("test-bg", JSONObject().put("ev", "end").put("id", id.last().toString()).put("state", r.state?.code ?: "removed"))
+            r
+        }
+    }
+
+    /** vh.test.bg=start：清空、排 4 個假工作（第 2 個很小，其他很大）；check：只回報狀態；off：清空、換回正式的下載 */
+    private fun testBg(a: Activity, mode: String) {
+        val o = JSONObject().put("ev", mode)
+        runCatching {
+            val c = a.applicationContext
+            Thread.sleep(2000)                       // 畫面要先出來，系統才准排程
+            val st = DownloadStore.get(c)
+            if (mode != "check") st.all().forEach { st.cancel(it.id) }
+            if (mode == "off") c.getSharedPreferences(BG, Context.MODE_PRIVATE).edit().clear().commit()
+            val q = Downloads.get(c)
+            if (mode == "start") o.put("scheduled", (1..4).all { n ->
+                val size = CHUNK * (if (n == 2) 5L else 4000L)
+                st.create(DownloadPolicy.Request(bgId(n), 0, "https://example.com/p", "https://example.com/v.mp4", "VHSECRETNAME$n.mp4", size, "example.com"), "test")
+                q.start(bgId(n))
+            })
+            o.put("states", st.all().joinToString(",") { it.id.last() + ":" + it.state.code })
+        }.onFailure { o.put("error", it.toString().take(200)) }
+        Metrics.log("test-bg", o)
     }
 
     private fun listExtensions(ctl: WebExtensionController, at: Long = -1) {
