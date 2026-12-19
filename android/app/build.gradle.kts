@@ -59,6 +59,11 @@ val geckoVersion = providers.gradleProperty("geckoviewVersion").get()
 
 dependencies {
     "geckoImplementation"("org.mozilla.geckoview:$geckoArtifact:$geckoVersion")
+    // P3-2a：App 自己下載（NetFetcher）。strictly＝寫死版本；檔案指紋在 android/deps.lock.json，CI 核對
+    "geckoImplementation"("com.squareup.okhttp3:okhttp") { version { strictly("4.12.0") } }
+    "geckoImplementation"("com.squareup.okio:okio") { version { strictly("3.6.0") } }
+    "testGeckoImplementation"("com.squareup.okhttp3:mockwebserver:4.12.0")
+    "testGeckoImplementation"("com.squareup.okhttp3:okhttp-tls:4.12.0")
     "webviewImplementation"("androidx.webkit:webkit:1.14.0")
     // P2-5a：純 Kotlin 的 JUnit 測試（UrlGuard）；android.jar 的 org.json 只是空殼，測試要真的實作
     testImplementation("junit:junit:4.13.2")

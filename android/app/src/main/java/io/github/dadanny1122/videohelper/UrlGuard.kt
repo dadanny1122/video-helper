@@ -126,10 +126,11 @@ object UrlGuard {
         "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
     ).map(::net)
     private val V6_NOT_GLOBAL = listOf(
-        "::/128", "::1/128", "::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32",
-        "2002::/16", "fc00::/7", "fe80::/10", "ff00::/8",
+        "::/96", "::ffff:0:0/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32",
+        "2002::/16", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8",
     ).map(::net)
     private val V4_MAPPED = net("::ffff:0:0/96")
+    private val NAT64 = net("64:ff9b::/96")          // 只有 IPv6 的行動網路：最後 4 個位元組是真正要連的 IPv4（P3-2a）
 
     /** 只解析「標準寫法」的 IP 字串，不查 DNS；看不懂回 null */
     fun parseIp(s: String): ByteArray? {
@@ -160,7 +161,7 @@ object UrlGuard {
 
     fun ipIsPublic(ip: String): Boolean {
         var a = parseIp(ip.substringBefore('%')) ?: return false
-        if (a.size == 16 && V4_MAPPED.contains(a)) a = a.copyOfRange(12, 16)
+        if (a.size == 16 && (V4_MAPPED.contains(a) || NAT64.contains(a))) a = a.copyOfRange(12, 16)
         return if (a.size == 4) V4_NOT_GLOBAL.none { it.contains(a) } else V6_NOT_GLOBAL.none { it.contains(a) }
     }
 }

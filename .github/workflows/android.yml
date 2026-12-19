@@ -5,7 +5,7 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   # P2 收尾：PR 一律觸發（emulator 要設成 required check，沒觸發的 PR 會一直等不到）；
   # 有沒有改到 Android 相關檔案由下面的 changes job 判斷，沒改到就跳過（跳過的 required check 算通過）
   pull_request:
@@ -173,6 +173,8 @@ jobs:
           print(f"::notice title=JUnit::{t} 個測試，失敗 {f}、錯誤 {e}、略過 {s}")
           sys.exit(1 if t == 0 or f or e else 0)
           PY
+      - name: Native library fingerprints (deps.lock.json)
+        run: python3 -I .github/android_deps_check.py
       - name: Build release APKs (gecko + webview)
         working-directory: android
         run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
