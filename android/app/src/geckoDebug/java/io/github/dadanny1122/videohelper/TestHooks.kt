@@ -37,6 +37,7 @@ object TestHooks {
         a.intent?.getStringExtra("vh.test.listAt")?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.filter { it in 0..120 }?.take(10)?.forEach { sec ->
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ listExtensions(ctl, sec) }, sec * 1000)
         }
+        a.intent?.getStringExtra("vh.test.jobs")?.let { mode -> Thread { testJobs(a, mode) }.start() }
         val url = a.intent?.getStringExtra("vh.test.install")
         if (url != null) {
             if (INSTALL_PREFIXES.none { url.startsWith(it) }) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
@@ -46,6 +47,46 @@ object TestHooks {
                 listExtensions(ctl)
             }, { err -> Metrics.log("test-install", JSONObject().put("ok", false).put("error", err.toString().take(200))) })
         } else listExtensions(ctl)
+    }
+
+    /**
+     * P3-1b：下載工作資料庫（真的 SQLite）。vh.test.jobs=seed 寫入假工作 → CI 強制停止 App → vh.test.jobs=check 讀回來。
+     * 網址是假的，只用來確認「該留的有留、該清的從檔案裡消失」；紀錄只寫狀態和真假值。
+     */
+    private fun testJobs(a: Activity, mode: String) {
+        val o = JSONObject().put("mode", mode)
+        runCatching {
+            val c = a.applicationContext
+            val st = DownloadStore.get(c)
+            fun id(n: Int) = n.toString(16).padStart(32, '0')
+            fun dbHas(s: String) = c.noBackupFilesDir.listFiles().orEmpty()
+                .filter { it.name.startsWith(SqliteJobTable.FILE) }.any { it.readBytes().toString(Charsets.ISO_8859_1).contains(s) }
+            if (mode == "seed") {
+                st.all().forEach { st.cancel(it.id) }
+                (1..5).forEach { n ->
+                    st.create(DownloadPolicy.Request(id(n), 0, "https://example.com/page$n", "https://example.com/v.mp4?k=vhsecret$n", "測試 $n.mp4", 9000, "example.com"), "test")
+                    if (n < 5) st.move(id(n), JobState.RUNNING)
+                }
+                st.progress(id(1), 100, 9000, "\"e1\"", null)
+                st.partFile(st.get(id(1))!!).apply { parentFile?.mkdirs(); writeBytes(ByteArray(5000)) }
+                st.move(id(2), JobState.VERIFYING)
+                st.move(id(3), JobState.PAUSED, StopReason.USER_PAUSED)
+                st.move(id(4), JobState.VERIFYING); st.move(id(4), JobState.DONE)
+                st.cancel(id(5))
+            }
+            o.put("states", st.all().joinToString(",") { it.id.trimStart('0') + ":" + it.state.code })
+            val j = st.get(id(1))
+            o.put("bytes", j?.bytes ?: -1).put("etag", j?.etag == "\"e1\"").put("total", j?.total ?: -1)
+                .put("urlKept", j?.url?.endsWith("vhsecret1") == true && dbHas("vhsecret1"))
+                .put("doneUrlGone", st.get(id(4))?.let { it.url == null && it.pageUrl == null } == true && !dbHas("vhsecret4"))
+                .put("cancelUrlGone", !dbHas("vhsecret5"))
+            if (mode == "check") {      // 同一個程序再拿一次（像重開畫面）：下載中的不可以被改成已中斷
+                st.move(id(1), JobState.RUNNING)
+                o.put("again", DownloadStore.get(c).get(id(1))?.state?.code ?: "")
+            }
+            o.put("ok", true)
+        }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
+        Metrics.log("test-jobs", o)
     }
 
     private fun listExtensions(ctl: WebExtensionController, at: Long = -1) {
