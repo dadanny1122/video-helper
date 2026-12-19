@@ -1,70 +1,20 @@
 package io.github.dadanny1122.videohelper
 
 import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import okio.Buffer
-import org.json.JSONObject
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import org.junit.Before
 import org.junit.Test
-import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.Socket
-import java.net.SocketAddress
-import java.util.concurrent.TimeUnit
-import javax.net.SocketFactory
 
-/**
- * P3-2a：安全連線和下載前探測。假伺服器在本機，但網址、DNS 結果、憑證都照正式的樣子走完檢查：
- * DNS 回「公開 IP」，只有最底層的 socket 偷偷改接到本機的假伺服器，所以正式版的檢查一個都沒關。
- */
-class NetFetcherTest {
-    private val sites = UrlGuard.Sites.fromJson(JSONObject(File(System.getProperty("user.dir"), "../../nexus/net/sites.json").readText()).getJSONArray("sites"))
-    private val page = "https://cn.pornhub.com/view_video.php?viewkey=PAGEKEY"
-    private val media = "https://ev.phncdn.com/v.mp4?token=SECRET"
-    private val pub = "93.184.216.34"
-    private val server = MockWebServer()
-    private val dns = HashMap<String, List<String>>()
-    private val asked = ArrayList<String>()
-    private var dialed = 0
-
-    private val cert = HeldCertificate.Builder().addSubjectAlternativeName("*.phncdn.com").addSubjectAlternativeName("*.pornhub.com").build()
-    private val serverTls = HandshakeCertificates.Builder().heldCertificate(cert).build()
-    private val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
-
-    private inner class ToMock : SocketFactory() {
-        override fun createSocket(): Socket = object : Socket() {
-            override fun connect(endpoint: SocketAddress, timeout: Int) { dialed++; super.connect(InetSocketAddress("127.0.0.1", server.port), timeout) }
-        }
-        override fun createSocket(h: String, p: Int) = error("unused")
-        override fun createSocket(h: String, p: Int, l: InetAddress, lp: Int) = error("unused")
-        override fun createSocket(h: InetAddress, p: Int) = error("unused")
-        override fun createSocket(h: InetAddress, p: Int, l: InetAddress, lp: Int) = error("unused")
-    }
-
-    private fun net(proxy: Proxy? = null, trust: Boolean = true) = NetFetcher(sites, "UA-test",
-        resolve = { h -> asked += h; (dns[h] ?: listOf(pub)).map { InetAddress.getByName(it) } },
-        tune = {
-            socketFactory(ToMock())
-            if (trust) sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager)
-            proxy?.let { proxy(it) }
-            followRedirects(true); followSslRedirects(true)       // 故意打開：應該要被正式設定蓋掉
-            readTimeout(2, TimeUnit.SECONDS)
-        })
-
-    @Before fun up() { server.useHttps(serverTls.sslSocketFactory(), false); server.start() }
-    @After fun down() { server.shutdown() }
-
+/** P3-2a：安全連線和下載前探測 */
+class NetFetcherTest : MockSite() {
     private fun mp4(n: Int = 1024) = ByteArray(n).also { "ftypisom".toByteArray().copyInto(it, 4) }
     private fun part(total: String = "20000000", body: ByteArray = mp4()) = MockResponse().setResponseCode(206)
         .setHeader("Content-Range", "bytes 0-${body.size - 1}/$total").setHeader("Content-Type", "video/mp4").setBody(Buffer().write(body))

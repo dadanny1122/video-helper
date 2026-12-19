@@ -1,5 +1,6 @@
 package io.github.dadanny1122.videohelper
 
+import okhttp3.Call
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.HttpUrl
@@ -33,7 +34,7 @@ class NetStop(val reason: StopReason, val code: String) : IOException(code) {
 }
 
 /**
- * App 自己連影片伺服器（P3-2a，docs/mobile/09 §4、§6.2）。這一期還沒有人呼叫，⬇ 按鈕照舊走方案 C。
+ * App 自己連影片伺服器（P3-2a，docs/mobile/09 §4、§6.2）。還沒接下載按鈕，⬇ 按鈕照舊走方案 C。
  *
  * - 每一跳（含轉址）都要過 UrlGuard.checkMedia：https、443、這個分頁所在網站的網域；最多轉 5 次
  * - 查到的 IP 只要有一個不是公開位址就停；OkHttp 直接連這次查到、檢查過的 IP，不會再查一次（防 DNS rebinding）
@@ -80,8 +81,10 @@ class NetFetcher(
     /**
      * 送出 GET、處理轉址，回傳最後的回應（不管狀態碼，由呼叫端判斷；呼叫端要 close）。
      * range 例："bytes=0-1023"。timeoutMs＞0：每一跳從連線到讀完內容的總時間上限。失敗一律丟 [NetStop]。
+     * onCall：每一跳開始前交出這次連線，讓別的執行緒可以馬上切斷。
      */
-    fun open(pageUrl: String, mediaUrl: String, range: String? = null, ifRange: String? = null, timeoutMs: Long = 0): Response {
+    fun open(pageUrl: String, mediaUrl: String, range: String? = null, ifRange: String? = null, timeoutMs: Long = 0,
+             onCall: (Call) -> Unit = {}): Response {
         guard(pageUrl, mediaUrl)
         var url = mediaUrl.toHttpUrlOrNull() ?: throw NetStop(StopReason.BLOCKED, "NET_BAD_URL")
         val referer = "https://${UrlGuard.hostOf(pageUrl)}/"
@@ -97,6 +100,7 @@ class NetFetcher(
                 ifRange?.let { rq.header("If-Range", it) }
                 val call = client.newCall(rq.build())
                 if (timeoutMs > 0) call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+                onCall(call)
                 val r = call.execute()
                 if (r.code !in REDIRECT) return r
                 url = r.use { next(it, url) }
