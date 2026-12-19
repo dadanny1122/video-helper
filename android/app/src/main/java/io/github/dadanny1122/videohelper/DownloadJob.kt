@@ -1,0 +1,93 @@
+package io.github.dadanny1122.videohelper
+
+/**
+ * 下載工作的資料與狀態規則（P3-1b，docs/mobile/09 §4、§6.2）。
+ * 取消不是狀態：取消就刪掉整筆紀錄和 .part（[DownloadStore.cancel]）。
+ * 純 Kotlin、不碰 Android API，JUnit 直接測。
+ */
+enum class JobState(val code: String) {
+    QUEUED("queued"), RUNNING("running"), VERIFYING("verifying"), DONE("done"),
+    PAUSED("paused"), INTERRUPTED("interrupted"), FAILED("failed");
+
+    companion object { fun of(code: String): JobState? = entries.firstOrNull { it.code == code } }
+}
+
+/**
+ * 停止原因（只有代碼，不含網址，可以寫進安全紀錄）。
+ * retry＝使用者可以重試；fallback＝可以改走方案 C（GeckoView 下載）。
+ * 被安全檢查擋下的兩個都不行：改走方案 C 等於繞過檢查（09 §6.2）。
+ */
+enum class StopReason(val code: String, val retry: Boolean, val fallback: Boolean) {
+    NONE("", true, false),
+    PROCESS_DIED("process_died", true, false),        // App 被系統或使用者終止，沒收到通知（10 §3.4 C3、C4）
+    USER_PAUSED("user_paused", true, false),
+    SYSTEM_STOPPED("system_stopped", true, false),
+    NETWORK("network", true, true),
+    SERVER_REFUSED("server_refused", true, true),
+    URL_EXPIRED("url_expired", true, false),          // 要回網頁重新取得網址
+    NO_SPACE("no_space", true, false),
+    VERIFY_FAILED("verify_failed", true, false),
+    BLOCKED("blocked", false, false),                 // 不允許的網域、轉址到內網、DNS 查到非公開 IP
+    FAKE_FILE("fake_file", false, false);             // 內容不是影片
+
+    companion object { fun of(code: String): StopReason? = entries.firstOrNull { it.code == code } }
+}
+
+data class DownloadJob(
+    val id: String,
+    val name: String,
+    val site: String,
+    /** 完整網址（含簽章參數）：只暫存，完成就清成 null；不可以寫進任何紀錄 */
+    val url: String?,
+    val pageUrl: String?,
+    val state: JobState,
+    val reason: StopReason,
+    val bytes: Long,
+    val total: Long?,
+    val etag: String?,
+    val lastModified: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+) {
+    /** 檔名由 id（32 個十六進位字元）決定，不另外存，網頁給的名字碰不到路徑 */
+    val partName: String get() = "$id.part"
+
+    /** data class 預設的 toString 會印出網址 → 只印安全的欄位 */
+    override fun toString() = "DownloadJob(${id.take(8)} ${state.code} ${reason.code} $bytes/${total ?: "?"})"
+}
+
+object JobRules {
+    const val KEEP_MS = 7 * 24 * 3600_000L            // 失敗、中斷最多保留 7 天
+    private val ID = Regex("[0-9a-f]{32}")
+    fun idOk(id: String) = ID.matches(id)
+
+    private val NEXT: Map<JobState, Set<JobState>> = mapOf(
+        JobState.QUEUED to setOf(JobState.RUNNING, JobState.PAUSED, JobState.FAILED),
+        JobState.RUNNING to setOf(JobState.VERIFYING, JobState.PAUSED, JobState.INTERRUPTED, JobState.FAILED),
+        JobState.VERIFYING to setOf(JobState.DONE, JobState.INTERRUPTED, JobState.FAILED),
+        JobState.PAUSED to setOf(JobState.QUEUED),
+        JobState.INTERRUPTED to setOf(JobState.QUEUED, JobState.RUNNING),   // RUNNING：系統自己重新執行工作
+        JobState.FAILED to setOf(JobState.QUEUED),
+        JobState.DONE to emptySet(),
+    )
+
+    fun canMove(job: DownloadJob, to: JobState): Boolean =
+        to in NEXT.getValue(job.state) && (job.state != JobState.FAILED || job.reason.retry)
+
+    /** 換狀態；不合理的跳轉回 null。完成時清掉兩個網址 */
+    fun move(job: DownloadJob, to: JobState, reason: StopReason, now: Long): DownloadJob? {
+        if (!canMove(job, to)) return null
+        val stopped = to == JobState.PAUSED || to == JobState.INTERRUPTED || to == JobState.FAILED
+        if (stopped != (reason != StopReason.NONE)) return null      // 停下來一定要有原因；其他狀態不能有
+        val n = job.copy(state = to, reason = reason, updatedAt = now)
+        return if (to == JobState.DONE) n.copy(url = null, pageUrl = null) else n
+    }
+
+    /** 程序重新啟動時：還寫著「下載中／驗證中」的，其實已經停了。已下載量以 .part 實際大小為準；不用改就回 null */
+    fun recover(job: DownloadJob, partSize: Long, now: Long): DownloadJob? =
+        if (job.state != JobState.RUNNING && job.state != JobState.VERIFYING) null
+        else move(job, JobState.INTERRUPTED, StopReason.PROCESS_DIED, now)?.copy(bytes = partSize)
+
+    fun expired(job: DownloadJob, now: Long): Boolean =
+        (job.state == JobState.FAILED || job.state == JobState.INTERRUPTED) && now - job.updatedAt > KEEP_MS
+}

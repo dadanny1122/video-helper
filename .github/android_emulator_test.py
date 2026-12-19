@@ -11,6 +11,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    網頁程式動態加的 script／img／iframe、fetch、XHR），每種用不同的子網域；代理有沒有收到連線＝有沒有被擋。
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
+J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -487,8 +488,27 @@ def ext_list(m):
     return lst[-1]['exts'] if lst else []
 
 
+def jobs_case():
+    """P3-1b 下載工作資料庫：寫入假工作 → 強制停止（launch 開頭會做）→ 重開，用真的 SQLite 確認恢復結果"""
+    L = MODE['label']
+
+    def run(mode):
+        launch({'vh.test.builtin': 'off', 'vh.test.jobs': mode})
+        r = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-jobs' and x.get('mode') == mode], 60)
+        return r[-1] if r else {}
+    a = run('seed')
+    ok(L + 'J1 下載工作：寫入、取消會刪掉', a.get('ok') and a.get('states') == '1:running,2:verifying,3:paused,4:done', json.dumps(a, ensure_ascii=False))
+    b = run('check')
+    d = json.dumps(b, ensure_ascii=False)
+    ok(L + 'J2 強制停止後重開：下載中、驗證中變成已中斷，其他不變', b.get('ok') and b.get('states') == '1:interrupted,2:interrupted,3:paused,4:done', d)
+    ok(L + 'J3 已下載量以 .part 實際大小為準，續傳資料還在', b.get('bytes') == 5000 and b.get('total') == 9000 and b.get('etag') is True and b.get('urlKept') is True, d)
+    ok(L + 'J4 完成、取消的網址已從資料庫檔案清掉', b.get('doneUrlGone') is True and b.get('cancelUrlGone') is True, d)
+    ok(L + 'J5 同一個程序不會重複恢復（下載中不被誤標）', b.get('again') == 'running', d)
+
+
 def run_cases():
     L = MODE['label']
+    jobs_case()
     page_case('1 內建版關', 'off', expect_ui=False)
     ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)
