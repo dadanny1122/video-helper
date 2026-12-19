@@ -9,7 +9,7 @@ import java.io.RandomAccessFile
 /**
  * 下載一個工作到 .part，斷線會接著下載（P3-2b，docs/mobile/09 §6.3）。還沒有人呼叫，P3-3 的背景工作才會用。
  *
- * 下載完停在「驗證中」，由 P3-4 驗證後才搬到 下載/VideoHelper。
+ * 下載完停在「驗證中」，由 [Finisher] 驗證後才存到 下載/VideoHelper。
  * run 會一直佔住執行緒到結束；暫停、取消、系統要求停止，從別的執行緒呼叫 [Control.stop]。
  */
 class Downloader(
@@ -121,7 +121,7 @@ class Downloader(
 
         if (have == 0L) {
             val i = Probe.run(net, page, url, ctl::attach)
-            needSpace(i.total ?: 0)
+            needSpace(i.total, 0)
             store.progress(id, 0, i.total, i.etag, i.lastModified) ?: throw Gone()
             net.open(page, url, onCall = ctl::attach).use { r ->
                 if (r.code != 200) throw if (r.code == 206) Changed() else Probe.refused(r.code)
@@ -136,7 +136,7 @@ class Downloader(
         val total = job.total ?: throw Changed()
         if (have == total) return
         if (have > total) throw Changed()
-        needSpace(total - have)
+        needSpace(total, have)
         // If-Range 只能用強 ETag；沒有就用 Last-Modified
         val check = job.etag?.takeIf { !it.startsWith("W/") } ?: job.lastModified
         net.open(page, url, range = "bytes=$have-", ifRange = check, onCall = ctl::attach).use { r ->
@@ -170,7 +170,7 @@ class Downloader(
                 if (n + k > (total ?: DownloadPolicy.MAX_SIZE)) throw NetStop(StopReason.BLOCKED, if (total == null) "TOO_BIG" else "TOO_MUCH_DATA")
                 try { out.write(buf, 0, k) } catch (e: IOException) { throw NetStop(StopReason.NO_SPACE, "WRITE_FAILED") }
                 n += k
-                if (n - mark >= STEP) { save(); needSpace(0) }
+                if (n - mark >= STEP) { save(); needSpace(total, n) }
                 k = input.read(buf)
             }
             runCatching { out.fd.sync() }
@@ -178,9 +178,12 @@ class Downloader(
         save()
         if (total != null && n < total) throw NetStop(StopReason.NETWORK, "SHORT")
         if (n < DownloadGate.MIN_BYTES) throw NetStop(StopReason.FAKE_FILE, "TOO_SMALL")
+        if (total == null) store.progress(id, n, n, etag, lm)          // 伺服器沒說大小：下載完就知道了（存檔中斷後才不會重新下載）
     }
 
-    private fun needSpace(more: Long) {
+    /** 還要下載的＋存檔時要多放一份的，放得下才繼續（使用者決定，2026-12-20）。不知道總大小時，以已下載的量算 */
+    private fun needSpace(total: Long?, have: Long) {
+        val more = if (total != null) (total - have) + total else have
         if (freeBytes() - more < RESERVE) throw NetStop(StopReason.NO_SPACE, "LOW_SPACE")
     }
 

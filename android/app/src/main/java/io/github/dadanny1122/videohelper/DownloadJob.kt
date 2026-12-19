@@ -26,7 +26,8 @@ enum class StopReason(val code: String, val retry: Boolean, val fallback: Boolea
     SERVER_REFUSED("server_refused", true, true),
     URL_EXPIRED("url_expired", true, false),          // 要回網頁重新取得網址
     NO_SPACE("no_space", true, false),
-    VERIFY_FAILED("verify_failed", true, false),
+    VERIFY_FAILED("verify_failed", true, false),      // 下載完但影片是壞的：重試會從頭下載
+    SAVE_FAILED("save_failed", true, false),          // 影片沒問題，但存不進「下載」：重試不用重新下載
     BLOCKED("blocked", false, false),                 // 不允許的網域、轉址到內網、DNS 查到非公開 IP
     FAKE_FILE("fake_file", false, false);             // 內容不是影片
 
@@ -48,6 +49,9 @@ data class DownloadJob(
     val lastModified: String?,
     val createdAt: Long,
     val updatedAt: Long,
+    /** 存到「下載/VideoHelper」的位置和檔案指紋（P3-4） */
+    val savedUri: String? = null,
+    val sha256: String? = null,
 ) {
     /** 檔名由 id（32 個十六進位字元）決定，不另外存，網頁給的名字碰不到路徑 */
     val partName: String get() = "$id.part"

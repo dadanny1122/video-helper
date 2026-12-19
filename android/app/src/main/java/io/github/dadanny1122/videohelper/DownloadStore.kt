@@ -64,6 +64,11 @@ class DownloadStore(private val table: JobTable, private val partDir: File, priv
         return j.copy(bytes = bytes, total = total, etag = etag, lastModified = lastModified, updatedAt = now()).also(table::put)
     }
 
+    /** 存檔的位置和指紋；只有「驗證中」可以寫 */
+    @Synchronized
+    fun saved(id: String, uri: String, sha256: String?): DownloadJob? =
+        table.get(id)?.takeIf { it.state == JobState.VERIFYING }?.copy(savedUri = uri, sha256 = sha256, updatedAt = now())?.also(table::put)
+
     /** 取消：刪掉整筆紀錄和 .part */
     @Synchronized
     fun cancel(id: String): Boolean {
@@ -94,14 +99,16 @@ class SqliteJobTable(c: Context, file: File) : JobTable {
         private const val TABLE = "jobs"
         private const val CREATE = "CREATE TABLE jobs (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, site TEXT NOT NULL, " +
             "url TEXT, page_url TEXT, state TEXT NOT NULL, reason TEXT NOT NULL, bytes INTEGER NOT NULL, total INTEGER, " +
-            "etag TEXT, last_modified TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+            "etag TEXT, last_modified TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, saved_uri TEXT, sha256 TEXT)"
     }
 
-    private val helper = object : SQLiteOpenHelper(c, file.path, null, 1) {
+    private val helper = object : SQLiteOpenHelper(c, file.path, null, 2) {
         // 清掉的網址不要留在檔案裡：刪除的內容用 0 蓋掉（PRAGMA 會回傳值，要用 rawQuery）
         override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() } }
         override fun onCreate(db: SQLiteDatabase) = db.execSQL(CREATE)
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}      // 目前只有第 1 版
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) { db.execSQL("ALTER TABLE jobs ADD COLUMN saved_uri TEXT"); db.execSQL("ALTER TABLE jobs ADD COLUMN sha256 TEXT") }   // P3-4
+        }
     }.apply { setWriteAheadLoggingEnabled(false) }      // WAL 檔會留下舊內容
 
     override fun all(): List<DownloadJob> = query(null, null)
@@ -112,6 +119,7 @@ class SqliteJobTable(c: Context, file: File) : JobTable {
             put("id", job.id); put("name", job.name); put("site", job.site); put("url", job.url); put("page_url", job.pageUrl)
             put("state", job.state.code); put("reason", job.reason.code); put("bytes", job.bytes); put("total", job.total)
             put("etag", job.etag); put("last_modified", job.lastModified); put("created_at", job.createdAt); put("updated_at", job.updatedAt)
+            put("saved_uri", job.savedUri); put("sha256", job.sha256)
         }
         val db = helper.writableDatabase
         if (db.update(TABLE, v, "id=?", arrayOf(job.id)) == 0) db.insertOrThrow(TABLE, null, v)
@@ -133,6 +141,6 @@ class SqliteJobTable(c: Context, file: File) : JobTable {
         fun l(k: String) = c.getLong(i(k))
         return DownloadJob(s("id"), s("name"), s("site"), sn("url"), sn("page_url"),
             JobState.of(s("state")) ?: JobState.INTERRUPTED, StopReason.of(s("reason")) ?: StopReason.PROCESS_DIED,
-            l("bytes"), if (c.isNull(i("total"))) null else l("total"), sn("etag"), sn("last_modified"), l("created_at"), l("updated_at"))
+            l("bytes"), if (c.isNull(i("total"))) null else l("total"), sn("etag"), sn("last_modified"), l("created_at"), l("updated_at"), sn("saved_uri"), sn("sha256"))
     }
 }

@@ -44,6 +44,7 @@ object TestHooks {
             if (mode == "start") a.getSharedPreferences(BG, Context.MODE_PRIVATE).edit().putBoolean("fake", true).commit()
             Thread { testBg(a, mode) }.start()
         }
+        a.intent?.getStringExtra("vh.test.save")?.let { mode -> Thread { testSave(a, mode) }.start() }
         val url = a.intent?.getStringExtra("vh.test.install")
         if (url != null) {
             if (INSTALL_PREFIXES.none { url.startsWith(it) }) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
@@ -145,6 +146,71 @@ object TestHooks {
             o.put("states", st.all().joinToString(",") { it.id.last() + ":" + it.state.code })
         }.onFailure { o.put("error", it.toString().take(200)) }
         Metrics.log("test-bg", o)
+    }
+
+    // ---------- P3-4 驗證和存檔：真的 MediaStore、MediaExtractor；測試影片在 debug 版的 assets/vhtest ----------
+    private fun saveId(n: Int) = "c" + n.toString().padStart(31, '0')
+
+    /**
+     * vh.test.save=run：1 正常、2 只有聲音、3 被截斷、4 存到一半、5 已公開但還沒記成完成（4、5 停在那裡，CI 接著強制停止）
+     * after：重開後把 4、5 做完，確認各只有一個檔；最後清掉測試檔
+     */
+    private fun testSave(a: Activity, mode: String) {
+        val o = JSONObject().put("mode", mode)
+        runCatching {
+            val c = a.applicationContext
+            val cr = c.contentResolver
+            val st = DownloadStore.get(c)
+            val shelf = MediaShelf(c)
+            val fin = Downloads.finisher(c, st)
+            val col = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            fun asset(n: String) = c.assets.open("vhtest/$n").use { it.readBytes() }
+            fun sha(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+            /** 「下載」裡看得到的測試檔數（同名的 (1) 也算） */
+            fun count(n: Int) = cr.query(col, arrayOf("_id"), "_display_name LIKE ? AND is_pending=0", arrayOf("vhsavetest$n%"), null)?.use { it.count } ?: -1
+            fun ready(n: Int, d: ByteArray) {
+                st.create(DownloadPolicy.Request(saveId(n), 0, "https://example.com/p", "https://example.com/v.mp4", "vhsavetest$n.mp4", null, "example.com"), "test")
+                st.move(saveId(n), JobState.RUNNING); st.progress(saveId(n), 0, d.size.toLong(), null, null)
+                st.partFile(st.get(saveId(n))!!).apply { parentFile?.mkdirs(); writeBytes(d) }
+                st.move(saveId(n), JobState.VERIFYING)
+            }
+            fun finish(n: Int) = fin.finish(saveId(n), Downloader.Control()).let { "${it.state?.code}:${it.code}" }
+            val video = asset("video.mp4")
+            if (mode == "run") {
+                st.all().forEach { st.cancel(it.id) }
+                ready(1, video); o.put("r1", finish(1))
+                val j = st.get(saveId(1))!!
+                val back = cr.openInputStream(android.net.Uri.parse(j.savedUri))!!.use { it.readBytes() }
+                o.put("same", back.contentEquals(video) && j.sha256 == sha(video)).put("partGone", !st.partFile(j).exists()).put("n1", count(1))
+                ready(2, asset("audio.mp4")); o.put("r2", finish(2)).put("n2", count(2))
+                ready(3, video.copyOf(video.size - 600)); o.put("r3", finish(3)).put("n3", count(3))
+                ready(4, video)
+                shelf.create("vhsavetest4.mp4").let { u -> shelf.open(u).use { it.write(video, 0, 100) }; st.saved(saveId(4), u, null) }
+                ready(5, video)
+                shelf.create("vhsavetest5.mp4").let { u -> shelf.open(u).use { it.write(video) }; st.saved(saveId(5), u, sha(video)); shelf.publish(u) }
+                // 第 1 版資料庫（P3-1b～P3-3）升級後舊資料還在
+                val f = java.io.File(c.cacheDir, "v1.db").apply { delete() }
+                android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(f, null).use { db ->
+                    db.execSQL("CREATE TABLE jobs (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, site TEXT NOT NULL, url TEXT, page_url TEXT, state TEXT NOT NULL, " +
+                        "reason TEXT NOT NULL, bytes INTEGER NOT NULL, total INTEGER, etag TEXT, last_modified TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+                    db.execSQL("INSERT INTO jobs VALUES ('${saveId(9)}','old.mp4','s','https://u','https://p','paused','user_paused',5,9,NULL,NULL,1,2)")
+                    db.version = 1
+                }
+                val t = SqliteJobTable(c, f)
+                val old = t.get(saveId(9))
+                o.put("upgrade", old?.name == "old.mp4" && old.bytes == 5L && old.savedUri == null && run { t.put(old.copy(savedUri = "u", sha256 = "s")); t.get(saveId(9))?.sha256 == "s" })
+            } else {
+                for (n in 4..5) {
+                    o.put("s$n", st.get(saveId(n))?.state?.code ?: "")
+                    st.move(saveId(n), JobState.QUEUED); st.move(saveId(n), JobState.RUNNING); st.move(saveId(n), JobState.VERIFYING)
+                    o.put("r$n", finish(n)).put("n$n", count(n))
+                }
+                st.all().forEach { j -> j.savedUri?.let { shelf.remove(it) }; st.cancel(j.id) }
+                o.put("left", (1..5).sumOf { count(it) })
+            }
+            o.put("ok", true)
+        }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
+        Metrics.log("test-save", o)
     }
 
     private fun listExtensions(ctl: WebExtensionController, at: Long = -1) {
