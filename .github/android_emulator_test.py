@@ -14,6 +14,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B8 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
+L1～L4 下載清單（P3-5a）：真的點畫面上的暫停、繼續、取消（不連網）。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -591,11 +592,45 @@ def save_case():
     ok(L + 'S7 測試檔都清掉了', b.get('ok') is True and b.get('left') == 0, d)
 
 
+def list_case():
+    """P3-5a 下載清單：真的點畫面（假下載，不連網）。工作 1、3、4 很大，2 很小"""
+    L = MODE['label']
+
+    def ui():
+        adb('shell', 'uiautomator', 'dump', '/sdcard/vh-ui.xml', check=False)
+        return adb('shell', 'cat', '/sdcard/vh-ui.xml', check=False)
+
+    def ended(n, state):
+        return bool(wait(lambda: [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == 'end' and x.get('id') == n and x.get('state') == state], 30))
+
+    def texts(x):
+        return '｜'.join(t for t in re.findall(r'text="([^"]+)"', x))[:600]
+    # 模擬器預設畫面很小，清單後面幾列會在畫面外、uiautomator 看不到 → 暫時換成一般手機大小
+    adb('shell', 'wm', 'size', '1080x2400')
+    adb('shell', 'wm', 'density', '400')
+    launch({'vh.test.builtin': 'off', 'vh.test.bg': 'start'})
+    wait(lambda: [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == 'progress'], 60)
+    opened = tap_text('⋮', 30) and tap_text('下載清單…', 30)
+    x = wait(lambda: (lambda u: u if 'VHSECRETNAME1.mp4' in u else None)(ui()), 30) or ''
+    ok(L + 'L1 清單：打得開，看得到下載中和等待中', bool(opened) and '下載中｜' in x and x.count('text="等待中"') == 3, texts(x))
+    ok(L + 'L2 按「暫停」：第 1 個暫停，接著做下一個', tap_text('暫停', 30) and ended('1', 'paused') and ended('2', 'verifying'))
+    shown = wait(lambda: '已暫停｜' in ui(), 20)
+    tapped = tap_text('繼續', 30)
+    x = wait(lambda: (lambda u: u if '下載清單' in u and '已暫停｜' not in u else None)(ui()), 20) or ''
+    ok(L + 'L3 按「繼續」：排回等待', bool(shown) and tapped and 'VHSECRETNAME1.mp4' in x, texts(x))
+    ok(L + 'L4 按「取消」要再確認一次，才真的取消', tap_text('取消', 30) and tap_text('取消下載', 30) and ended('3', 'removed'))
+    adb('shell', 'wm', 'size', 'reset')
+    adb('shell', 'wm', 'density', 'reset')
+    launch({'vh.test.builtin': 'off', 'vh.test.bg': 'off'})
+    wait(lambda: [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == 'off'], 60)
+
+
 def run_cases():
     L = MODE['label']
     jobs_case()
     bg_case()
     save_case()
+    list_case()
     page_case('1 內建版關', 'off', expect_ui=False)
     ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)
