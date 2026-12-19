@@ -30,7 +30,7 @@ object Downloads {
         queue ?: run {
             val app = c.applicationContext
             val store = DownloadStore.get(app)
-            DownloadQueue(store, TestHooks.runner(app) ?: runner(app, store)) { schedule(app, store) }.also {
+            DownloadQueue(store, TestHooks.runner(app) ?: thenFinish(runner(app, store), finisher(app, store))) { schedule(app, store) }.also {
                 it.reconcile(store.cutAtStart, app.getSystemService(JobScheduler::class.java).getPendingJob(JOB_ID) != null)
                 queue = it
             }
@@ -41,6 +41,8 @@ object Downloads {
         val d = Downloader(NetFetcher(NativeBridge.sites(c), GeckoSession.getDefaultUserAgent()), store, { c.noBackupFilesDir.usableSpace })
         return { id, ctl, onProgress -> d.run(id, ctl, onProgress) }
     }
+
+    fun finisher(c: Context, store: DownloadStore) = Finisher(store, MediaShelf(c), { c.noBackupFilesDir.usableSpace }, MediaShelf::probe)
 
     private fun schedule(c: Context, store: DownloadStore): Boolean {
         if (Build.VERSION.SDK_INT < 34) return false

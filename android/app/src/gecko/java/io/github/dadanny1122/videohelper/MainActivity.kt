@@ -54,7 +54,7 @@ class MainActivity : Activity() {
         })
         ctl.list().accept({ list -> list?.forEach { wire(it) }; autoUpdate() }, {})
         TestHooks.afterStart(this, ctl) { wire(it) }    // P2-8：只有 debug 版有作用
-        io.execute { cleanupPending() }     // P2-5c：上次沒寫完的下載
+        io.execute { MediaShelf.ifIdle { cleanupPending() } }     // P2-5c：上次沒寫完的下載
         io.execute {                        // P3-1b：下載工作資料庫；每次程序啟動只恢復一次（還沒接下載按鈕，壞了也不影響現有下載）
             runCatching { Downloads.get(applicationContext) }
                 .onFailure { NativeBridge.note("下載工作資料庫打不開：${it.javaClass.simpleName}") }

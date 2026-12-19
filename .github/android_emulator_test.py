@@ -13,6 +13,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B8 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
+S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -569,10 +570,32 @@ def bg_case():
     wait(lambda: ev('off'), 60)
 
 
+def save_case():
+    """P3-4 驗證和存檔：真的 MediaStore 和 MediaExtractor（不連網）"""
+    L = MODE['label']
+
+    def run(mode):
+        launch({'vh.test.builtin': 'off', 'vh.test.save': mode})
+        r = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-save' and x.get('mode') == mode], 60)
+        return r[-1] if r else {}
+    a = run('run')
+    d = json.dumps(a, ensure_ascii=False)
+    ok(L + 'S1 存檔：內容和 SHA-256 正確、看得到、.part 已刪', a.get('r1') == 'done:' and a.get('same') is True and a.get('partGone') is True and a.get('n1') == 1, d)
+    ok(L + 'S2 只有聲音的檔被擋下，沒有存', a.get('r2') == 'failed:NO_VIDEO' and a.get('n2') == 0, d)
+    ok(L + 'S3 被截斷的檔被擋下，沒有存', a.get('r3') == 'failed:MP4_TRUNCATED' and a.get('n3') == 0, d)
+    ok(L + 'S4 舊版資料庫升級後資料還在', a.get('upgrade') is True, d)
+    b = run('after')
+    d = json.dumps(b, ensure_ascii=False)
+    ok(L + 'S5 存到一半被強制停止：重開後存好，只有一個檔', a.get('ok') and b.get('s4') == 'interrupted' and b.get('r4') == 'done:' and b.get('n4') == 1, d)
+    ok(L + 'S6 已存好但還沒記成完成就被停：重開後不會存兩份', a.get('ok') and b.get('s5') == 'interrupted' and b.get('r5') == 'done:' and b.get('n5') == 1, d)
+    ok(L + 'S7 測試檔都清掉了', b.get('ok') is True and b.get('left') == 0, d)
+
+
 def run_cases():
     L = MODE['label']
     jobs_case()
     bg_case()
+    save_case()
     page_case('1 內建版關', 'off', expect_ui=False)
     ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)

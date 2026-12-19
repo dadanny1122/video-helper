@@ -198,10 +198,16 @@ class DownloaderTest : MockSite() {
 
     // ---------- 空間 ----------
     @Test fun noSpaceBeforeStart() {
-        val f = serve(Files_(video(2 * mb))); add(); free = Downloader.RESERVE + 2 * mb - 1
+        val f = serve(Files_(video(2 * mb))); add(); free = Downloader.RESERVE + 4 * mb - 1             // 下載一份、存檔再一份
         failed(StopReason.NO_SPACE, "LOW_SPACE", run(), keepPart = false); assertEquals(1, f.n)      // 只有探測
         free++; store.move(id, JobState.QUEUED)
         assertEquals(JobState.VERIFYING, run().state)
+    }
+
+    @Test fun unknownSizeRemembersTotalAfterwards() {
+        val d = video(2 * mb)
+        serve(Files_(d, hook = { _, q, r -> if (q.getHeader("Range") == null) MockResponse().setBody(Buffer().write(d)).removeHeader("Content-Length") else r.setHeader("Content-Range", "bytes 0-1023/*") })); add()
+        run(); complete(d); assertEquals(d.size.toLong(), store.get(id)!!.total)
     }
 
     @Test fun spaceRunsOutKeepsPartThenResumes() {
