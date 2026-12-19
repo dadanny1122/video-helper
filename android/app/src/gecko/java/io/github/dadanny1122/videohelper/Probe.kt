@@ -1,5 +1,6 @@
 package io.github.dadanny1122.videohelper
 
+import okhttp3.Call
 import okhttp3.Response
 
 /** Content-Range: bytes 起點-終點/總大小（總大小可能是 *） */
@@ -25,8 +26,8 @@ object Probe {
     /** ranged＝伺服器支援分段（續傳的前提）。total 不知道就是 null */
     data class Info(val total: Long?, val ranged: Boolean, val etag: String?, val lastModified: String?)
 
-    fun run(net: NetFetcher, pageUrl: String, mediaUrl: String): Info =
-        net.open(pageUrl, mediaUrl, range = "bytes=0-${BYTES - 1}", timeoutMs = TIMEOUT_MS).use { r ->
+    fun run(net: NetFetcher, pageUrl: String, mediaUrl: String, onCall: (Call) -> Unit = {}): Info =
+        net.open(pageUrl, mediaUrl, range = "bytes=0-${BYTES - 1}", timeoutMs = TIMEOUT_MS, onCall = onCall).use { r ->
             try { check(r) } catch (e: Exception) { throw NetStop.of(e) }
         }
 
