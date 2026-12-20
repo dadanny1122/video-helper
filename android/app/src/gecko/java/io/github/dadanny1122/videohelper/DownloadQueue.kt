@@ -6,9 +6,9 @@ typealias JobRunner = (id: String, ctl: Downloader.Control, onProgress: (Long, L
 /**
  * 下載排隊（P3-3，docs/mobile/09 §6.4）：一次下載一個，照建立的順序。
  * 整個佇列共用一個系統背景工作：工作開始時 [drain] 一個接一個做完；執行中再加新的，同一個迴圈會接著做，不用重新排程。
- * 不碰 Android API，JUnit 直接測；schedule＝請系統排一個背景工作，排不進去回 false。
+ * 不碰 Android API，JUnit 直接測；schedule＝請系統排一個背景工作，排不進去回 false；pending＝系統那邊的工作還在。
  */
-class DownloadQueue(private val store: DownloadStore, private val runner: JobRunner, private val schedule: () -> Boolean) {
+class DownloadQueue(private val store: DownloadStore, private val runner: JobRunner, private val pending: () -> Boolean, private val schedule: () -> Boolean) {
 
     /** 系統背景工作的一次執行（onStartJob → onStopJob） */
     class Session {
@@ -17,6 +17,7 @@ class DownloadQueue(private val store: DownloadStore, private val runner: JobRun
             private set
         @Volatile var again = false
             private set
+        @Volatile var finished = false
 
         /** again＝系統之後會自己再執行一次 */
         @Synchronized fun stop(again: Boolean) { stopped = true; this.again = again; ctl?.stop(Downloader.Stop.SYSTEM) }
@@ -24,16 +25,20 @@ class DownloadQueue(private val store: DownloadStore, private val runner: JobRun
     }
 
     private var session: Session? = null
+    /** 已經請系統排了、但 [drain] 還沒開始。這時不能再排一次：同編號的會把剛要開始的那個換掉，變成兩次執行搶同一個下載 */
+    private var requested = false
     private var activeId: String? = null
     private var active: Downloader.Control? = null
 
     /**
-     * 程序啟動後做一次，把資料庫跟系統排程對起來。cut＝這次啟動才發現中斷的工作；pending＝系統的背景工作還在。
+     * 程序啟動後做一次，把資料庫跟系統排程對起來。cut＝這次啟動才發現中斷的工作。
      * - 還在（記憶體不足被砍）：系統會再執行，中斷的排回去，自動接著下載
      * - 不在（強制停止、使用者從系統按停止）：排隊中的也不會再跑了，標成「已中斷，可重試」
      */
-    fun reconcile(cut: List<String>, pending: Boolean) {
-        if (pending) cut.forEach { store.move(it, JobState.QUEUED) }
+    fun reconcile(cut: List<String>) {
+        val there = pending()
+        synchronized(this) { requested = there }
+        if (there) cut.forEach { store.move(it, JobState.QUEUED) }
         else store.all().filter { it.state == JobState.QUEUED }.forEach { store.move(it.id, JobState.INTERRUPTED, StopReason.PROCESS_DIED) }
     }
 
@@ -44,7 +49,8 @@ class DownloadQueue(private val store: DownloadStore, private val runner: JobRun
         return false
     }
 
-    @Synchronized private fun kick(): Boolean = session?.stopped == false || schedule()
+    @Synchronized private fun kick(): Boolean =
+        session?.stopped == false || (requested && pending()) || schedule().also { requested = it }
 
     /** 繼續或重試；不能重試的回 false */
     fun resume(id: String): Boolean = store.move(id, JobState.QUEUED) != null && start(id)
@@ -60,13 +66,13 @@ class DownloadQueue(private val store: DownloadStore, private val runner: JobRun
     /** 在背景執行緒跑：佇列空了或被系統叫停才回來 */
     fun drain(s: Session, onProgress: (id: String, bytes: Long, total: Long?, waiting: Int) -> Unit, onEnd: (String, Downloader.Result?) -> Unit) {
         val broken = HashSet<String>()           // 跑不起來的不要一直重試
-        synchronized(this) { session = s }
+        synchronized(this) { session = s; requested = false }
         while (true) {
             val ctl = Downloader.Control()
             val id = synchronized(this) {
                 val n = if (s.stopped) null else waiting().firstOrNull { it !in broken }
                 // 「沒有下一個」和「結束」要在同一把鎖裡，免得剛好這時加進來的工作沒人做
-                if (n == null) { if (session === s) session = null; return }
+                if (n == null) { session = null; requested = s.stopped && s.again; return }
                 activeId = n; active = ctl
                 n
             }

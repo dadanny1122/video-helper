@@ -30,8 +30,9 @@ object Downloads {
         queue ?: run {
             val app = c.applicationContext
             val store = DownloadStore.get(app)
-            DownloadQueue(store, TestHooks.runner(app) ?: thenFinish(runner(app, store), finisher(app, store))) { schedule(app, store) }.also {
-                it.reconcile(store.cutAtStart, app.getSystemService(JobScheduler::class.java).getPendingJob(JOB_ID) != null)
+            DownloadQueue(store, TestHooks.runner(app) ?: thenFinish(runner(app, store), finisher(app, store)),
+                pending = { app.getSystemService(JobScheduler::class.java).getPendingJob(JOB_ID) != null }) { schedule(app, store) }.also {
+                it.reconcile(store.cutAtStart)
                 queue = it
             }
         }
@@ -62,13 +63,18 @@ class TransferJobService : JobService() {
         private const val NOTE_ID = 4001
         private val io = Executors.newSingleThreadExecutor()       // 新的一次要等舊的收尾完才開始，不會同時跑兩個
         private fun log(text: String) = NativeBridge.log.add("", "download.background", null, text)
-    }
 
-    private var session: DownloadQueue.Session? = null
+        // 只在主執行緒用。系統可能換一個 Service 物件來執行，所以放在共用的地方
+        private var session: DownloadQueue.Session? = null
+        private var replaced = 0
+    }
 
     override fun onStartJob(p: JobParameters): Boolean {
         val s = DownloadQueue.Session()
+        // 同編號的工作被換掉時，新的可能比舊的「停止」通知還早到：先停舊的，那個通知之後來了不要停到新的
+        session?.let { old -> if (!old.stopped && !old.finished) { old.stop(again = true); replaced++ } }
         session = s
+        Metrics.log("bg-start", org.json.JSONObject().put("replaced", replaced))
         note(p, build("準備中", null, 0, null))                     // 開始後幾秒內一定要有通知，不然系統會停掉工作
         io.execute {
             var last = 0L
@@ -80,6 +86,7 @@ class TransferJobService : JobService() {
                     log("結束：${r?.state?.code ?: "removed"} ${r?.reason?.code.orEmpty()} ${r?.code.orEmpty()}".trim())
                 })
             }.onFailure { log("背景下載出錯：${it.javaClass.simpleName}") }
+            s.finished = true
             if (!s.stopped) jobFinished(p, false)
         }
         return true
@@ -88,8 +95,11 @@ class TransferJobService : JobService() {
     /** 系統叫停（沒網路、太久、太熱…）。使用者從系統按「停止」或強制停止時，程序直接被砍，不會走到這裡（10 §3.4） */
     override fun onStopJob(p: JobParameters): Boolean {
         val why = if (Build.VERSION.SDK_INT >= 31) p.stopReason else 0
-        val again = why != JobParameters.STOP_REASON_CANCELLED_BY_APP && why != JobParameters.STOP_REASON_USER
-        session?.stop(again)
+        // App 自己從不取消背景工作，所以「被 App 取消」只會是被新的一次換掉：下載排回去給新的接著做
+        val swapped = why == JobParameters.STOP_REASON_CANCELLED_BY_APP
+        if (swapped && replaced > 0) { replaced--; return false }
+        val again = !swapped && why != JobParameters.STOP_REASON_USER
+        session?.stop(again || swapped)
         log("系統停止：原因 $why${if (again) "，之後自動繼續" else ""}")
         Metrics.log("bg-stop", org.json.JSONObject().put("reason", why).put("again", again))
         return again

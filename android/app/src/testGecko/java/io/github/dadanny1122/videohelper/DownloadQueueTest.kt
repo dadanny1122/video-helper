@@ -26,6 +26,7 @@ class DownloadQueueTest {
     private val store = DownloadStore(MemTable(), dir)
     private var scheduled = 0
     private var allow = true
+    private var pending = true
     private val ran = ArrayList<String>()
     private var during: (String, Downloader.Control) -> Unit = { _, _ -> }       // 每個工作執行中要做的事
 
@@ -44,7 +45,7 @@ class DownloadQueueTest {
             if (r.state == null) store.cancel(id) else store.move(id, r.state, r.reason)
             r
         }
-    }) { scheduled++; allow }
+    }, { pending }) { scheduled++; allow }
 
     private fun id(n: Int) = n.toString().padStart(32, '0')
     private fun add(vararg n: Int) = n.forEach { store.create(DownloadPolicy.Request(id(it), 1, "https://p/", "https://u/", "n", 9, "h"), "s")!! }
@@ -101,7 +102,14 @@ class DownloadQueueTest {
     @Test fun stoppedBeforeItBegins() {
         add(1); drain(DownloadQueue.Session().apply { stop(true) })
         assertTrue(ran.isEmpty()); assertEquals(JobState.QUEUED, state(1))
-        assertTrue(q.start(id(1))); assertEquals(1, scheduled)
+        assertTrue(q.start(id(1))); assertEquals(0, scheduled)                 // 系統會自己再執行，不用重排
+        pending = false; assertTrue(q.start(id(1))); assertEquals(1, scheduled)   // 系統那邊沒有了才重排
+    }
+
+    /** PR #64 的 B3：連續加好幾個時，第一次還沒開始就又排了一次，把剛要開始的換掉 */
+    @Test fun addedBeforeDrainStartsSchedulesOnlyOnce() {
+        add(1, 2, 3); (1..3).forEach { assertTrue(q.start(id(it))) }
+        assertEquals(1, scheduled); drain(); assertEquals(listOf("1", "2", "3"), ran)
     }
 
     @Test fun pauseAndCancelActiveOrWaiting() {
@@ -115,19 +123,19 @@ class DownloadQueueTest {
 
     @Test fun reconcileWhenSystemJobStillThere() {
         add(1, 2); store.move(id(1), JobState.RUNNING); store.recover()
-        q.reconcile(store.cutAtStart, pending = true)
+        pending = true; q.reconcile(store.cutAtStart)
         assertEquals(JobState.QUEUED, state(1)); assertEquals(JobState.QUEUED, state(2))
     }
 
     @Test fun reconcileAfterForceStop() {
         add(1, 2, 3); store.move(id(1), JobState.RUNNING); q.pause(id(3)); store.recover()
-        q.reconcile(store.cutAtStart, pending = false)
+        pending = false; q.reconcile(store.cutAtStart)
         assertEquals(JobState.INTERRUPTED, state(1)); assertEquals(JobState.INTERRUPTED, state(2)); assertEquals(JobState.PAUSED, state(3))
     }
 
     @Test fun oldInterruptedNotRestartedByItself() {
         add(1); store.move(id(1), JobState.INTERRUPTED, StopReason.PROCESS_DIED); store.recover()
-        q.reconcile(store.cutAtStart, pending = true); add(2); drain()
+        pending = true; q.reconcile(store.cutAtStart); add(2); drain()
         assertEquals(listOf("2"), ran)
     }
 

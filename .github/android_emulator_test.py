@@ -12,7 +12,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
-B1～B8 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
+B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
 L1～L4 下載清單（P3-5a）：真的點畫面上的暫停、繼續、取消（不連網）。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
@@ -540,6 +540,8 @@ def bg_case():
     launch({'vh.test.builtin': 'off', 'vh.test.bg': 'start'})
     a = wait(lambda: ev('start'), 60) or [{}]
     ok(L + 'B1 背景下載：系統接受排程、開始下載', a[-1].get('scheduled') is True and bool(grows('1', 2)), json.dumps(a[-1], ensure_ascii=False))
+    n = len([x for x in metrics() if x.get('kind') == 'bg-start'])
+    ok(L + 'B9 連續加 4 個，系統背景工作只開始一次', n == 1, f'開始 {n} 次')
     adb('shell', 'input', 'keyevent', 'HOME')
     adb('shell', 'input', 'keyevent', 'SLEEP')
     ok(L + 'B2 回到桌面、關螢幕後繼續下載', bool(grows('1', 10)), f"進度 {last('1')}")
@@ -613,7 +615,7 @@ def list_case():
     opened = tap_text('⋮', 30) and tap_text('下載清單…', 30)
     x = wait(lambda: (lambda u: u if 'VHSECRETNAME1.mp4' in u else None)(ui()), 30) or ''
     ok(L + 'L1 清單：打得開，看得到下載中和等待中', bool(opened) and '下載中｜' in x and x.count('text="等待中"') == 3, texts(x))
-    ok(L + 'L2 按「暫停」：第 1 個暫停，接著做下一個', tap_text('暫停', 30) and ended('1', 'paused') and ended('2', 'verifying'))
+    ok(L + 'L2 按「暫停」：第 1 個暫停，接著做下一個', tap_text('暫停', 30) and ended('1', 'paused') and ended('2', 'done'))
     shown = wait(lambda: '已暫停｜' in ui(), 20)
     tapped = tap_text('繼續', 30)
     x = wait(lambda: (lambda u: u if '下載清單' in u and '已暫停｜' not in u else None)(ui()), 20) or ''
