@@ -271,7 +271,7 @@ async function dlRequest(m, sender) {
   if (sender.frameId !== 0 || !Number.isInteger(sid) || sid < 1 || typeof m.url !== 'string' || m.url.length > 2048) return reject('dl', m, sender);
   const why = dlPolicy(m.url, sender.url);
   if (why) return reply({ tab, sid }, dlText(why));
-  if ([...dls.values()].filter(x => x.tab === tab).length >= DL.perTab) return reply({ tab, sid }, '這個分頁的下載太多了');
+  if ([...dls.values()].filter(x => x.tab === tab && x.state !== 'native').length >= DL.perTab) return reply({ tab, sid }, '這個分頁的下載太多了');
   const id = randHex(16);
   const d = { id, tab, sid, url: m.url, cur: m.url, pageUrl: stripHash(sender.url), state: 'ask', redirects: 0 };
   dls.set(id, d);
@@ -471,12 +471,15 @@ async function onPort(m) {
                                                xhr: stats.xhr, dl: stats.dl, dup: stats.dup, wr: stats.wr }) });
     } else if (m.type === 'download.decision') {
       await dlDecision(m);
+    } else if (m.type === 'download.native') {                 // P3-5b：App 自己在背景下載，網頁不用動，只等進度和結果
+      const d = dls.get(String(m.id));
+      if (d && d.state === 'ask') { clearTimeout(d.timer); d.state = 'native'; }
     } else if (m.type === 'download.progress') {
       const d = dls.get(String(m.id));
       if (d) dlToTab(d, { t: 'dl.progress', loaded: Number(m.bytes) || 0, total: Number(m.total) > 0 ? Number(m.total) : 0 });
     } else if (m.type === 'download.done') {
       const d = dls.get(String(m.id));
-      if (d) dlFinish(d.id, !!m.ok, m.ok ? '' : dlText(String(m.why || 'SAVE_FAILED')));
+      if (d) dlFinish(d.id, !!m.ok, m.ok ? '' : (typeof m.text === 'string' && m.text ? m.text.slice(0, 80) : dlText(String(m.why || 'SAVE_FAILED'))));
     } else if (m.type === 'menu.invoke') {
       const e = menus.get(m.tabId);
       if (e && Number.isInteger(m.i) && m.i >= 0 && m.i < e.names.length) {

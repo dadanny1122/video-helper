@@ -55,13 +55,18 @@ class DownloadQueue(private val store: DownloadStore, private val runner: JobRun
     /** 繼續或重試；不能重試的回 false */
     fun resume(id: String): Boolean = store.move(id, JobState.QUEUED) != null && start(id)
 
+    /** 回 true＝當場就處理完（沒有在下載）；正在下載的要等它停下來，結果走 drain 的 onEnd */
     @Synchronized
-    fun pause(id: String) {
-        if (id == activeId) active?.stop(Downloader.Stop.PAUSE) else store.move(id, JobState.PAUSED, StopReason.USER_PAUSED)
+    fun pause(id: String): Boolean {
+        if (id == activeId) { active?.stop(Downloader.Stop.PAUSE); return false }
+        return store.move(id, JobState.PAUSED, StopReason.USER_PAUSED) != null
     }
 
     @Synchronized
-    fun cancel(id: String) { if (id == activeId) active?.stop(Downloader.Stop.CANCEL) else store.cancel(id) }
+    fun cancel(id: String): Boolean {
+        if (id == activeId) { active?.stop(Downloader.Stop.CANCEL); return false }
+        return store.cancel(id)
+    }
 
     /** 在背景執行緒跑：佇列空了或被系統叫停才回來 */
     fun drain(s: Session, onProgress: (id: String, bytes: Long, total: Long?, waiting: Int) -> Unit, onEnd: (String, Downloader.Result?) -> Unit) {
@@ -101,4 +106,14 @@ object TransferText {
         if (waiting > 0) "還有 $waiting 部排隊" else null,
     ).joinToString("｜")
     private fun mb(n: Long) = n / 1_048_576
+
+    /** 網頁上的下載面板要顯示的結果（完成就不用字） */
+    fun page(r: Downloader.Result?): String = when {
+        r == null -> "下載沒有開始，請到「下載清單」看看"
+        r.state == null -> "已取消"
+        r.state == JobState.DONE -> ""
+        r.state == JobState.PAUSED -> "已暫停，可以到「下載清單」繼續"
+        r.state == JobState.FAILED -> "${DownloadRow.why(r.reason)}（可以到「下載清單」處理）"
+        else -> "已中斷，可以到「下載清單」繼續"
+    }
 }

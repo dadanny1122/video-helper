@@ -162,7 +162,8 @@ const GM_xmlhttpRequest = __vhSend ? (o => {
 }) : undefined;
 // 存檔：交給 App（每次都跳原生確認畫面，P2-5d、docs/mobile/03 §4.4）。網頁給的 headers 不用（Referer 由瀏覽器自己送）
 // 沒有通道就不提供，腳本會改用自己的備用方法（下載連結）
-let __vhDlSeq = 0;
+// 從亂數開始：背景下載可能在換頁之後才完成，編號重複的話會被當成新頁面的下載（P3-5b）
+let __vhDlSeq = Math.floor(Math.random() * 2 ** 40);
 const __vhDl = new Map();
 function __vhDlMsg(msg) {
   const o = __vhDl.get(msg.id);

@@ -44,6 +44,10 @@ object TestHooks {
             if (mode == "start") a.getSharedPreferences(BG, Context.MODE_PRIVATE).edit().putBoolean("fake", true).commit()
             Thread { testBg(a, mode) }.start()
         }
+        if (a.intent?.getStringExtra("vh.test.btn") != null) {
+            a.getSharedPreferences(BG, Context.MODE_PRIVATE).edit().putBoolean("fake", true).commit()
+            Thread { testButton(a) }.start()
+        }
         a.intent?.getStringExtra("vh.test.save")?.let { mode -> Thread { testSave(a, mode) }.start() }
         val url = a.intent?.getStringExtra("vh.test.install")
         if (url != null) {
@@ -211,6 +215,34 @@ object TestHooks {
             o.put("ok", true)
         }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
         Metrics.log("test-save", o)
+    }
+
+    /** P3-5b：在確認畫面按了「下載」之後走哪條路（假下載，不連網） */
+    private fun testButton(a: Activity) {
+        val o = JSONObject()
+        runCatching {
+            Thread.sleep(2000)
+            val st = DownloadStore.get(a)
+            st.all().forEach { st.cancel(it.id) }
+            fun id(n: Int) = "d" + n.toString().padStart(31, '0')
+            /** 回 new（進了佇列而且開始）、old（登記給 GeckoView 下載）或 none */
+            fun press(n: Int): String {
+                val q = DownloadPolicy.Request(id(n), 0, "https://example.com/p", "https://example.com/v$n.mp4", "n$n.mp4", 4000L * CHUNK, "example.com")
+                NativeBridge.confirmed(a, q, "test")
+                repeat(50) {
+                    if (NativeBridge.gate(a).match(q.url)?.id == q.id) return "old"
+                    if (st.get(q.id)?.state.let { it == JobState.RUNNING || it == JobState.QUEUED }) return "new"
+                    Thread.sleep(100)
+                }
+                return "none"
+            }
+            o.put("default", press(1))
+            Downloads.setOld(a, true); o.put("setting", press(2)).put("settingJob", st.get(id(2)) != null); Downloads.setOld(a, false)
+            Downloads.useOldOnce("other"); o.put("otherSite", press(3))
+            Downloads.useOldOnce("test"); o.put("once", press(4)).put("after", press(5))
+            (1..5).forEach { Downloads.cancel(a, id(it)) }
+        }.onFailure { o.put("error", it.toString().take(200)) }
+        Metrics.log("test-btn", o)
     }
 
     private fun listExtensions(ctl: WebExtensionController, at: Long = -1) {

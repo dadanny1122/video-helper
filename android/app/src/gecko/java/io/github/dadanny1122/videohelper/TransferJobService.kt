@@ -19,11 +19,49 @@ import java.util.concurrent.Executors
 
 /**
  * 背景下載的進入點（P3-3）。Android 14 以上用「使用者發起的資料傳輸」（UIDT）；10～13 不支援，維持方案 C 前景下載（09 D3）。
- * 還沒接 ⬇ 按鈕（P3-5）。排程時 App 要在畫面上，不然系統會拒絕。
+ * 內建版的 ⬇ 按鈕從 P3-5b 起走這裡。排程時 App 要在畫面上，不然系統會拒絕。
  */
 object Downloads {
     const val JOB_ID = 4000
+    /** 使用者選擇一律用舊方式（⋮ → 進階） */
+    const val PREF_OLD = "dl_old"
+    private const val PREF_ASKED = "dl_note_asked"
+    private const val ONCE_MS = 10 * 60_000L
     @Volatile private var queue: DownloadQueue? = null
+    /** 清單按了「改用舊方式」：這個網站下一次下載走舊方式，10 分鐘內有效、只用一次 */
+    @Volatile private var oldOnce: Pair<String, Long>? = null
+
+    private fun prefs(c: Context) = c.getSharedPreferences("vh", Context.MODE_PRIVATE)
+    fun alwaysOld(c: Context) = Build.VERSION.SDK_INT < 34 || prefs(c).getBoolean(PREF_OLD, false)
+    fun setOld(c: Context, on: Boolean) = prefs(c).edit().putBoolean(PREF_OLD, on).apply()
+    fun useOldOnce(site: String) { oldOnce = site to System.currentTimeMillis() }
+
+    /** 這次下載要不要走新方式；take＝真的要開始了（用掉「下一次走舊方式」） */
+    fun background(c: Context, site: String, take: Boolean): Boolean {
+        if (alwaysOld(c)) return false
+        val once = oldOnce?.let { it.first == site && System.currentTimeMillis() - it.second < ONCE_MS } == true
+        if (once && take) oldOnce = null
+        return !once
+    }
+
+    /** 使用者已經按了「下載」→ 加進佇列並開始；沒辦法開始回 false（可能已經在清單裡，標成已中斷） */
+    fun add(c: Context, q: DownloadPolicy.Request, site: String): Boolean {
+        val d = get(c)
+        return DownloadStore.get(c).create(q, site) != null && d.start(q.id)
+    }
+
+    fun pause(c: Context, id: String) { if (get(c).pause(id)) NativeBridge.finished(id, Downloader.Result(JobState.PAUSED, StopReason.USER_PAUSED)) }
+    fun cancel(c: Context, id: String) { if (get(c).cancel(id)) NativeBridge.finished(id, Downloader.Result(null)) }
+
+    /** 第一次背景下載時問一次通知權限；不給也能下載，進度看清單 */
+    fun askNotification(a: android.app.Activity) {
+        if (Build.VERSION.SDK_INT < 33 || prefs(a).getBoolean(PREF_ASKED, false)) return
+        val p = android.Manifest.permission.POST_NOTIFICATIONS
+        if (a.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        prefs(a).edit().putBoolean(PREF_ASKED, true).apply()
+        a.requestPermissions(arrayOf(p), 34)
+    }
+
 
     /** 整個程序共用一個；第一次會讀資料庫並跟系統排程核對，不要在主執行緒呼叫 */
     fun get(c: Context): DownloadQueue = queue ?: synchronized(this) {
@@ -81,8 +119,10 @@ class TransferJobService : JobService() {
             runCatching {
                 Downloads.get(this).drain(s, onProgress = { id, bytes, total, waiting ->
                     val t = System.currentTimeMillis()
-                    if (!s.stopped && t - last >= 1000) { last = t; note(p, build(TransferText.line(bytes, total, waiting), id, bytes, total)) }
-                }, onEnd = { _, r ->
+                    if (!s.stopped && t - last >= 1000) { last = t; note(p, build(TransferText.line(bytes, total, waiting), id, bytes, total)); NativeBridge.progress(id, bytes, total ?: -1) }
+                }, onEnd = { id, r ->
+                    // 系統叫停、之後會自己繼續的不算結束
+                    if (!(r?.reason == StopReason.SYSTEM_STOPPED && s.again)) NativeBridge.finished(id, r)
                     log("結束：${r?.state?.code ?: "removed"} ${r?.reason?.code.orEmpty()} ${r?.code.orEmpty()}".trim())
                 })
             }.onFailure { log("背景下載出錯：${it.javaClass.simpleName}") }
@@ -146,8 +186,8 @@ class TransferActionReceiver : BroadcastReceiver() {
         Thread {
             runCatching {
                 when (i.action) {
-                    PAUSE -> Downloads.get(c).pause(id)
-                    CANCEL -> Downloads.get(c).cancel(id)
+                    PAUSE -> Downloads.pause(c, id)
+                    CANCEL -> Downloads.cancel(c, id)
                 }
             }
             done.finish()
