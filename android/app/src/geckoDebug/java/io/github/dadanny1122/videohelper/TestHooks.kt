@@ -117,7 +117,7 @@ object TestHooks {
                 Thread.sleep(300)
             }
             val r = when (ctl.stop) {
-                null -> Downloader.Result(JobState.VERIFYING)
+                null -> { st.move(id, JobState.VERIFYING); Downloader.Result(JobState.DONE) }
                 Downloader.Stop.PAUSE -> Downloader.Result(JobState.PAUSED, StopReason.USER_PAUSED)
                 Downloader.Stop.SYSTEM -> Downloader.Result(JobState.INTERRUPTED, StopReason.SYSTEM_STOPPED)
                 Downloader.Stop.CANCEL -> Downloader.Result(null)

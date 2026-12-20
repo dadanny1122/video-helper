@@ -362,6 +362,7 @@ class MainActivity : Activity() {
             menu.add("分頁（${tabs.size}）…").setOnMenuItemClickListener { pickTab(); true }
             menu.add("關閉這個分頁").setOnMenuItemClickListener { current?.let { closeTab(it) }; true }
             menu.add("Video Helper 內建版（測試中）：${if (vhOn()) "開" else "關"}").setOnMenuItemClickListener { toggleVh(); true }
+            menu.add("下載清單…").setOnMenuItemClickListener { DownloadsScreen(this@MainActivity) { u -> current?.loadUri(u) }.show(); true }
             menu.add("腳本選單…").setOnMenuItemClickListener { scriptMenu(); true }
             menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
             // 測試、除錯用的放到「進階」裡（P2-7：一般使用不會看到）

@@ -120,15 +120,16 @@ class DownloadStoreTest {
     }
 
     @Test fun sevenDayCleanup() {
-        (1..3).forEach(::add)
+        (1..5).forEach(::add)
+        store.move(id(4), JobState.PAUSED, StopReason.USER_PAUSED)
         store.move(id(1), JobState.FAILED, StopReason.NETWORK)
         store.move(id(2), JobState.RUNNING); store.move(id(2), JobState.INTERRUPTED, StopReason.SYSTEM_STOPPED)
         store.move(id(3), JobState.RUNNING); store.move(id(3), JobState.VERIFYING); store.move(id(3), JobState.DONE)
         val f1 = part(1, 1); val f2 = part(2, 1)
         t += JobRules.KEEP_MS; store.recover()
-        assertEquals(3, store.all().size); assertTrue(f1.exists() && f2.exists())      // 剛好 7 天：還在
+        assertEquals(5, store.all().size); assertTrue(f1.exists() && f2.exists())      // 剛好 7 天：還在
         t += 1; store.recover()
-        assertEquals(listOf(id(3)), store.all().map { it.id })                         // 超過：失敗、中斷清掉，完成的留著
+        assertEquals(listOf(id(5)), store.all().map { it.id })                         // 超過：停下來的、完成的清掉；還在排隊的留著
         assertFalse(f1.exists() || f2.exists())
     }
 

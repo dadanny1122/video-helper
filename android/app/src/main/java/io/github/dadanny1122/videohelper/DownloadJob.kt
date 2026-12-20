@@ -61,7 +61,7 @@ data class DownloadJob(
 }
 
 object JobRules {
-    const val KEEP_MS = 7 * 24 * 3600_000L            // 失敗、中斷最多保留 7 天
+    const val KEEP_MS = 7 * 24 * 3600_000L            // 停下來的和完成的，紀錄保留 7 天
     private val ID = Regex("[0-9a-f]{32}")
     fun idOk(id: String) = ID.matches(id)
 
@@ -92,6 +92,8 @@ object JobRules {
         if (job.state != JobState.RUNNING && job.state != JobState.VERIFYING) null
         else move(job, JobState.INTERRUPTED, StopReason.PROCESS_DIED, now)?.copy(bytes = partSize)
 
+    /** 暫停、完成也算（使用者決定，2026-12-20）；清掉完成的紀錄不會動到已存好的影片 */
+    private val ENDED = setOf(JobState.FAILED, JobState.INTERRUPTED, JobState.PAUSED, JobState.DONE)
     fun expired(job: DownloadJob, now: Long): Boolean =
-        (job.state == JobState.FAILED || job.state == JobState.INTERRUPTED) && now - job.updatedAt > KEEP_MS
+        job.state in ENDED && now - job.updatedAt > KEEP_MS
 }
