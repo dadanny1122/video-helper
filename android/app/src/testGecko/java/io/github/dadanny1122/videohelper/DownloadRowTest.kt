@@ -28,6 +28,7 @@ class DownloadRowTest {
             assertEquals(r.code, r.retry && r != StopReason.URL_EXPIRED, Act.RETRY in acts)
             assertEquals(r.code, r == StopReason.URL_EXPIRED, Act.PAGE in acts)
             assertTrue(r.code, Act.REMOVE in acts)
+            assertEquals(r.code, r == StopReason.NETWORK || r == StopReason.SERVER_REFUSED, Act.OLD in acts)      // 被安全檢查擋下的不能改走舊方式
         }
         assertEquals(listOf(Act.REMOVE), row(JobState.FAILED, StopReason.BLOCKED).actions)
     }

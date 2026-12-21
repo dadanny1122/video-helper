@@ -86,11 +86,19 @@ class DownloadsScreen(private val a: Activity, private val openPage: (String) ->
     private fun act(r: DownloadRow, act: DownloadRow.Act) {
         val id = r.id
         when (act) {
-            DownloadRow.Act.PAUSE -> work { Downloads.get(a).pause(id) }
+            DownloadRow.Act.PAUSE -> work { Downloads.pause(a, id) }
             DownloadRow.Act.RESUME, DownloadRow.Act.RETRY -> work { if (!Downloads.get(a).resume(id)) toast("現在不能開始，請再試一次") }
             DownloadRow.Act.CANCEL -> AlertDialog.Builder(a).setMessage("取消後會刪掉已經下載的部分：\n${r.name}")
-                .setPositiveButton("取消下載") { _, _ -> work { Downloads.get(a).cancel(id) } }.setNegativeButton("不要", null).show()
-            DownloadRow.Act.REMOVE -> work { Downloads.get(a).cancel(id) }
+                .setPositiveButton("取消下載") { _, _ -> work { Downloads.cancel(a, id) } }.setNegativeButton("不要", null).show()
+            DownloadRow.Act.REMOVE -> work { Downloads.cancel(a, id) }
+            // 舊方式要由網頁發動 → 回到那一頁，請使用者再按一次 ⬇
+            DownloadRow.Act.OLD -> work { st ->
+                val j = st.get(id) ?: return@work
+                val page = j.pageUrl ?: return@work
+                Downloads.useOldOnce(j.site); Downloads.cancel(a, id)
+                toast("請在這一頁再按一次 ⬇。這次用舊方式，下載時要把 App 留在畫面上")
+                a.runOnUiThread { dialog?.dismiss(); openPage(page) }
+            }
             DownloadRow.Act.PAGE -> work { st -> st.get(id)?.pageUrl?.let { u -> a.runOnUiThread { dialog?.dismiss(); openPage(u) } } }
             DownloadRow.Act.OPEN -> work { st -> open(st.get(id)?.savedUri) }
         }

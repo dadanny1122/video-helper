@@ -373,7 +373,8 @@ class MainActivity : Activity() {
 
     /** 進階／除錯（P2-7）：測試頁、驗證工具、原生紀錄 */
     private fun advanced() {
-        val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）", "V-C 隔離測試頁", "P2 驗證：開始（約 3 分鐘）", "P2 驗證結果")
+        val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）", "V-C 隔離測試頁", "P2 驗證：開始（約 3 分鐘）", "P2 驗證結果",
+            "下載方式：" + (if (android.os.Build.VERSION.SDK_INT < 34) "舊方式（背景下載要 Android 14 以上）" else if (Downloads.alwaysOld(this)) "舊方式（點一下改成背景下載）" else "背景下載（點一下改成舊方式）"))
         AlertDialog.Builder(this).setTitle("進階").setItems(items) { _, i ->
             when (i) {
                 0 -> showLog()
@@ -383,6 +384,11 @@ class MainActivity : Activity() {
                     runOnUiThread { Spike.show(this, io, ::toast) }
                 }
                 4 -> Spike.show(this, io, ::toast)
+                5 -> if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    val old = !Downloads.alwaysOld(this)
+                    Downloads.setOld(this, old)
+                    toast(if (old) "改成舊方式：下載時要把 App 留在畫面上" else "改成背景下載：可以關螢幕")
+                }
             }
         }.setNegativeButton("關閉", null).show()
     }

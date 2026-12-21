@@ -82,7 +82,7 @@ const dlMsgs = (tab, t) => T.tabMsgs.filter(x => x.tab === tab && x.m.t === t);
   const ch = page2.__videoHelperHs(() => {}, 'c'.repeat(64));
   await tick();
   sent2.length = 0;
-  for (const t of ['dl.go', 'menu.invoke', 'xhr.done', 'dl.done', 'hs', 'diag?', 'download.request']) ch(JSON.stringify({ t, url: 'https://ev.phncdn.com/x.mp4' }));
+  for (const t of ['dl.go', 'menu.invoke', 'xhr.done', 'dl.done', 'hs', 'diag?', 'download.request', 'download.native', 'download.done']) ch(JSON.stringify({ t, url: 'https://ev.phncdn.com/x.mp4' }));
   ch({ t: 'dl' }); ch('x'.repeat(300001)); ch('{bad json');
   await tick();
   ok(sent2.length === 0, `A5 網頁世界送 background／App 專用的類型、非文字、超大、壞 JSON → 全部丟掉（送出 ${sent2.length} 則）`);
@@ -148,6 +148,28 @@ const dlMsgs = (tab, t) => T.tabMsgs.filter(x => x.tab === tab && x.m.t === t);
   ok(last && last.cancel === true, 'E3 同網站轉址超過 5 次 → 取消');
   for (const ip of ['10.0.0.1', '127.0.0.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '100.64.1.1'])
     ok(!T.ipIsPublic(ip), `E4 伺服器 IP ${ip} 算內網／保留位址`);
+
+  // ===== F. P3-5b App 自己在背景下載 =====
+  T.tabUrl[20] = PH; T.native.length = 0; T.tabMsgs.length = 0; T.hdr.clear(); T.upd.clear();
+  await T.onContent({ t: 'dl', id: 1, url: 'https://ev.phncdn.com/v/bg.mp4', name: 'bg' }, S(20));
+  const idF = T.native[0].id;
+  await T.onPortMsg({ type: 'download.native', id: idF });
+  ok(T.tabMsgs.every(x => x.m.t !== 'dl.go') && T.hdr.size === 0 && T.upd.size === 0, 'F1 走背景下載 → 網頁不會被叫去點連結，也不會補標頭');
+  await T.onPortMsg({ type: 'download.decision', id: idF, ok: true });
+  ok(T.tabMsgs.every(x => x.m.t !== 'dl.go') && T.hdr.size === 0, 'F2 已經走背景下載，再送「按了下載」→ 不會又用舊方式下載一次');
+  await T.onPortMsg({ type: 'download.progress', id: idF, bytes: 5, total: 10 });
+  ok(dlMsgs(20, 'dl.progress').length === 1, 'F3 進度照樣送回發出請求的分頁');
+  for (let i = 0; i < 4; i++) { T.native.length = 0; await T.onContent({ t: 'dl', id: 50 + i, url: 'https://ev.phncdn.com/v/q' + i + '.mp4', name: 'n' }, S(20)); if (T.native[0]) await T.onPortMsg({ type: 'download.native', id: T.native[0].id }); }
+  ok(dlMsgs(20, 'dl.done').length === 0, 'F4 背景下載排隊中的不佔「同一分頁 3 個」的額度');
+  await T.onPortMsg({ type: 'download.done', id: idF, ok: false, why: 'X', text: '已暫停，可以到「下載清單」繼續' });
+  const fd = dlMsgs(20, 'dl.done');
+  ok(fd.length === 1 && fd[0].m.id === 1 && fd[0].m.ok === false && /已暫停/.test(fd[0].m.error), 'F5 結果和文字送回那一個下載');
+  T.native.length = 0; T.tabMsgs.length = 0;
+  T.removed(20);
+  ok([...T.dls.values()].every(d => d.tab !== 20) && T.tabMsgs.length === 0, 'F6 分頁關掉 → 擴充不再追蹤（App 繼續下載）');
+  const before = T.dls.size;
+  await T.onPortMsg({ type: 'download.native', id: 'f'.repeat(32) });
+  ok(T.dls.size === before && T.tabMsgs.length === 0, 'F7 不存在的 id → 什麼都不做');
 
   console.log(`\n${n - fails}/${n} 通過`);
   process.exit(fails ? 1 : 0);

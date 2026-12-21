@@ -15,6 +15,8 @@ object DownloadConfirm {
     /** P2 收尾 F2：螢幕關掉或切走時下載會中斷（P2-10 實機：YouPorn、YouJizz 第一次都這樣失敗）；背景下載是 P3 */
     const val KEEP_NOTE = "下載完成前請把 App 留在畫面上（下載時螢幕會保持亮著）；切到別的 App 或關掉螢幕可能會中斷"
 
+    const val BACKGROUND_NOTE = "會在背景下載，可以關螢幕或切到別的 App。進度看 ⋮ →「下載清單…」"
+
     @Volatile var busy = false
         private set
 

@@ -114,8 +114,8 @@ class DownloadQueueTest {
 
     @Test fun pauseAndCancelActiveOrWaiting() {
         add(1, 2, 3, 4)
-        q.pause(id(2)); q.cancel(id(3))
-        during = { i, _ -> if (i == id(1)) q.pause(i) else q.cancel(i) }
+        assertTrue(q.pause(id(2)) && q.cancel(id(3)))                           // 沒在下載：當場完成
+        during = { i, _ -> assertFalse(if (i == id(1)) q.pause(i) else q.cancel(i)) }   // 下載中：等它停下來才算
         drain()
         assertEquals(listOf("1", "4"), ran)
         assertEquals(JobState.PAUSED, state(1)); assertEquals(JobState.PAUSED, state(2)); assertNull(state(3)); assertNull(state(4))
@@ -147,6 +147,14 @@ class DownloadQueueTest {
     @Test(timeout = 10_000) fun brokenRunnerDoesNotLoopForever() {
         add(1, 2); during = { i, _ -> if (i == id(1)) { store.move(i, JobState.INTERRUPTED, StopReason.NETWORK); store.move(i, JobState.QUEUED); error("壞掉") } }
         drain(); assertEquals(listOf("1", "2"), ran)
+    }
+
+    @Test fun pageTextForEveryResult() {
+        assertEquals("", TransferText.page(Downloader.Result(JobState.DONE)))
+        assertEquals("已取消", TransferText.page(Downloader.Result(null)))
+        assertEquals("網站拒絕下載（可以到「下載清單」處理）", TransferText.page(Downloader.Result(JobState.FAILED, StopReason.SERVER_REFUSED, "HTTP_403")))
+        for (s in JobState.entries.filter { it != JobState.DONE }) assertTrue(TransferText.page(Downloader.Result(s, StopReason.NETWORK)).isNotEmpty())
+        assertTrue(TransferText.page(null).isNotEmpty())
     }
 
     @Test fun notificationTextHasNoName() {

@@ -15,6 +15,7 @@ J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
 L1～L4 下載清單（P3-5a）：真的點畫面上的暫停、繼續、取消（不連網）。
+D1～D3 按了「下載」之後走新方式或舊方式（P3-5b，不連網）。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -627,12 +628,26 @@ def list_case():
     wait(lambda: [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == 'off'], 60)
 
 
+def button_case():
+    """P3-5b 按了「下載」之後走新方式還是舊方式（假下載，不連網）"""
+    launch({'vh.test.builtin': 'off', 'vh.test.btn': '1'})
+    r = (wait(lambda: [x for x in metrics() if x.get('kind') == 'test-btn'], 90) or [{}])[-1]
+    d = json.dumps(r, ensure_ascii=False)
+    L = MODE['label']
+    ok(L + 'D1 預設走背景下載', r.get('default') == 'new' and r.get('otherSite') == 'new', d)
+    ok(L + 'D2 選了舊方式 → 不進背景佇列', r.get('setting') == 'old' and r.get('settingJob') is False, d)
+    ok(L + 'D3 「改用舊方式」只有下一次有效', r.get('once') == 'old' and r.get('after') == 'new', d)
+    launch({'vh.test.builtin': 'off', 'vh.test.bg': 'off'})
+    wait(lambda: [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == 'off'], 60)
+
+
 def run_cases():
     L = MODE['label']
     jobs_case()
     bg_case()
     save_case()
     list_case()
+    button_case()
     page_case('1 內建版關', 'off', expect_ui=False)
     ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)

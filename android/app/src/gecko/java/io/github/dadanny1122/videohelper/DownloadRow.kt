@@ -3,7 +3,7 @@ package io.github.dadanny1122.videohelper
 /** 下載清單一列要顯示的字和按鈕（P3-5a）。不碰 Android API，JUnit 直接測 */
 data class DownloadRow(val id: String, val name: String, val status: String, /** 0～1000；null＝不顯示進度條 */ val progress: Int?, val actions: List<Act>) {
     enum class Act(val label: String) {
-        PAUSE("暫停"), RESUME("繼續"), RETRY("重試"), PAGE("回到網頁"), OPEN("打開"), CANCEL("取消"), REMOVE("清除")
+        PAUSE("暫停"), RESUME("繼續"), RETRY("重試"), OLD("改用舊方式"), PAGE("回到網頁"), OPEN("打開"), CANCEL("取消"), REMOVE("清除")
     }
 
     companion object {
@@ -23,7 +23,8 @@ data class DownloadRow(val id: String, val name: String, val status: String, /**
                 JobState.VERIFYING -> listOf(Act.CANCEL)
                 JobState.PAUSED, JobState.INTERRUPTED -> listOf(Act.RESUME, Act.CANCEL)
                 // 網址過期：重試也沒用，要回網頁重新按 ⬇
-                JobState.FAILED -> listOfNotNull(if (j.reason == StopReason.URL_EXPIRED) Act.PAGE else if (j.reason.retry) Act.RETRY else null, Act.REMOVE)
+                JobState.FAILED -> listOfNotNull(if (j.reason == StopReason.URL_EXPIRED) Act.PAGE else if (j.reason.retry) Act.RETRY else null,
+                    if (j.reason.fallback) Act.OLD else null, Act.REMOVE)
                 JobState.DONE -> listOf(Act.OPEN, Act.REMOVE)
             }
             val bar = j.state != JobState.DONE && j.state != JobState.FAILED

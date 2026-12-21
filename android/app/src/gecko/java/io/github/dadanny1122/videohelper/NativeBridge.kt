@@ -14,6 +14,7 @@ import org.mozilla.geckoview.WebExtension
  * 3. 每個擴充各自的動作白名單＋參數檢查；其他全部拒絕並記錄（SecurityLog：200 筆、不記網址和檔名）
  * P2-5b：download.request 照 03 §4.2 檢查（DownloadPolicy＋UrlGuard）。
  * P2-5c：通過後跳原生確認畫面（DownloadConfirm）；按「下載」才在 DownloadGate 登記放行，存檔由 MainActivity 把關。
+ * P3-5b：按「下載」後預設改由 App 自己在背景下載（Downloads）；Android 13 以下、使用者選舊方式時才走上面那條。
  *        PoC 的 download.start（自報 trusted、寫死網域）移除。
  */
 object NativeBridge {
@@ -43,6 +44,21 @@ object NativeBridge {
         VhPort.send(JSONObject().put("type", type).put("id", id).put("ok", ok).put("why", why).put("bytes", bytes))
     fun decided(id: String, ok: Boolean) = tell("download.decision", id, ok)
     fun saved(id: String, ok: Boolean, why: String, bytes: Long) = tell("download.done", id, ok, why, bytes)
+    /** P3-5b 背景下載的結果：網頁上的面板直接顯示 text */
+    fun finished(id: String, r: Downloader.Result?) = VhPort.send(JSONObject().put("type", "download.done").put("id", id)
+        .put("ok", r?.state == JobState.DONE).put("why", r?.code ?: "").put("text", TransferText.page(r)))
+
+    /** 使用者在原生確認畫面按了「下載」：走背景下載，或照舊交給 GeckoView（方案 C） */
+    fun confirmed(a: Activity, q: DownloadPolicy.Request, site: String) {
+        if (!Downloads.background(a, site, take = true)) { gate(a).approve(q); decided(q.id, true); return }
+        VhPort.send(JSONObject().put("type", "download.native").put("id", q.id))
+        Thread {
+            val ok = runCatching { Downloads.add(a, q, site) }.getOrDefault(false)
+            log.add(BuiltIns.VIDEO_HELPER.id, "download.background", ok, if (ok) "開始" else "沒辦法開始", q.host)
+            if (ok) a.runOnUiThread { Downloads.askNotification(a) } else finished(q.id, null)
+        }.start()
+    }
+
     fun progress(id: String, bytes: Long, total: Long) =
         VhPort.send(JSONObject().put("type", "download.progress").put("id", id).put("bytes", bytes).put("total", total))
 
@@ -105,11 +121,11 @@ object NativeBridge {
                 val site = sites?.siteOfPage(UrlGuard.hostOf(q.pageUrl))?.name ?: q.host
                 a.runOnUiThread {
                     DownloadConfirm.ask(a, "要下載這部影片嗎？", listOf(
-                        "網站：$site", "檔名：${q.name}", "大小：${DownloadGate.sizeText(q.size)}", "影片伺服器：${q.host}", "存到：下載/VideoHelper", "", DownloadConfirm.KEEP_NOTE,
+                        "網站：$site", "檔名：${q.name}", "大小：${DownloadGate.sizeText(q.size)}", "影片伺服器：${q.host}", "存到：下載/VideoHelper", "",
+                        if (Downloads.background(a, site, take = false)) DownloadConfirm.BACKGROUND_NOTE else DownloadConfirm.KEEP_NOTE,
                     )) { ok ->
-                        if (ok) gate(a).approve(q)
                         log.add(BuiltIns.VIDEO_HELPER.id, "download.confirm", ok, if (ok) "使用者按下載" else "使用者取消", q.host)
-                        decided(q.id, ok)
+                        if (ok) confirmed(a, q, site) else decided(q.id, false)
                     }
                 }
                 R(true, "等確認", JSONObject().put("ok", true).put("pending", true).put("id", q.id), q.host)
