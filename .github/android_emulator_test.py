@@ -16,6 +16,9 @@ B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢�
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
 L1～L4 下載清單（P3-5a）：真的點畫面上的暫停、繼續、取消（不連網）。L5～L6（P3-6）：「清除」要確認、按鈕有紀錄。
 D1～D3 按了「下載」之後走新方式或舊方式（P3-5b，不連網）。
+N1～N8 真的連網下載（P3-6b）：正式的 NetFetcher／Downloader／Finisher 對這支程式的假影片網站（直接 TLS，port 8889，測試 CA）：
+   正常、中途斷線、錯誤頁、轉址到內網、轉址到別的網站、不支援續傳、檔案中途換了、下載中程序被砍（kill -9）。
+   App 只改了最底層的 socket（接到 10.0.2.2）和 DNS 結果（回公開 IP），網址、憑證、檢查都照正式的走。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
 https（正式測試路徑：Android 使用者憑證）
@@ -38,11 +41,14 @@ http 備案的結果只說明功能有沒有壞，不算 https 通過（結果 H
 模擬器不是 Pixel：這裡抓「會不會壞」，手機行為以 Pixel 實機為準。
 需要 openssl。用法：python3 -I .github/android_emulator_test.py <debug.apk> <ublock.xpi> <輸出資料夾>
 """
+import base64
+import hashlib
 import http.server
 import json
 import os
 import re
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -72,7 +78,7 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 </script></body></html>"""
 REPORTS = {}
 TLS = {'ok': [], 'err': [], 'refused': []}   # 代理看到的 https 連線（主機名稱），失敗時用來判斷原因
-TEST_HOSTS = ('www.pornhub.com', 'example.com')
+TEST_HOSTS = ('www.pornhub.com', 'example.com', 'ev.phncdn.com')
 CTX = None
 XPI_BYTES = open(XPI, 'rb').read()
 # 擋廣告測試頁：每種載入方式用自己的子網域（都在腳本的 AD_DOMAINS 和 uBO 的預設清單裡）
@@ -168,6 +174,141 @@ class Site(http.server.BaseHTTPRequestHandler):
         return self.reply(404)
 
     do_POST = do_HEAD = do_GET
+
+
+# ---------- P3-6b 假影片網站：直接 TLS（不經代理），App 的 OkHttp 連這裡 ----------
+NET_PORT = 8889
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_VIDEO = open(os.path.join(_HERE, '..', 'android', 'app', 'src', 'geckoDebug', 'assets', 'vhtest', 'video.mp4'), 'rb').read()
+
+
+def _padded(fill, n=3 << 20):
+    """測試影片後面接一個 free 方塊撐到 3 MB（還是合法的 MP4，播放器跳過 free）；fill 不同＝內容不同的兩版"""
+    return _VIDEO + struct.pack('>I', 8 + n) + b'free' + bytes([fill]) * n
+
+
+NET_A, NET_B = _padded(0), _padded(0x5A)
+NET = {'hits': [], 'dropped': set(), 'lock': threading.Lock()}
+
+
+class Media(http.server.BaseHTTPRequestHandler):
+    """/vh-net/<情況>.mp4：ok 正常（支援 Range、ETag "a1"）、drop 第一次完整下載送一半就斷、html 錯誤頁、
+    redir-private 轉到查得到內網 IP 的主機、redir-other 轉到別的網站、norange 不支援 Range（第一次也會斷）、
+    etag 第一次送一半就斷、之後檔案換成另一版（ETag "b2"）、slow 很慢（給砍程序用）"""
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        host = (self.headers.get('Host') or '').split(':')[0]
+        case = self.path.split('?')[0].rsplit('/', 1)[-1].removesuffix('.mp4')
+        rng, ifr = self.headers.get('Range'), self.headers.get('If-Range')
+        with NET['lock']:
+            NET['hits'].append({'host': host, 'case': case, 'range': rng, 'ifrange': ifr, 'ref': self.headers.get('Referer'),
+                                'cookie': self.headers.get('Cookie')})
+        self.close_connection = True
+        if host != 'ev.phncdn.com' or not self.path.startswith('/vh-net/'):
+            return self._head(404, 0, 'text/plain')
+        if case == 'html':
+            body = b'<html><body>error</body></html>' + b' ' * 100000
+            self._head(200, len(body), 'text/html')
+            return self._body(body)
+        if case.startswith('redir-'):
+            to = 'https://cdn-private.phncdn.com/vh-net/ok.mp4' if case == 'redir-private' else 'https://evil.example.org/vh-net/ok.mp4'
+            return self._head(302, 0, 'text/plain', {'Location': to})
+        data, etag = NET_A, '"a1"'
+        if case == 'etag' and case in NET['dropped']:
+            data, etag = NET_B, '"b2"'
+        ranged = case != 'norange'
+        m = re.fullmatch(r'bytes=(\d+)-(\d*)', rng or '')
+        extra = {'ETag': etag}
+        if ranged:
+            extra['Accept-Ranges'] = 'bytes'
+        if ranged and m and (ifr is None or ifr == etag) and int(m.group(1)) < len(data):
+            a = int(m.group(1))
+            b = min(int(m.group(2)) if m.group(2) else len(data) - 1, len(data) - 1)
+            extra['Content-Range'] = f'bytes {a}-{b}/{len(data)}'
+            self._head(206, b - a + 1, 'video/mp4', extra)
+            return self._body(data[a:b + 1], slow=case == 'slow')
+        self._head(200, len(data), 'video/mp4', extra)
+        # 「完整下載」那一次（沒帶 Range；探測一定帶 Range）送一半就斷線
+        if rng is None and case in ('drop', 'norange', 'etag') and case not in NET['dropped']:
+            NET['dropped'].add(case)
+            return self._body(data[:len(data) // 2])
+        self._body(data, slow=case == 'slow')
+
+    def _head(self, code, n, ctype, extra=None):
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(n))
+        self.send_header('Connection', 'close')
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _body(self, b, slow=False):
+        try:
+            step = 64 * 1024
+            for i in range(0, len(b), step):
+                self.wfile.write(b[i:i + step])
+                if slow:
+                    time.sleep(0.25)          # 約 256 KB/s：3 MB 要十幾秒，CI 有時間在中途砍程序
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+            pass
+
+
+def net_server():
+    srv = http.server.ThreadingHTTPServer(('0.0.0.0', NET_PORT), Media)
+    srv.socket = CTX.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+def net_case(ca_b64):
+    """P3-6b：真的連網下載（正式的下載程式對假影片網站）"""
+    L = MODE['label']
+    sha_a, sha_b = hashlib.sha256(NET_A).hexdigest(), hashlib.sha256(NET_B).hexdigest()
+
+    def hits(case=None, host='ev.phncdn.com'):
+        with NET['lock']:
+            return [h for h in NET['hits'] if h['host'] == host and (case is None or h['case'] == case)]
+
+    def result(mode, sec):
+        return (wait(lambda: [x for x in metrics() if x.get('kind') == 'test-net' and x.get('mode') == mode and 'ok' in x], sec) or [{}])[-1]
+    launch({'vh.test.builtin': 'off', 'vh.test.net': 'run', 'vh.test.netCa': ca_b64})
+    r = result('run', 240)
+    d = json.dumps(r, ensure_ascii=False)
+    done = lambda n, sha: r.get(f'r{n}') == 'done::64x64' and r.get(f'sha{n}') == sha and r.get(f'n{n}') == 1
+    resumed = lambda case, etag: [h for h in hits(case) if (h['range'] or '').startswith('bytes=') and not h['range'].startswith('bytes=0-')
+                                  and h['ifrange'] == etag]
+    ok(L + 'N1 正常下載：存好、內容和 SHA-256 跟網站上的一樣', r.get('ok') and done(1, sha_a), d)
+    ok(L + 'N2 中途斷線：用 Range 從斷掉的地方接著下載，內容一樣', done(2, sha_a) and bool(resumed('drop', '"a1"')), d)
+    ok(L + 'N3 網站給錯誤頁：擋下，沒存檔', (r.get('r3') or '').startswith('failed:fake_file:') and r.get('n3') == 0, d)
+    ok(L + 'N4 轉址到內網：擋下，沒連過去', r.get('r4') == 'failed:blocked:NET_PRIVATE_IP' and r.get('n4') == 0
+       and not hits(host='cdn-private.phncdn.com'), d)
+    ok(L + 'N5 轉址到別的網站：擋下，沒連過去', (r.get('r5') or '').startswith('failed:blocked:') and r.get('n5') == 0
+       and not hits(host='evil.example.org'), d)
+    full6 = [h for h in hits('norange') if h['range'] is None]
+    ok(L + 'N6 網站不支援續傳：斷線後從頭下載，內容一樣', done(6, sha_a) and len(full6) >= 2, d + '｜完整下載 %d 次' % len(full6))
+    ok(L + 'N7 檔案中途被換掉：發現後從頭下載，存到的是新版、沒有混在一起', done(7, sha_b) and bool(resumed('etag', '"a1"')), d)
+    ok(L + 'N8a 測試檔都清掉、沒帶 Cookie', r.get('left') == 0 and not [h for h in hits() if h['cookie']], d)
+
+    # 下載中程序被砍：kill -9（模擬器有 root），重開後接著下載
+    launch({'vh.test.builtin': 'off', 'vh.test.net': 'kill', 'vh.test.netCa': ca_b64})
+    got = wait(lambda: [x for x in metrics() if x.get('kind') == 'test-net' and x.get('ev') == 'progress' and x.get('bytes', 0) >= 1 << 20], 120)
+    pid = ([x.get('pid') for x in metrics() if x.get('kind') == 'test-net' and x.get('ev') == 'start'] or [None])[-1]
+    killed = bool(got and pid) and adb('shell', 'kill', '-9', str(pid), check=False) is not None
+    time.sleep(3)
+    before = len(hits('slow'))
+    launch({'vh.test.builtin': 'off', 'vh.test.net': 'after', 'vh.test.netCa': ca_b64})
+    b = result('after', 180)
+    d = json.dumps(b, ensure_ascii=False)
+    later = hits('slow')[before:]
+    from_mid = [h for h in later if re.fullmatch(r'bytes=(\d+)-', h['range'] or '') and int(h['range'][6:-1]) >= 1 << 20]
+    ok(L + 'N8 下載中程序被砍：重開後是「已中斷」，從中間接著下載，內容一樣、只有一個檔',
+       killed and b.get('ok') and b.get('s8') == 'interrupted' and b.get('have8', 0) >= 1 << 20 and b.get('r8') == 'done::64x64'
+       and b.get('sha8') == sha_a and b.get('n8') == 1 and bool(from_mid) and b.get('left') == 0, d + f'｜killed={killed}')
 
 
 def make_certs():
@@ -652,8 +793,9 @@ def button_case():
     wait(lambda: [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == 'off'], 60)
 
 
-def run_cases():
+def run_cases(ca_b64):
     L = MODE['label']
+    net_case(ca_b64)
     jobs_case()
     bg_case()
     save_case()
@@ -692,6 +834,9 @@ def main():
     RUN['ubo_rules'] = ubo_rules()      # 8 個測試網域在 uBO 內建清單裡的哪些檔案（先確認規則對得到）
     srv = http.server.ThreadingHTTPServer(('0.0.0.0', PORT), Site)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    net_server()
+    with open(ca) as f:
+        ca_b64 = base64.b64encode(ssl.PEM_cert_to_DER_cert(f.read())).decode()
 
     # ---- 準備（任何一步沒成功＝環境問題，結果 INCONCLUSIVE，不算通過也不算失敗）----
     put, detail = user_store(ca)
@@ -719,7 +864,7 @@ def main():
         RUN['fallback'] = {'used': True, 'reason': 'https 實際 TLS 驗證沒過'}
         write_config([('network.stricttransportsecurity.preloadlist', 'false')])
         MODE.update(scheme='http', label='（http 備案）')
-    run_cases()
+    run_cases(ca_b64)
     cases_ok = all(r['ok'] for r in results if r['name'] != results[0]['name'] and not r.get('diag')) if results else False
     if good:
         RUN['status'] = 'HTTPS_USER_CA_PASS' if cases_ok else 'HTTPS_USER_CA_FAIL'
