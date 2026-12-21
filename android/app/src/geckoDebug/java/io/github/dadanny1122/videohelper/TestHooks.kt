@@ -49,6 +49,10 @@ object TestHooks {
             Thread { testButton(a) }.start()
         }
         a.intent?.getStringExtra("vh.test.save")?.let { mode -> Thread { testSave(a, mode) }.start() }
+        a.intent?.getStringExtra("vh.test.net")?.let { mode ->
+            val ca = a.intent?.getStringExtra("vh.test.netCa").orEmpty()
+            Thread { testNet(a, mode, ca) }.start()
+        }
         val url = a.intent?.getStringExtra("vh.test.install")
         if (url != null) {
             if (INSTALL_PREFIXES.none { url.startsWith(it) }) { Metrics.log("test-install", JSONObject().put("ok", false).put("error", "not allowed")); return }
@@ -215,6 +219,89 @@ object TestHooks {
             o.put("ok", true)
         }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
         Metrics.log("test-save", o)
+    }
+
+    // ---------- P3-6b 真的連網下載：正式的 NetFetcher、Downloader、Finisher 對 CI 主機上的假影片網站 ----------
+    private fun netId(n: Int) = "e" + n.toString().padStart(31, '0')
+    private const val NET_PORT = 8889
+
+    /**
+     * 跟 JUnit 的 MockSite 同一招：DNS 回「公開 IP」、網址和憑證都是正式的樣子，只有最底層的 socket 改接到
+     * 模擬器看到的主機（10.0.2.2）。正式版的檢查一個都沒關；cdn-private.* 故意查到內網 IP，看會不會擋。
+     * 憑證只信 CI 這次現場產生的測試 CA（intent 帶進來），不信系統或使用者憑證。
+     */
+    private fun netFetcher(c: Context, caB64: String): NetFetcher {
+        val cert = java.security.cert.CertificateFactory.getInstance("X.509")
+            .generateCertificate(android.util.Base64.decode(caB64, android.util.Base64.DEFAULT).inputStream())
+        val ks = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType()).apply { load(null); setCertificateEntry("vh-ci", cert) }
+        val tm = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(ks) }.trustManagers.first() as javax.net.ssl.X509TrustManager
+        val ssl = javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
+        val toHost = object : javax.net.SocketFactory() {
+            override fun createSocket(): java.net.Socket = object : java.net.Socket() {
+                override fun connect(endpoint: java.net.SocketAddress, timeout: Int) =
+                    super.connect(java.net.InetSocketAddress("10.0.2.2", NET_PORT), timeout)
+            }
+            override fun createSocket(h: String, p: Int) = error("unused")
+            override fun createSocket(h: String, p: Int, l: java.net.InetAddress, lp: Int) = error("unused")
+            override fun createSocket(h: java.net.InetAddress, p: Int) = error("unused")
+            override fun createSocket(h: java.net.InetAddress, p: Int, l: java.net.InetAddress, lp: Int) = error("unused")
+        }
+        return NetFetcher(NativeBridge.sites(c), "VH-CI",
+            resolve = { h -> listOf(java.net.InetAddress.getByName(if (h.startsWith("cdn-private.")) "10.0.0.1" else "93.184.216.34")) },
+            tune = { socketFactory(toHost); sslSocketFactory(ssl.socketFactory, tm) })
+    }
+
+    /**
+     * vh.test.net=run：1 正常、2 中途斷線、3 錯誤頁、4 轉址到內網、5 轉址到別的網站、6 不支援續傳、7 檔案中途換了。
+     * kill：8 慢慢下載，CI 在中途砍掉程序；after：重開後把 8 接著下載完，最後清掉測試檔。
+     * 紀錄只寫結果代碼、SHA-256、檔案數，不寫網址
+     */
+    private fun testNet(a: Activity, mode: String, ca: String) {
+        val o = JSONObject().put("mode", mode)
+        runCatching {
+            Thread.sleep(2000)
+            val c = a.applicationContext
+            val st = DownloadStore.get(c)
+            val shelf = MediaShelf(c)
+            val dl = Downloader(netFetcher(c, ca), st, { c.noBackupFilesDir.usableSpace }, listOf(300L, 600L, 1200L))
+            val fin = Downloads.finisher(c, st)
+            val col = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            fun count(n: Int) = c.contentResolver.query(col, arrayOf("_id"), "_display_name LIKE ? AND is_pending=0", arrayOf("vhnettest$n%"), null)?.use { it.count } ?: -1
+            fun add(n: Int, case: String) = st.create(DownloadPolicy.Request(netId(n), 0, "https://www.pornhub.com/view_video.php?viewkey=vhnet",
+                "https://ev.phncdn.com/vh-net/$case.mp4?token=VHSECRET", "vhnettest$n.mp4", null, "ev.phncdn.com"), "test")
+            fun go(n: Int, onProgress: (Long, Long?) -> Unit = { _, _ -> }): String {
+                var r = dl.run(netId(n), Downloader.Control(), onProgress) ?: return "none"
+                if (r.state == JobState.VERIFYING) r = fin.finish(netId(n), Downloader.Control())
+                return "${r.state?.code ?: "removed"}:${r.reason.code}:${r.code}"
+            }
+            fun report(n: Int, r: String) { o.put("r$n", r).put("sha$n", st.get(netId(n))?.sha256 ?: "").put("n$n", count(n)) }
+            fun clean(ns: IntRange) = ns.forEach { n -> st.get(netId(n))?.let { j -> j.savedUri?.let { runCatching { shelf.remove(it) } }; st.cancel(j.id) } }
+            when (mode) {
+                "run" -> {
+                    clean(1..8)
+                    listOf("ok", "drop", "html", "redir-private", "redir-other", "norange", "etag").forEachIndexed { i, case ->
+                        add(i + 1, case); report(i + 1, go(i + 1))
+                    }
+                    clean(1..7)
+                    o.put("left", (1..7).sumOf { count(it) })
+                }
+                "kill" -> {
+                    clean(1..8)
+                    add(8, "slow")
+                    Metrics.log("test-net", JSONObject().put("mode", "kill").put("ev", "start").put("pid", android.os.Process.myPid()))
+                    o.put("r8", go(8) { b, _ -> Metrics.log("test-net", JSONObject().put("mode", "kill").put("ev", "progress").put("bytes", b)) })
+                }
+                else -> {
+                    o.put("s8", st.get(netId(8))?.state?.code ?: "").put("have8", st.get(netId(8))?.let { st.partFile(it).length() } ?: -1)
+                    report(8, go(8))
+                    clean(1..8)
+                    o.put("left", count(8))
+                }
+            }
+            o.put("ok", true)
+        }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
+        Metrics.log("test-net", o)
     }
 
     /** P3-5b：在確認畫面按了「下載」之後走哪條路（假下載，不連網） */
