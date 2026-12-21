@@ -194,6 +194,18 @@ jobs:
           done
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
 
+      # P4-0 spike（不合併）：Pixel 用的 arm64 debug 版（有 TestHooks 的 vh.test.hls），簽章跟 release 一樣
+      - name: Build debug APK (arm64, P4-0 spike)
+        working-directory: android
+        run: |
+          set -e
+          gradle --no-daemon assembleGeckoDebug -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+          apk=$(ls app/build/outputs/apk/gecko/debug/*.apk | head -1)
+          cp "$apk" ../out/videohelper-gecko-debug-arm64.apk
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          echo "::notice title=APK gecko debug arm64（P4-0）::SHA-256 $sha"
+          (cd ../out && sha256sum *.apk > SHA256SUMS.txt)
+
       # 把 GeckoView 擴充相關 API 的真實簽名印出來（程式照這個寫，不靠猜；也記在評估報告）
       - name: Inspect GeckoView API
         run: |

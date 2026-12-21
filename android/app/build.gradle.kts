@@ -43,6 +43,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (System.getenv("VH_POC_KEYSTORE") != null) "poc" else "debug")
         }
+        // P4-0 spike（不合併）：debug 版也用 PoC 簽章，Pixel 上可以直接蓋過 release 版、不用移除（資料保留）
+        debug {
+            if (System.getenv("VH_POC_KEYSTORE") != null) signingConfig = signingConfigs.getByName("poc")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
