@@ -35,7 +35,7 @@ object Mp4Check {
 }
 
 /** 播放器看到的內容（正式版用 Android 的 MediaExtractor） */
-data class MediaInfo(val video: Boolean, val durationUs: Long)
+data class MediaInfo(val video: Boolean, val durationUs: Long, val width: Int = 0, val height: Int = 0)
 
 /** 「下載/VideoHelper」。新檔先是隱藏的（pending），publish 之後使用者才看得到 */
 interface Shelf {
@@ -65,8 +65,8 @@ class Finisher(
         val job = store.get(id)?.takeIf { it.state == JobState.VERIFYING } ?: return Downloader.Result(null)
         val part = store.partFile(job)
         val r = try {
-            save(job, part, ctl)
-            Downloader.Result(JobState.DONE)
+            // 實際解析度寫進紀錄（網站標的畫質常不準，例如標 240p 實際 320x180）
+            Downloader.Result(JobState.DONE, StopReason.NONE, save(job, part, ctl))
         } catch (e: Stopped) {
             if (ctl.stop == Downloader.Stop.CANCEL) Downloader.Result(null)
             else Downloader.Result(JobState.INTERRUPTED, StopReason.SYSTEM_STOPPED)
@@ -88,15 +88,16 @@ class Finisher(
         if (ctl.stop == Downloader.Stop.CANCEL || ctl.stop == Downloader.Stop.SYSTEM) throw Stopped()
     }
 
-    private fun save(job: DownloadJob, part: File, ctl: Downloader.Control) {
+    /** 回傳實際解析度（例如「854x480」），不知道回空字串 */
+    private fun save(job: DownloadJob, part: File, ctl: Downloader.Control): String {
         job.savedUri?.let { old ->
             when (shelf.state(old)) {
-                Shelf.State.PUBLISHED -> if (job.sha256 != null) return        // 上次已經存好，只差沒記成完成
+                Shelf.State.PUBLISHED -> if (job.sha256 != null) return ""     // 上次已經存好，只差沒記成完成
                 Shelf.State.PENDING -> shelf.remove(old)
                 Shelf.State.GONE -> {}
             }
         }
-        verify(job, part)
+        val m = verify(job, part)
         stopIfAsked(ctl)
         if (freeBytes() - part.length() < Downloader.RESERVE) throw NetStop(StopReason.NO_SPACE, "LOW_SPACE")
         val uri = shelf.create(job.name)
@@ -112,15 +113,17 @@ class Finisher(
             if (!ok) runCatching { shelf.remove(uri) }
             shelf.done(uri)
         }
+        return if (m.width > 0 && m.height > 0) "${m.width}x${m.height}" else ""
     }
 
-    private fun verify(job: DownloadJob, part: File) {
+    private fun verify(job: DownloadJob, part: File): MediaInfo {
         fun bad(code: String): Nothing = throw NetStop(StopReason.VERIFY_FAILED, code)
         if (!part.exists() || (job.total != null && part.length() != job.total)) bad("SIZE")
         Mp4Check.problem(part)?.let { bad(it) }
         val m = runCatching { media(part) }.getOrNull() ?: bad("UNREADABLE")
         if (!m.video) bad("NO_VIDEO")
         if (m.durationUs <= 0) bad("NO_DURATION")
+        return m
     }
 
     private fun copy(part: File, uri: String, ctl: Downloader.Control): String {

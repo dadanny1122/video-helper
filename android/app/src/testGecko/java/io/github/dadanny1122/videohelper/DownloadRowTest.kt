@@ -51,4 +51,12 @@ class DownloadRowTest {
         assertNull(r.progress); assertEquals("下載中｜40 MB", r.status)
         for (s in JobState.entries) assertFalse(DownloadRow.of(job(s)).toString().contains("http"))
     }
+
+    @Test fun longNameKeepsEnding() {          // P3-6：實機 1080p 那一列看不到「_1080p.mp4」
+        val n = "seducing the plumber ft. Titus Low, msBreewc, DJ Sakura & Gresaids_1080p.mp4"
+        val s = DownloadRow.shortName(n)
+        assertTrue(s, s.endsWith("_1080p.mp4")); assertTrue(s.startsWith("seducing")); assertTrue(s.length <= 60); assertTrue("…" in s)
+        assertEquals("短.mp4", DownloadRow.shortName("短.mp4"))
+        val sixty = "a".repeat(56) + ".mp4"; assertEquals(sixty, DownloadRow.shortName(sixty))
+    }
 }
