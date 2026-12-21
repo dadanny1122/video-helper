@@ -49,6 +49,7 @@ object TestHooks {
             Thread { testButton(a) }.start()
         }
         a.intent?.getStringExtra("vh.test.save")?.let { mode -> Thread { testSave(a, mode) }.start() }
+        a.intent?.getStringExtra("vh.test.hls")?.let { which -> Thread { testHls(a, which) }.start() }
         a.intent?.getStringExtra("vh.test.net")?.let { mode ->
             val ca = a.intent?.getStringExtra("vh.test.netCa").orEmpty()
             Thread { testNet(a, mode, ca) }.start()
@@ -302,6 +303,137 @@ object TestHooks {
             o.put("ok", true)
         }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
         Metrics.log("test-net", o)
+    }
+
+    // ---------- P4-0 驗證（spike，不合併）：Android 內建的 MediaExtractor＋MediaMuxer 能不能把切片合成 MP4 ----------
+    /**
+     * vh.test.hls=編號：讀 hls/<編號>/manifest.json（電腦上 spike/p4-0/hls_probe.py 抓的樣本，adb push 進來），
+     * 每個軌道的片段接成一條（TS 直接接；fMP4 是開頭＋各段），用 MediaExtractor 讀、MediaMuxer 合成一個 MP4，
+     * 時間以最早的一個樣本為 0。合成後再讀一次：軌道、時長、跳到中間、MP4 結構；存到「下載/VideoHelper」給人看能不能播、能不能拖。
+     */
+    private fun testHls(a: Activity, which: String) {
+        val o = JSONObject().put("which", which)
+        val t0 = System.currentTimeMillis()
+        runCatching {
+            val c = a.applicationContext
+            val dir = listOfNotNull(c.getExternalFilesDir(null), c.filesDir).map { java.io.File(it, "hls/$which") }.first { java.io.File(it, "manifest.json").exists() }
+            val man = JSONObject(java.io.File(dir, "manifest.json").readText())
+            o.put("site", man.optString("site"))
+            fun list(t: String) = man.optJSONArray(t)?.let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) } } ?: emptyList()
+            val tmp = java.io.File(c.cacheDir, "hls-$which").apply { deleteRecursively(); mkdirs() }
+
+            // 每一段單獨讀不讀得懂（TS 可以單獨讀；fMP4 要接上開頭）
+            val per = org.json.JSONArray()
+            val init = list("video").firstOrNull { it.optBoolean("init") }?.let { java.io.File(dir, it.getString("file")).readBytes() }
+            list("video").filter { !it.optBoolean("init") }.take(2).forEach { s ->
+                val f = java.io.File(tmp, "one-" + s.getString("file")).apply { writeBytes((init ?: ByteArray(0)) + java.io.File(dir, s.getString("file")).readBytes()) }
+                per.put(runCatching { tracks(f).toString() }.getOrElse { "ERR ${it.javaClass.simpleName}: ${it.message?.take(80)}" })
+            }
+            o.put("perSegment", per)
+
+            // 一個軌道的片段接成一個檔
+            fun joined(t: String): java.io.File? {
+                val files = list(t)
+                if (files.isEmpty()) return null
+                val ext = if (files.any { it.optString("kind") == "ts" }) "ts" else if (files.any { it.optString("kind") == "adts" }) "aac" else "mp4"
+                val out = java.io.File(tmp, "$t-all.$ext")
+                out.outputStream().use { os -> files.forEach { f -> java.io.File(dir, f.getString("file")).inputStream().use { it.copyTo(os) } } }
+                return out
+            }
+            val sources = listOfNotNull(joined("video"), joined("audio"))
+            val expectUs = (list("video").sumOf { it.optDouble("dur", 0.0) } * 1_000_000).toLong()
+            o.put("sources", org.json.JSONArray(sources.map { s -> JSONObject().put("file", s.name).put("tracks", runCatching { tracks(s) }.getOrElse { org.json.JSONArray().put("ERR ${it.javaClass.simpleName}: ${it.message?.take(80)}") }) }))
+
+            // 合成
+            val outFile = java.io.File(tmp, "out.mp4")
+            val mux = android.media.MediaMuxer(outFile.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val exs = sources.map { android.media.MediaExtractor().apply { setDataSource(it.path) } }
+            val map = HashMap<Pair<Int, Int>, Int>()
+            var bufSize = 4 shl 20
+            exs.forEachIndexed { e, x ->
+                for (i in 0 until x.trackCount) {
+                    val fmt = x.getTrackFormat(i)
+                    val mime = fmt.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                    if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
+                    if (map.values.isNotEmpty() && map.keys.any { (pe, pi) -> exs[pe].getTrackFormat(pi).getString(android.media.MediaFormat.KEY_MIME)?.substringBefore('/') == mime.substringBefore('/') }) continue   // 每種只要一軌
+                    x.selectTrack(i)
+                    if (fmt.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) bufSize = maxOf(bufSize, fmt.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE))
+                    map[e to i] = mux.addTrack(fmt)
+                }
+            }
+            o.put("muxTracks", map.size)
+            mux.start()
+            val buf = java.nio.ByteBuffer.allocateDirect(bufSize)
+            val info = android.media.MediaCodec.BufferInfo()
+            val base = exs.filter { it.sampleTrackIndex >= 0 }.minOf { it.sampleTime }
+            var samples = 0
+            var negative = 0
+            while (true) {
+                // 兩個來源（影像、聲音）照時間交錯寫
+                val x = exs.withIndex().filter { it.value.sampleTrackIndex >= 0 }.minByOrNull { it.value.sampleTime } ?: break
+                val ex = x.value
+                val track = map[x.index to ex.sampleTrackIndex] ?: run { ex.advance(); continue }
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                var pts = ex.sampleTime - base
+                if (pts < 0) { negative++; pts = 0 }
+                info.set(0, n, pts, if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                mux.writeSampleData(track, buf, info)
+                samples++
+                ex.advance()
+            }
+            mux.stop(); mux.release(); exs.forEach { it.release() }
+            o.put("samples", samples).put("negativePts", negative).put("baseUs", base).put("muxMs", System.currentTimeMillis() - t0)
+
+            // 合成後檢查
+            o.put("out", tracks(outFile)).put("outBytes", outFile.length()).put("mp4check", Mp4Check.problem(outFile) ?: "ok")
+            val ox = android.media.MediaExtractor().apply { setDataSource(outFile.path) }
+            val durUs = (0 until ox.trackCount).maxOf { ox.getTrackFormat(it).let { f -> if (f.containsKey(android.media.MediaFormat.KEY_DURATION)) f.getLong(android.media.MediaFormat.KEY_DURATION) else 0L } }
+            (0 until ox.trackCount).forEach { ox.selectTrack(it) }
+            ox.seekTo(durUs / 2, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val at = ox.sampleTime
+            ox.release()
+            o.put("durUs", durUs).put("expectUs", expectUs).put("diffMs", (durUs - expectUs) / 1000).put("seekHalfUs", at)
+                .put("seekOk", at in 0..durUs)
+            val probe = MediaShelf.probe(outFile)
+            o.put("probe", "${probe.width}x${probe.height} ${probe.durationUs / 1000} ms video=${probe.video}")
+
+            // 存到「下載」給人看
+            val shelf = MediaShelf(c)
+            val uri = shelf.create("vhhls_$which.mp4")
+            shelf.open(uri).use { os -> outFile.inputStream().use { it.copyTo(os) } }
+            shelf.publish(uri); shelf.done(uri)
+            o.put("saved", true)
+            tmp.deleteRecursively()
+            o.put("ok", true)
+        }.onFailure { o.put("ok", false).put("error", "${it.javaClass.simpleName}: ${it.message?.take(200)}") }
+        o.put("ms", System.currentTimeMillis() - t0)
+        Metrics.log("test-hls", o)
+    }
+
+    /** 一個檔裡的軌道：類型、大小、取樣率、時長、第一個樣本的時間 */
+    private fun tracks(f: java.io.File): org.json.JSONArray {
+        val x = android.media.MediaExtractor()
+        try {
+            x.setDataSource(f.path)
+            val arr = org.json.JSONArray()
+            for (i in 0 until x.trackCount) {
+                val m = x.getTrackFormat(i)
+                fun has(k: String) = m.containsKey(k)
+                x.selectTrack(i)
+                arr.put(JSONObject().put("mime", m.getString(android.media.MediaFormat.KEY_MIME))
+                    .put("size", if (has(android.media.MediaFormat.KEY_WIDTH)) "${m.getInteger(android.media.MediaFormat.KEY_WIDTH)}x${m.getInteger(android.media.MediaFormat.KEY_HEIGHT)}" else "")
+                    .put("rate", if (has(android.media.MediaFormat.KEY_SAMPLE_RATE)) m.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) else 0)
+                    .put("ch", if (has(android.media.MediaFormat.KEY_CHANNEL_COUNT)) m.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT) else 0)
+                    .put("durMs", if (has(android.media.MediaFormat.KEY_DURATION)) m.getLong(android.media.MediaFormat.KEY_DURATION) / 1000 else -1)
+                    .put("csd", has("csd-0")))
+            }
+            for (i in 0 until x.trackCount) {
+                x.seekTo(0, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+            arr.put(JSONObject().put("firstUs", x.sampleTime))
+            return arr
+        } finally { x.release() }
     }
 
     /** P3-5b：在確認畫面按了「下載」之後走哪條路（假下載，不連網） */
