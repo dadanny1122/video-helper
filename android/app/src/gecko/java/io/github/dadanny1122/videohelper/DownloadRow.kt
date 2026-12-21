@@ -37,6 +37,10 @@ data class DownloadRow(val id: String, val name: String, val status: String, /**
             return jobs.sortedWith(compareBy<DownloadJob> { rank(it) }.thenBy { if (rank(it) == 2) -it.createdAt else it.createdAt }).map(::of)
         }
 
+        /** 清單上顯示的檔名：太長時去掉中間，保留結尾（畫質和副檔名，例如「_1080p.mp4」）。點檔名看完整的 */
+        fun shortName(n: String, max: Int = 60): String =
+            if (n.length <= max) n else n.take(max - 25).trimEnd() + "…" + n.takeLast(24)
+
         fun why(r: StopReason) = when (r) {
             StopReason.NETWORK -> "網路連不上"
             StopReason.SERVER_REFUSED -> "網站拒絕下載"

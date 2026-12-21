@@ -26,8 +26,11 @@ class MediaShelf(c: Context) : Shelf {
             try {
                 x.setDataSource(f.path)
                 val tracks = (0 until x.trackCount).map(x::getTrackFormat)
-                return MediaInfo(tracks.any { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true },
-                    tracks.maxOfOrNull { if (it.containsKey(MediaFormat.KEY_DURATION)) it.getLong(MediaFormat.KEY_DURATION) else 0L } ?: 0L)
+                val v = tracks.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+                fun int(k: String) = v?.takeIf { it.containsKey(k) }?.getInteger(k) ?: 0
+                return MediaInfo(v != null,
+                    tracks.maxOfOrNull { if (it.containsKey(MediaFormat.KEY_DURATION)) it.getLong(MediaFormat.KEY_DURATION) else 0L } ?: 0L,
+                    int(MediaFormat.KEY_WIDTH), int(MediaFormat.KEY_HEIGHT))
             } finally { x.release() }
         }
     }

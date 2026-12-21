@@ -14,7 +14,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
-L1～L4 下載清單（P3-5a）：真的點畫面上的暫停、繼續、取消（不連網）。
+L1～L4 下載清單（P3-5a）：真的點畫面上的暫停、繼續、取消（不連網）。L5～L6（P3-6）：「清除」要確認、按鈕有紀錄。
 D1～D3 按了「下載」之後走新方式或舊方式（P3-5b，不連網）。
 網路全部經代理導到這支程式的假網站（不碰真網站）；網頁自己數 .vh-ui，回報給假網站。
 
@@ -622,6 +622,16 @@ def list_case():
     x = wait(lambda: (lambda u: u if '下載清單' in u and '已暫停｜' not in u else None)(ui()), 20) or ''
     ok(L + 'L3 按「繼續」：排回等待', bool(shown) and tapped and 'VHSECRETNAME1.mp4' in x, texts(x))
     ok(L + 'L4 按「取消」要再確認一次，才真的取消', tap_text('取消', 30) and tap_text('取消下載', 30) and ended('3', 'removed'))
+    # P3-6：實機上完成的那一列被誤按「清除」不見了 → 也要確認，按「不要」什麼都不變
+    def acts():
+        return [x.get('act') for x in metrics() if x.get('kind') == 'list-act']
+    has2 = wait(lambda: 'VHSECRETNAME2.mp4' in ui(), 20)
+    asked = tap_text('清除', 30) and tap_text('不要', 30)
+    kept = wait(lambda: (lambda u: u if '下載清單' in u and 'VHSECRETNAME2.mp4' in u and 'text="拿掉"' not in u else None)(ui()), 20)
+    ok(L + 'L5 按「清除」要再確認，按「不要」那一列還在', bool(has2) and asked and bool(kept) and '清除' not in acts(), str(acts()))
+    gone = tap_text('清除', 30) and tap_text('拿掉', 30) and wait(lambda: (lambda u: '下載清單' in u and 'VHSECRETNAME2.mp4' not in u)(ui()), 20)
+    a = acts()
+    ok(L + 'L6 按「拿掉」才拿掉；按過的按鈕都有紀錄', bool(gone) and a.count('清除') == 1 and {'暫停', '繼續', '取消'} <= set(a), str(a))
     adb('shell', 'wm', 'size', 'reset')
     adb('shell', 'wm', 'density', 'reset')
     launch({'vh.test.builtin': 'off', 'vh.test.bg': 'off'})

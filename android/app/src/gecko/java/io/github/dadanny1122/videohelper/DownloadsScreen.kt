@@ -37,10 +37,23 @@ class DownloadsScreen(private val a: Activity, private val openPage: (String) ->
             .show().also { d ->
                 // 另外設定，按了才不會關掉清單
                 d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                    work { st -> st.all().filter { it.state == JobState.DONE }.forEach { st.cancel(it.id) } }
+                    AlertDialog.Builder(a).setMessage("把「完成」的紀錄都從清單拿掉？\n已存好的影片不會刪掉。")
+                        .setPositiveButton("全部清除") { _, _ ->
+                            note("清除已完成")
+                            work { st -> st.all().filter { it.state == JobState.DONE }.forEach { st.cancel(it.id) } }
+                        }.setNegativeButton("不要", null).show()
                 }
             }
         tick.run()
+    }
+
+    /**
+     * 按了哪個按鈕寫進原生紀錄（實機測到「列不見了卻查不出原因」）。只記按鈕和工作編號前 8 碼，不記檔名、網址。
+     * 也寫一行 Metrics 給模擬器測試核對
+     */
+    private fun note(what: String, id: String? = null) {
+        NativeBridge.log.add("", "download.list", null, "按「$what」" + (id?.let { "｜${it.take(8)}" } ?: ""))
+        Metrics.log("list-act", org.json.JSONObject().put("act", what))
     }
 
     /** 在背景做一件事，做完更新畫面 */
@@ -74,7 +87,7 @@ class DownloadsScreen(private val a: Activity, private val openPage: (String) ->
     private fun build(r: DownloadRow): RowView {
         val status = TextView(a)
         val bar = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
-        box.addView(TextView(a).apply { text = r.name; textSize = 16f; maxLines = 2; setPadding(0, dp(12), 0, 0); setOnClickListener { details(r.id) } })
+        box.addView(TextView(a).apply { text = DownloadRow.shortName(r.name); textSize = 16f; maxLines = 2; setPadding(0, dp(12), 0, 0); setOnClickListener { details(r.id) } })
         box.addView(status)
         box.addView(bar)
         box.addView(LinearLayout(a).apply {
@@ -85,12 +98,16 @@ class DownloadsScreen(private val a: Activity, private val openPage: (String) ->
 
     private fun act(r: DownloadRow, act: DownloadRow.Act) {
         val id = r.id
+        // 要再確認的，按下確認才記
+        if (act != DownloadRow.Act.CANCEL && act != DownloadRow.Act.REMOVE) note(act.label, id)
         when (act) {
             DownloadRow.Act.PAUSE -> work { Downloads.pause(a, id) }
             DownloadRow.Act.RESUME, DownloadRow.Act.RETRY -> work { if (!Downloads.get(a).resume(id)) toast("現在不能開始，請再試一次") }
             DownloadRow.Act.CANCEL -> AlertDialog.Builder(a).setMessage("取消後會刪掉已經下載的部分：\n${r.name}")
-                .setPositiveButton("取消下載") { _, _ -> work { Downloads.cancel(a, id) } }.setNegativeButton("不要", null).show()
-            DownloadRow.Act.REMOVE -> work { Downloads.cancel(a, id) }
+                .setPositiveButton("取消下載") { _, _ -> note(act.label, id); work { Downloads.cancel(a, id) } }.setNegativeButton("不要", null).show()
+            // 一按就消失又沒紀錄，清單剛好重畫時很容易按錯列（實機 720p 那一列）→ 也要確認
+            DownloadRow.Act.REMOVE -> AlertDialog.Builder(a).setMessage("從清單拿掉這一列？已存好的影片不會刪掉。\n${DownloadRow.shortName(r.name)}")
+                .setPositiveButton("拿掉") { _, _ -> note(act.label, id); work { Downloads.cancel(a, id) } }.setNegativeButton("不要", null).show()
             // 舊方式要由網頁發動 → 回到那一頁，請使用者再按一次 ⬇
             DownloadRow.Act.OLD -> work { st ->
                 val j = st.get(id) ?: return@work

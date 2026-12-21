@@ -38,6 +38,40 @@ class DownloadPolicy(private val sites: UrlGuard.Sites, private val now: () -> L
             return d.toLong()
         }
 
+        private val ENTITY = Regex("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});")
+        private val NAMED = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ",
+            "szlig" to "ß", "iexcl" to "¡", "iquest" to "¿", "hellip" to "…", "ndash" to "–", "mdash" to "—",
+            "lsquo" to "‘", "rsquo" to "’", "ldquo" to "“", "rdquo" to "”", "copy" to "©", "reg" to "®", "trade" to "™",
+            "aelig" to "æ", "AElig" to "Æ", "oslash" to "ø", "Oslash" to "Ø")
+        private val MARKS = mapOf("acute" to '\u0301', "grave" to '\u0300', "circ" to '\u0302', "uml" to '\u0308',
+            "tilde" to '\u0303', "ring" to '\u030A', "cedil" to '\u0327')
+        /** 文字方向控制字元：可以把「…mp4.exe」顯示成「…exe.mp4」，檔名一律拿掉 */
+        private fun bidi(c: Char) = c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' || c == '\u200E' || c == '\u200F' || c == '\u061C'
+
+        private fun entity(e: String): String? {
+            if (e.startsWith("#")) {
+                val cp = (if (e[1] == 'x' || e[1] == 'X') e.substring(2).toLongOrNull(16) else e.substring(1).toLongOrNull()) ?: return null
+                if (cp < 0x20 || cp in 0x7F..0x9F || cp in 0xD800..0xDFFF || cp > 0x10FFFF) return null
+                return String(Character.toChars(cp.toInt()))
+            }
+            NAMED[e]?.let { return it }
+            val m = MARKS[e.substring(1)] ?: return null
+            if (!e[0].isLetter()) return null
+            return java.text.Normalizer.normalize("${e[0]}$m", java.text.Normalizer.Form.NFC).takeIf { it.length == 1 }
+        }
+
+        /**
+         * 網頁標題常帶 HTML 字元碼（XVideos：compa&ntilde;erita）→ 換回原字，只換一層。
+         * 換完再去掉不能當檔名的字元和方向控制字元；結果不能用就保留原本的名字
+         */
+        fun cleanName(n: String): String {
+            val s = ENTITY.replace(n) { entity(it.groupValues[1]) ?: it.value }
+                .filterNot(::bidi)
+                .map { if (it.code < 0x20 || it.code == 0x7f || it in BAD_NAME_CHARS) '_' else it }.joinToString("")
+                .trim().trimStart('.').take(MAX_NAME).trim()
+            return if (nameOk(s)) s else n.filterNot(::bidi).ifEmpty { n }
+        }
+
         fun nameOk(n: String): Boolean =
             n.isNotEmpty() && n.length <= MAX_NAME && n == n.trim() && !n.startsWith(".") &&
                 n.none { it.code < 0x20 || it.code == 0x7f || it in BAD_NAME_CHARS }
@@ -74,6 +108,6 @@ class DownloadPolicy(private val sites: UrlGuard.Sites, private val now: () -> L
         seen[id] = t
         q.addLast(t)
         perTab.entries.removeAll { it.value.isEmpty() }
-        return Result(true, "OK", Request(id, tabId, pageUrl, url, name, size, UrlGuard.hostOf(url)))
+        return Result(true, "OK", Request(id, tabId, pageUrl, url, cleanName(name), size, UrlGuard.hostOf(url)))
     }
 }

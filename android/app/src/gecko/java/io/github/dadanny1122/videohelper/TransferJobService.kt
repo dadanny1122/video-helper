@@ -182,6 +182,7 @@ class TransferActionReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val id = i.data?.schemeSpecificPart ?: return
         if (!JobRules.idOk(id)) return
+        NativeBridge.log.add("", "download.notify", null, "按「${if (i.action == PAUSE) "暫停" else "取消"}」｜${id.take(8)}")
         val done = goAsync()
         Thread {
             runCatching {

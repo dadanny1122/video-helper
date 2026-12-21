@@ -159,4 +159,9 @@ class FinisherTest {
         assertNull(finish().state)                         // 已經完成的不會再存一次
         assertEquals(1, shelf.files.size)
     }
+
+    @Test fun recordsRealResolution() {         // P3-6：網站標的畫質常不準 → 完成時記下實際解析度
+        info = MediaInfo(true, 1_000_000, 854, 480)
+        assertEquals(Downloader.Result(JobState.DONE, StopReason.NONE, "854x480"), finish())
+    }
 }

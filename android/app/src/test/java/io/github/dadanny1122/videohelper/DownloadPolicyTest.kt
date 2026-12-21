@@ -122,4 +122,33 @@ class DownloadPolicyTest {
         assertEquals(3L, DownloadPolicy.whole(3)); assertEquals(3L, DownloadPolicy.whole(3.0))
         assertNull(DownloadPolicy.whole(3.5)); assertNull(DownloadPolicy.whole("3")); assertNull(DownloadPolicy.whole(Double.POSITIVE_INFINITY))
     }
+
+    // ---------- P3-6：網頁標題裡的 HTML 字元碼 ----------
+    @Test fun htmlEntitiesInName() {
+        val c = DownloadPolicy::cleanName
+        assertEquals("compañerita_480p.mp4", c("compa&ntilde;erita_480p.mp4"))                 // 實機 XVideos
+        assertEquals("Café Ñandú Über ç.mp4", c("Caf&eacute; &Ntilde;and&uacute; &Uuml;ber &ccedil;.mp4"))
+        assertEquals("A & B 'c' “d”.mp4", c("A &amp; B &#39;c&#x27; &ldquo;d&rdquo;.mp4"))
+        assertEquals("&ntilde;.mp4", c("&amp;ntilde;.mp4"))                                     // 只換一層
+        assertEquals("a &bogus; &#xZZ; &qtilde;.mp4", c("a &bogus; &#xZZ; &qtilde;.mp4"))        // 認不得的照原樣
+        assertEquals("a b.mp4", c("a&nbsp;b.mp4"))
+    }
+
+    @Test fun decodedNameStaysSafe() {
+        val c = DownloadPolicy::cleanName
+        assertEquals("a_b_c_.mp4", c("a&#47;b&lt;c&gt;.mp4"))                                     // 換出來的 / < > 不能留
+        assertEquals("a&#0;&#10;b.mp4", c("a&#0;&#10;b.mp4"))                                     // 控制字元的碼不換
+        assertEquals("x.mp4", c("&#46;&#46;&#47;x.mp4").trimStart('_'))                           // 不能變成 ../
+        assertFalse(c("&#46;&#46;&#47;x.mp4").startsWith("."))
+        assertEquals("abc.mp4", c("abc\u202E.mp4"))                                              // 方向控制字元拿掉
+        assertEquals("evilfdp.exe", c("evil&#8238;fdp.exe"))
+        for (raw in listOf("&#55296;.mp4", "&#x110000;.mp4", "&#128;.mp4")) assertEquals(raw, c(raw))   // 不合法的碼不換
+        val long = "&eacute;".repeat(40) + ".mp4"
+        assertTrue(DownloadPolicy.nameOk(c(long)))
+    }
+
+    @Test fun requestNameIsCleaned() {
+        val r = policy().check(req("name" to "compa&ntilde;erita 240p.mp4"))
+        assertTrue(r.ok); assertEquals("compañerita 240p.mp4", r.req!!.name)
+    }
 }
