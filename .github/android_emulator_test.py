@@ -584,13 +584,14 @@ def save_case():
         return r[-1] if r else {}
     a = run('run')
     d = json.dumps(a, ensure_ascii=False)
-    ok(L + 'S1 存檔：內容和 SHA-256 正確、看得到、.part 已刪', a.get('r1') == 'done:' and a.get('same') is True and a.get('partGone') is True and a.get('n1') == 1, d)
+    ok(L + 'S1 存檔：內容和 SHA-256 正確、看得到、.part 已刪、記下實際解析度', a.get('r1') == 'done:64x64' and a.get('same') is True and a.get('partGone') is True and a.get('n1') == 1, d)
     ok(L + 'S2 只有聲音的檔被擋下，沒有存', a.get('r2') == 'failed:NO_VIDEO' and a.get('n2') == 0, d)
     ok(L + 'S3 被截斷的檔被擋下，沒有存', a.get('r3') == 'failed:MP4_TRUNCATED' and a.get('n3') == 0, d)
     ok(L + 'S4 舊版資料庫升級後資料還在', a.get('upgrade') is True, d)
     b = run('after')
     d = json.dumps(b, ensure_ascii=False)
-    ok(L + 'S5 存到一半被強制停止：重開後存好，只有一個檔', a.get('ok') and b.get('s4') == 'interrupted' and b.get('r4') == 'done:' and b.get('n4') == 1, d)
+    ok(L + 'S5 存到一半被強制停止：重開後存好，只有一個檔', a.get('ok') and b.get('s4') == 'interrupted' and b.get('r4') == 'done:64x64' and b.get('n4') == 1, d)
+    # P3-6a：完成結果後面帶實際解析度（測試影片 64x64）；S6 是上次已存好、這次沒再讀影片，所以是空的
     ok(L + 'S6 已存好但還沒記成完成就被停：重開後不會存兩份', a.get('ok') and b.get('s5') == 'interrupted' and b.get('r5') == 'done:' and b.get('n5') == 1, d)
     ok(L + 'S7 測試檔都清掉了', b.get('ok') is True and b.get('left') == 0, d)
 
