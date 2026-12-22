@@ -22,7 +22,7 @@ class Downloader(
         const val RESERVE = 500L shl 20          // 手機至少留 500 MB
         const val STEP = 1L shl 20               // 每 1 MB 記一次進度、看一次剩餘空間
         private const val MAX_RESTARTS = 2       // 檔案一直變就不要一直重來
-        private val GONE = setOf(401, 403, 404, 410)
+        internal val GONE = setOf(401, 403, 404, 410)
     }
 
     enum class Stop { PAUSE, SYSTEM, CANCEL }
@@ -30,21 +30,27 @@ class Downloader(
     /** 一次下載用一個。stop 會馬上切斷連線，不用等讀取逾時 */
     class Control {
         private val lock = Object()
-        private var call: Call? = null
+        private val calls = HashMap<Int, Call>()      // 切片影片會同時有好幾個連線（P4-2），一個位置一個
+        private var halted = false
         @Volatile var stop: Stop? = null
             private set
 
         fun stop(s: Stop) = synchronized(lock) {
             if (stop == null || s == Stop.CANCEL) stop = s
-            call?.cancel()
+            calls.values.forEach(Call::cancel)
             lock.notifyAll()
         }
 
-        internal fun attach(c: Call) = synchronized(lock) { call = c; if (stop != null) c.cancel() }
+        internal fun attach(c: Call) = attachTo(0, c)
+        internal fun attachTo(slot: Int, c: Call) = synchronized(lock) { calls[slot] = c; if (stop != null || halted) c.cancel() }
+
+        /** 同時下載的其中一個失敗了：其他的也馬上停（跟使用者、系統叫停不一樣，不改 [stop]） */
+        internal fun halt() = synchronized(lock) { halted = true; calls.values.forEach(Call::cancel); lock.notifyAll() }
+        internal val over: Boolean get() = synchronized(lock) { stop != null || halted }
 
         internal fun sleep(ms: Long) = synchronized(lock) {
             val end = System.nanoTime() + ms * 1_000_000
-            while (stop == null) {
+            while (stop == null && !halted) {
                 val left = (end - System.nanoTime()) / 1_000_000
                 if (left <= 0) break
                 lock.wait(left)
@@ -57,36 +63,13 @@ class Downloader(
 
     /** 續傳時發現伺服器上的檔案跟原本不一樣（或不支援續傳）→ 從頭下載 */
     private class Changed : IOException("changed")
-    /** 工作在別的地方被取消了 */
-    private class Gone : IOException("gone")
-
     /** 只接受「等待」或「已中斷」的工作，其他回 null */
-    fun run(id: String, ctl: Control = Control(), onProgress: (Long, Long?) -> Unit = { _, _ -> }): Result? {
-        val job = store.move(id, JobState.RUNNING) ?: return null
-        val part = store.partFile(job)
-        val end: Result = try {
+    fun run(id: String, ctl: Control = Control(), onProgress: (Long, Long?) -> Unit = { _, _ -> }): Result? =
+        runJob(store, id, ctl, { store.partFile(it).delete() }) { job ->
+            val part = store.partFile(job)
             part.parentFile?.mkdirs()
             loop(id, part, ctl, onProgress)
-            Result(JobState.VERIFYING)
-        } catch (e: Gone) {
-            Result(null)
-        } catch (e: Exception) {
-            val s = NetStop.of(e)
-            Result(JobState.FAILED, s.reason, s.code)
         }
-        // 使用者或系統叫停時，連線被切斷會變成各種錯誤 → 以叫停的原因為準；但安全檢查擋下的照樣算擋下
-        val r = when {
-            end.state == null || ctl.stop == Stop.CANCEL -> Result(null)
-            end.state == JobState.VERIFYING || !end.reason.retry -> end
-            ctl.stop == Stop.PAUSE -> Result(JobState.PAUSED, StopReason.USER_PAUSED)
-            ctl.stop == Stop.SYSTEM -> Result(JobState.INTERRUPTED, StopReason.SYSTEM_STOPPED)
-            else -> end
-        }
-        if (r.state == null) { store.cancel(id); part.delete(); return r }
-        if (!r.reason.retry) part.delete()                   // 不能重試的（假檔、被擋）不留內容
-        if (store.move(id, r.state, r.reason) == null) { part.delete(); return Result(null) }
-        return r
-    }
 
     /** 下載到完整為止；斷線等一下再接，連續幾次都沒有進展才放棄 */
     private fun loop(id: String, part: File, ctl: Control, onProgress: (Long, Long?) -> Unit) {
@@ -193,4 +176,36 @@ class Downloader(
         while (n < want) { val k = read(buf, n, want - n); if (k < 0) break; n += k }
         return n
     }
+}
+
+/** 工作在別的地方被取消了 */
+internal class Gone : IOException("gone")
+
+/**
+ * 一個下載工作從開始到停下來的規則，一般 MP4（[Downloader]）和切片影片（[HlsDownloader]）共用。
+ * work 正常結束＝下載完，進「驗證中」；discard＝刪掉已下載的內容（取消、不能重試時）。
+ */
+internal fun runJob(store: DownloadStore, id: String, ctl: Downloader.Control, discard: (DownloadJob) -> Unit, work: (DownloadJob) -> Unit): Downloader.Result? {
+    val job = store.move(id, JobState.RUNNING) ?: return null
+    val end = try {
+        work(job)
+        Downloader.Result(JobState.VERIFYING)
+    } catch (e: Gone) {
+        Downloader.Result(null)
+    } catch (e: Exception) {
+        val s = NetStop.of(e)
+        Downloader.Result(JobState.FAILED, s.reason, s.code)
+    }
+    // 使用者或系統叫停時，連線被切斷會變成各種錯誤 → 以叫停的原因為準；但安全檢查擋下的照樣算擋下
+    val r = when {
+        end.state == null || ctl.stop == Downloader.Stop.CANCEL -> Downloader.Result(null)
+        end.state == JobState.VERIFYING || !end.reason.retry -> end
+        ctl.stop == Downloader.Stop.PAUSE -> Downloader.Result(JobState.PAUSED, StopReason.USER_PAUSED)
+        ctl.stop == Downloader.Stop.SYSTEM -> Downloader.Result(JobState.INTERRUPTED, StopReason.SYSTEM_STOPPED)
+        else -> end
+    }
+    if (r.state == null) { store.cancel(id); discard(job); return r }
+    if (!r.reason.retry) discard(job)                    // 不能重試的（假檔、被擋）不留內容
+    if (store.move(id, r.state, r.reason) == null) { discard(job); return Downloader.Result(null) }
+    return r
 }

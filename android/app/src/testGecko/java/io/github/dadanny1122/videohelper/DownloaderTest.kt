@@ -64,7 +64,7 @@ class DownloaderTest : MockSite() {
     private fun dl(waits: List<Long> = listOf(1, 1, 1)) = Downloader(net(), store, { free }, waits)
     private fun run(c: Downloader.Control = Downloader.Control()) = dl().run(id, c) { b, _ -> synchronized(progress) { progress += b } }!!
     private fun halfway(f: Files_) {           // 先下載一半、暫停在那裡，再排回等待
-        part.parentFile.mkdirs(); part.writeBytes(f.data.copyOf(f.data.size / 2))
+        part.parentFile!!.mkdirs(); part.writeBytes(f.data.copyOf(f.data.size / 2))
         store.move(id, JobState.RUNNING)
         store.progress(id, f.data.size / 2L, f.data.size.toLong(), f.etag, null)
         store.move(id, JobState.PAUSED, StopReason.USER_PAUSED); store.move(id, JobState.QUEUED)

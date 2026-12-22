@@ -55,7 +55,7 @@ class DownloadStoreTest {
 
     @Test fun blockedCannotRetryOrFallback() {
         for (r in StopReason.entries.filter { it != StopReason.NONE }) {
-            val blocked = r == StopReason.BLOCKED || r == StopReason.FAKE_FILE
+            val blocked = r == StopReason.BLOCKED || r == StopReason.FAKE_FILE || r == StopReason.UNSUPPORTED
             assertEquals(r.code, !blocked, JobRules.canMove(job(JobState.FAILED, r), JobState.QUEUED))
             assertEquals(r.code, r == StopReason.NETWORK || r == StopReason.SERVER_REFUSED, r.fallback)
         }
@@ -137,6 +137,19 @@ class DownloadStoreTest {
         val orphan = part(7, 3); val other = File(dir, "note.txt").apply { writeText("x") }
         store.recover()
         assertFalse(orphan.exists()); assertTrue(other.exists())
+    }
+
+    /** P4-2：切片影片的片段資料夾 */
+    @Test fun hlsFolders() {
+        fun dir(n: Int, vararg files: String) = File(dir, "${id(n)}.hls").apply { mkdirs(); files.forEach { File(this, it).writeBytes(ByteArray(10)) } }
+        (1..3).forEach(::add)
+        val a = dir(1, "00000.seg", "00001.seg", "00002.seg.tmp", "list.id"); val b = dir(2, "00000.seg"); val orphan = dir(7, "00000.seg")
+        store.move(id(1), JobState.RUNNING)
+        store.recover()
+        assertEquals(20L, table.get(id(1))!!.bytes)                                 // 只算下載完整的
+        assertTrue(a.exists() && b.exists()); assertFalse(orphan.exists())
+        store.cancel(id(2)); assertFalse(b.exists())
+        t += JobRules.KEEP_MS + 1; store.recover(); assertFalse(a.exists())
     }
 
     @Test fun urlsNeverInTextOrSecurityLog() {

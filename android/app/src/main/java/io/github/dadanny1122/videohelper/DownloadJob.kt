@@ -29,7 +29,8 @@ enum class StopReason(val code: String, val retry: Boolean, val fallback: Boolea
     VERIFY_FAILED("verify_failed", true, false),      // 下載完但影片是壞的：重試會從頭下載
     SAVE_FAILED("save_failed", true, false),          // 影片沒問題，但存不進「下載」：重試不用重新下載
     BLOCKED("blocked", false, false),                 // 不允許的網域、轉址到內網、DNS 查到非公開 IP
-    FAKE_FILE("fake_file", false, false);             // 內容不是影片
+    FAKE_FILE("fake_file", false, false),             // 內容不是影片
+    UNSUPPORTED("unsupported", false, false);         // 切片影片有加密、直播、缺片段等，不下載（P4-2）
 
     companion object { fun of(code: String): StopReason? = entries.firstOrNull { it.code == code } }
 }
@@ -55,6 +56,8 @@ data class DownloadJob(
 ) {
     /** 檔名由 id（32 個十六進位字元）決定，不另外存，網頁給的名字碰不到路徑 */
     val partName: String get() = "$id.part"
+    /** 切片影片的片段放在這個資料夾，合成 .part 之後就刪掉（P4-2） */
+    val hlsName: String get() = "$id.hls"
 
     /** data class 預設的 toString 會印出網址 → 只印安全的欄位 */
     override fun toString() = "DownloadJob(${id.take(8)} ${state.code} ${reason.code} $bytes/${total ?: "?"})"

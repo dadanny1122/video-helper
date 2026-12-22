@@ -38,6 +38,11 @@ class DownloadStore(private val table: JobTable, private val partDir: File, priv
         private set
 
     fun partFile(job: DownloadJob) = File(partDir, job.partName)
+    fun hlsDir(job: DownloadJob) = File(partDir, job.hlsName)
+
+    /** 實際已下載多少：.part，或切片影片已經下載完整的片段 */
+    private fun have(job: DownloadJob): Long = partFile(job).length().takeIf { it > 0 }
+        ?: hlsDir(job).listFiles()?.filter { it.name.endsWith(HlsDownloadFiles.DONE) }?.sumOf { it.length() } ?: 0
 
     @Synchronized fun all(): List<DownloadJob> = table.all()
     @Synchronized fun get(id: String): DownloadJob? = table.get(id)
@@ -69,29 +74,37 @@ class DownloadStore(private val table: JobTable, private val partDir: File, priv
     fun saved(id: String, uri: String, sha256: String?): DownloadJob? =
         table.get(id)?.takeIf { it.state == JobState.VERIFYING }?.copy(savedUri = uri, sha256 = sha256, updatedAt = now())?.also(table::put)
 
-    /** 取消：刪掉整筆紀錄和 .part */
+    /** 取消：刪掉整筆紀錄、.part 和片段 */
     @Synchronized
     fun cancel(id: String): Boolean {
         val j = table.get(id) ?: return false
         table.delete(id)
+        hlsDir(j).deleteRecursively()
         partFile(j).delete()            // 這裡沒刪成，下次啟動會當成沒人用的 .part 清掉
         return true
     }
 
-    /** 程序啟動時做一次：中斷的標成可重試、清過期的、清沒人用的 .part */
+    /** 程序啟動時做一次：中斷的標成可重試、清過期的、清沒人用的 .part 和片段 */
     @Synchronized
     fun recover() {
         val t = now()
         val cut = ArrayList<String>()
         table.all().forEach { j ->
             if (JobRules.expired(j, t)) table.delete(j.id)
-            else JobRules.recover(j, partFile(j).length(), t)?.let { table.put(it); cut += it.id }
+            else JobRules.recover(j, have(j), t)?.let { table.put(it); cut += it.id }
         }
         cutAtStart = cut
-        val keep = table.all().filter { it.state != JobState.DONE }.map { it.partName }.toSet()
-        partDir.listFiles()?.forEach { if (it.isFile && it.name.endsWith(".part") && it.name !in keep) it.delete() }
+        val keep = table.all().filter { it.state != JobState.DONE }.flatMap { listOf(it.partName, it.hlsName) }.toSet()
+        partDir.listFiles()?.forEach {
+            if (it.name in keep) return@forEach
+            if (it.isFile && it.name.endsWith(".part")) it.delete()
+            if (it.isDirectory && it.name.endsWith(".hls")) it.deleteRecursively()
+        }
     }
 }
+
+/** 片段資料夾裡的檔名：下載完整才會改成這個結尾，所以看到就是可以用的 */
+object HlsDownloadFiles { const val DONE = ".seg" }
 
 class SqliteJobTable(c: Context, file: File) : JobTable {
     companion object {
