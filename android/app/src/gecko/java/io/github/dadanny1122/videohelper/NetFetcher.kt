@@ -114,7 +114,8 @@ class NetFetcher(
         return from.resolve(loc) ?: throw NetStop(StopReason.BLOCKED, "NET_SCHEME")       // 不是 http／https
     }
 
-    private fun guard(pageUrl: String, url: String) {
+    /** 連線前的網址檢查；[open] 每一跳都會做，切片影片還會在開始前先把整份清單檢查一遍 */
+    fun guard(pageUrl: String, url: String) {
         UrlGuard.checkMedia(pageUrl, url, sites)?.let { throw NetStop(StopReason.BLOCKED, it) }
     }
 }

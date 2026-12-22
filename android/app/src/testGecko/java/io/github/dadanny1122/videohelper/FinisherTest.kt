@@ -54,7 +54,7 @@ class FinisherTest {
     private fun finish(c: Downloader.Control = Downloader.Control()) = fin().finish(id, c)
 
     private fun ready(d: ByteArray = good, total: Long? = d.size.toLong()) {
-        store.cancel(id); part.parentFile.mkdirs()
+        store.cancel(id); part.parentFile!!.mkdirs()
         store.create(DownloadPolicy.Request(id, 1, "https://p/", "https://u/", "a.mp4", null, "h"), "s")
         store.move(id, JobState.RUNNING); store.progress(id, 0, total, null, null); part.writeBytes(d); store.move(id, JobState.VERIFYING)
     }

@@ -50,6 +50,7 @@ data class DownloadRow(val id: String, val name: String, val status: String, /**
             StopReason.SAVE_FAILED -> "存不進「下載」資料夾"
             StopReason.BLOCKED -> "被安全檢查擋下"
             StopReason.FAKE_FILE -> "網站給的不是影片"
+            StopReason.UNSUPPORTED -> "這種影片不支援下載"
             StopReason.NONE, StopReason.PROCESS_DIED, StopReason.USER_PAUSED, StopReason.SYSTEM_STOPPED -> "已停止"
         }
     }

@@ -26,7 +26,7 @@ abstract class MockSite {
     protected val pub = "93.184.216.34"
     protected val server = MockWebServer()
     protected val dns = HashMap<String, List<String>>()
-    protected val asked = ArrayList<String>()
+    protected val asked: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())      // P4-2 會同時連好幾個
     protected var dialed = 0
 
     private val cert = HeldCertificate.Builder().addSubjectAlternativeName("*.phncdn.com").addSubjectAlternativeName("*.pornhub.com").build()
