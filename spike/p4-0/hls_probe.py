@@ -2,7 +2,8 @@
 """P4-0 驗證（不合併）：看各網站的切片影片（HLS）長什麼樣子，並抓幾段樣本給手機測合成。
 
 在使用者電腦上跑（需要 yt_dlp，用 repo 的 requirements.txt 那套就好）：
-    python spike/p4-0/hls_probe.py 輸出資料夾 網址1 網址2 ...
+    python spike/p4-0/hls_probe.py 輸出資料夾 [--start 段數] 網址1 網址2 ...
+--start：從第幾段開始抓（片頭常是靜音的片商警告，測聲音要從中間抓）
 網址可以是影片頁（交給 yt_dlp 找出 m3u8），也可以直接是 .m3u8。
 
 每個網址做的事：
@@ -23,6 +24,7 @@ import urllib.parse
 import urllib.request
 
 SEGMENTS = 4
+START = 0
 TIMEOUT = 30
 
 
@@ -118,10 +120,14 @@ def fetch_track(pl, headers, d, prefix):
         b = get(pl['init']['url'], headers, rng)
         open(os.path.join(d, prefix + 'init.mp4'), 'wb').write(b)
         files.append({'file': prefix + 'init.mp4', 'init': True, 'bytes': len(b), 'kind': kind(b)})
-    for i, s in enumerate(pl['segments'][:SEGMENTS]):
+    for i, s in enumerate(pl['segments']):
         rng = None
         if s['range']:
-            rng, last = http_range(s['range'], last)
+            rng, last = http_range(s['range'], last)     # BYTERANGE 的起點要一段一段算，跳過的也要算
+        if i < START:
+            continue
+        if i >= START + SEGMENTS:
+            break
         b = get(s['url'], headers, rng)
         ext = {'ts': '.ts', 'fmp4': '.m4s', 'adts': '.aac'}.get(kind(b), '.bin')
         name = f'{prefix}{i}{ext}'
@@ -198,7 +204,10 @@ def probe(n, url, out):
 
 
 def main():
+    global START
     out, urls = sys.argv[1], sys.argv[2:]
+    if urls[:1] == ['--start']:
+        START, urls = int(urls[1]), urls[2:]
     os.makedirs(out, exist_ok=True)
     rs = []
     for n, u in enumerate(urls, 1):

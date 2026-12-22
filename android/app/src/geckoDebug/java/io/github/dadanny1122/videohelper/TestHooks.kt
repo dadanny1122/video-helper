@@ -349,6 +349,8 @@ object TestHooks {
             val mux = android.media.MediaMuxer(outFile.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val exs = sources.map { android.media.MediaExtractor().apply { setDataSource(it.path) } }
             val map = HashMap<Pair<Int, Int>, Int>()
+            val aacTracks = HashSet<Int>()
+            var csdMade = false
             var bufSize = 4 shl 20
             exs.forEachIndexed { e, x ->
                 for (i in 0 until x.trackCount) {
@@ -357,11 +359,14 @@ object TestHooks {
                     if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
                     if (map.values.isNotEmpty() && map.keys.any { (pe, pi) -> exs[pe].getTrackFormat(pi).getString(android.media.MediaFormat.KEY_MIME)?.substringBefore('/') == mime.substringBefore('/') }) continue   // 每種只要一軌
                     x.selectTrack(i)
+                    if (mime == "audio/mp4a-latm" && !fmt.containsKey("csd-0")) adtsCsd(sources[e], i)?.let { fmt.setByteBuffer("csd-0", it); csdMade = true }
                     if (fmt.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) bufSize = maxOf(bufSize, fmt.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE))
                     map[e to i] = mux.addTrack(fmt)
+                    if (mime == "audio/mp4a-latm") aacTracks += map.getValue(e to i)
                 }
             }
-            o.put("muxTracks", map.size)
+            o.put("muxTracks", map.size).put("csdMade", csdMade)
+            var adts = 0
             mux.start()
             val buf = java.nio.ByteBuffer.allocateDirect(bufSize)
             val info = android.media.MediaCodec.BufferInfo()
@@ -377,12 +382,19 @@ object TestHooks {
                 if (n < 0) break
                 var pts = ex.sampleTime - base
                 if (pts < 0) { negative++; pts = 0 }
-                info.set(0, n, pts, if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                // 第 1 輪實測：TS 拿出來的 AAC 每格前面還帶 ADTS 標頭（FF F1…），MP4 裡不能有 → 手機播放沒聲音。拿掉
+                var off = 0
+                if (track in aacTracks && n > 7 && buf.get(0).toInt() and 0xFF == 0xFF && buf.get(1).toInt() and 0xF0 == 0xF0) {
+                    off = if (buf.get(1).toInt() and 1 == 1) 7 else 9
+                    adts++
+                }
+                info.set(off, n - off, pts, if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                 mux.writeSampleData(track, buf, info)
                 samples++
                 ex.advance()
             }
             mux.stop(); mux.release(); exs.forEach { it.release() }
+            o.put("adtsStripped", adts)
             o.put("samples", samples).put("negativePts", negative).put("baseUs", base).put("muxMs", System.currentTimeMillis() - t0)
 
             // 合成後檢查
@@ -409,6 +421,23 @@ object TestHooks {
         }.onFailure { o.put("ok", false).put("error", "${it.javaClass.simpleName}: ${it.message?.take(200)}") }
         o.put("ms", System.currentTimeMillis() - t0)
         Metrics.log("test-hls", o)
+    }
+
+    /** 軌道沒有 csd-0 時，從第一格的 ADTS 標頭做出 AudioSpecificConfig（2 bytes） */
+    private fun adtsCsd(f: java.io.File, track: Int): java.nio.ByteBuffer? {
+        val x = android.media.MediaExtractor()
+        try {
+            x.setDataSource(f.path); x.selectTrack(track)
+            val b = java.nio.ByteBuffer.allocate(1 shl 16)
+            if (x.readSampleData(b, 0) < 7) return null
+            val h = ByteArray(4).also { b.get(it) }
+            if (h[0].toInt() and 0xFF != 0xFF || h[1].toInt() and 0xF0 != 0xF0) return null
+            val obj = (h[2].toInt() shr 6 and 3) + 1
+            val sr = h[2].toInt() shr 2 and 0xF
+            val ch = (h[2].toInt() and 1 shl 2) or (h[3].toInt() shr 6 and 3)
+            val v = (obj shl 11) or (sr shl 7) or (ch shl 3)
+            return java.nio.ByteBuffer.wrap(byteArrayOf((v shr 8).toByte(), v.toByte()))
+        } finally { x.release() }
     }
 
     /** 一個檔裡的軌道：類型、大小、取樣率、時長、第一個樣本的時間 */
