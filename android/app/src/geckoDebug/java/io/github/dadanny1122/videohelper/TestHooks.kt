@@ -366,7 +366,9 @@ object TestHooks {
                 }
             }
             o.put("muxTracks", map.size).put("csdMade", csdMade)
-            var adts = 0
+            var adts = 0          // 拆出來的 AAC 片段數
+            var adtsBad = 0       // 有 ADTS 標頭但拆不乾淨的包數（應該是 0）
+            var lastAudio = -1L
             mux.start()
             val buf = java.nio.ByteBuffer.allocateDirect(bufSize)
             val info = android.media.MediaCodec.BufferInfo()
@@ -382,19 +384,28 @@ object TestHooks {
                 if (n < 0) break
                 var pts = ex.sampleTime - base
                 if (pts < 0) { negative++; pts = 0 }
-                // 第 1 輪實測：TS 拿出來的 AAC 每格前面還帶 ADTS 標頭（FF F1…），MP4 裡不能有 → 手機播放沒聲音。拿掉
-                var off = 0
-                if (track in aacTracks && n > 7 && buf.get(0).toInt() and 0xFF == 0xFF && buf.get(1).toInt() and 0xF0 == 0xF0) {
-                    off = if (buf.get(1).toInt() and 1 == 1) 7 else 9
-                    adts++
+                val flags = if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                // 第 2 輪實測：TS 拿出來的一包聲音有約 10 個 AAC 片段，只拿掉第一個標頭 → 聲音像倍速。拆成一格一個片段，時間各加 1024/取樣率
+                val split = if (track in aacTracks) HlsSpike.splitAdts(buf, n) else null
+                if (split != null) {
+                    if (!split.ok) adtsBad++
+                    split.frames.forEachIndexed { k, f ->
+                        val at = maxOf(pts + k * 1024L * 1_000_000 / split.rate, lastAudio + 1)
+                        info.set(f.off, f.len, at, flags)
+                        mux.writeSampleData(track, buf, info)
+                        lastAudio = at
+                        samples++; adts++
+                    }
+                    ex.advance()
+                    continue
                 }
-                info.set(off, n - off, pts, if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                info.set(0, n, pts, flags)
                 mux.writeSampleData(track, buf, info)
                 samples++
                 ex.advance()
             }
             mux.stop(); mux.release(); exs.forEach { it.release() }
-            o.put("adtsStripped", adts)
+            o.put("aacFrames", adts).put("adtsBad", adtsBad)
             o.put("samples", samples).put("negativePts", negative).put("baseUs", base).put("muxMs", System.currentTimeMillis() - t0)
 
             // 合成後檢查
@@ -416,6 +427,16 @@ object TestHooks {
             shelf.open(uri).use { os -> outFile.inputStream().use { it.copyTo(os) } }
             shelf.publish(uri); shelf.done(uri)
             o.put("saved", true)
+            // 有 B 畫格：再存一份改過解碼時間的（檔名多一個 f），兩個給人比較拖時間軸
+            val fix = HlsSpike.evenDecodeTimes(outFile)
+            o.put("dtsFix", fix ?: "no-bframes")
+            if (fix?.startsWith("ok") == true) {
+                o.put("fixedOut", tracks(outFile)).put("fixedCheck", Mp4Check.problem(outFile) ?: "ok")
+                val uri2 = shelf.create("vhhls_${which}f.mp4")
+                shelf.open(uri2).use { os -> outFile.inputStream().use { it.copyTo(os) } }
+                shelf.publish(uri2); shelf.done(uri2)
+                o.put("savedFixed", true)
+            }
             tmp.deleteRecursively()
             o.put("ok", true)
         }.onFailure { o.put("ok", false).put("error", "${it.javaClass.simpleName}: ${it.message?.take(200)}") }
