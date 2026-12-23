@@ -1,0 +1,4 @@
+{
+  "note": "暫時放行的漏洞（.github/android_update.py）。id 寫 CVE／GHSA 編號，GeckoView 落後寫 GECKOVIEW；until 過了自動恢復擋下；why 寫為什麼沒關係。加進來要擁有者同意。",
+  "allow": []
+}

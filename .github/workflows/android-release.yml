@@ -73,6 +73,9 @@ jobs:
           set -e
           gradle --no-daemon assembleGeckoRelease -PvhOfficial=true
           gradle --no-daemon -q :app:dependencies --configuration geckoReleaseRuntimeClasspath -PvhOfficial=true > ../deps.txt
+      # P5-4：有高風險漏洞、或 GeckoView 落後太久就不發布（在你核准之前就停）
+      - name: Known vulnerabilities (blocks the release)
+        run: python3 -I .github/android_update.py vuln --block deps.txt
       - name: Native library fingerprints (deps.lock.json)
         run: python3 -I .github/android_deps_check.py
       - name: Release has no debug entry points

@@ -77,6 +77,10 @@ dependencies {
     // P3-2a：App 自己下載（NetFetcher）。strictly＝寫死版本；檔案指紋在 android/deps.lock.json，CI 核對
     "geckoImplementation"("com.squareup.okhttp3:okhttp") { version { strictly("4.12.0") } }
     "geckoImplementation"("com.squareup.okio:okio") { version { strictly("3.6.0") } }
+    // P5-4：GeckoView 帶進來的 guava 33.3.1 有 CVE-2026-102554，至少用修好的版本；GeckoView 自己升到更新的就用它的
+    constraints {
+        "geckoImplementation"("com.google.guava:guava:33.7.2-android") { because("CVE-2026-102554") }
+    }
     "testGeckoImplementation"("com.squareup.okhttp3:mockwebserver:4.12.0")
     "testGeckoImplementation"("com.squareup.okhttp3:okhttp-tls:4.12.0")
     // P2-5a：純 Kotlin 的 JUnit 測試（UrlGuard）；android.jar 的 org.json 只是空殼，測試要真的實作

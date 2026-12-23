@@ -1,0 +1,110 @@
+name: Android update (weekly)
+
+# P5-4（docs/mobile/09 §6.15）：GeckoView 有新版就準備好更新 PR；已發布的 App 用到有漏洞的套件就通知。
+# 機器人推不進 main，不會自己合併、也不會自己發布
+on:
+  schedule:
+    - cron: '43 1 * * 3'      # 台灣星期三 09:43（Firefox 通常星期二發布）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-update
+  cancel-in-progress: false
+
+jobs:
+  geckoview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write          # 推 bot/geckoview-* 分支（main 有規則擋住）
+      pull-requests: write     # 開 PR
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: python3 -I .github/android_update.py selftest
+      - id: chk
+        run: python3 -I .github/android_update.py check
+      - name: Prepare update branch
+        id: prep
+        if: steps.chk.outputs.newer == '1'
+        env:
+          NEW: ${{ steps.chk.outputs.latest }}
+        run: |
+          set -e
+          b="bot/geckoview-$NEW"
+          if git ls-remote --exit-code origin "refs/heads/$b" >/dev/null; then
+            echo "::notice title=GeckoView::$b 已經準備好了，等你合併"; exit 0
+          fi
+          python3 -I .github/android_update.py apply "$NEW"
+          git checkout -q -b "$b"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Android：瀏覽器核心 GeckoView 更新到 $NEW" -- android/gradle.properties android/CHANGELOG.md
+          git push -q origin "HEAD:refs/heads/$b"
+          echo "branch=$b" >> "$GITHUB_OUTPUT"
+      - name: Open PR (or give a link)
+        id: pr
+        if: steps.prep.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.chk.outputs.current }}
+          NEW: ${{ steps.chk.outputs.latest }}
+          MAJOR: ${{ steps.chk.outputs.major }}
+          APP: ${{ steps.prep.outputs.app }}
+          B: ${{ steps.prep.outputs.branch }}
+        run: |
+          {
+            echo "GeckoView \`$OLD\` → \`$NEW\`，App 版本 v$APP。"
+            if [ "$MAJOR" = "1" ]; then echo; echo "⚠ 這是大版本更新，可能要一起改編譯設定；CI 沒過就先不要合併。"; fi
+            echo
+            echo "1. 機器人開的 PR 要你按一次核准，CI 才會跑（PR 下方的核准按鈕）"
+            echo "2. 等 build、ext-tests、emulator 全部通過，再合併"
+            echo "3. 合併後會準備發布 v$APP，一樣要你核准簽章"
+            echo
+            echo "修了哪些漏洞：https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/"
+            echo "以前沒合併的 \`bot/geckoview-*\` PR 可以直接關掉。"
+          } > body.md
+          if url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$B" --title "Android：GeckoView 更新到 $NEW（v$APP）" --body-file body.md 2>err.txt); then
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=開不了 PR::$(head -c 200 err.txt)（改給建立 PR 的連結）"
+            echo "url=https://github.com/$GITHUB_REPOSITORY/compare/main...$B?expand=1" >> "$GITHUB_OUTPUT"
+          fi
+          echo "- 瀏覽器核心 $OLD → **$NEW**，打開連結照步驟核准、合併" > notes.md
+      - name: Tell Discord
+        if: steps.pr.outputs.url != ''
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          URL: ${{ steps.pr.outputs.url }}
+        run: python3 .github/discord_notify.py "📱 Android 版瀏覽器核心有新版，等你合併" notes.md "$URL"
+
+  # 查的是使用者手機上那一版（最新的 android-v* 發布附件），不是 main
+  vulnerabilities:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Component list of the latest Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/android-v" --paginate -q '.[].ref' | sed 's:refs/tags/::' | sort -V | tail -1)
+          echo "::notice title=漏洞檢查::檢查已發布的 $tag"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p components-android.lock.json -D rel
+      - id: v
+        env:
+          VULN_MD: vuln.md
+        run: python3 -I .github/android_update.py vuln --block rel/components-android.lock.json
+      - name: Tell Discord
+        if: failure() && steps.v.outcome == 'failure'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          [ -s vuln.md ] || echo "這次查不到漏洞資料，打開連結看原因" > vuln.md
+          python3 .github/discord_notify.py "⚠ Android 版要處理：漏洞或核心太舊" vuln.md "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
