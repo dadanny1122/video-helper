@@ -133,6 +133,15 @@ class DownloadStoreTest {
         assertFalse(f1.exists() || f2.exists())
     }
 
+    /** P5-5：退回舊程式時，新版留下的資料表能不能照用 */
+    @Test fun newerTableUsableOnlyIfWeCanStillWrite() {
+        val ours = JobColumns.NAMES.map { JobColumns.Col(it, it == "id", false) }
+        fun extra(notNull: Boolean, default: Boolean) = ours + JobColumns.Col("future", notNull, default)
+        assertTrue(JobColumns.usable(ours)); assertTrue(JobColumns.usable(extra(false, false))); assertTrue(JobColumns.usable(extra(true, true)))
+        assertFalse(JobColumns.usable(extra(true, false)))              // 一定要填的新欄位：舊程式不會填，寫不進去
+        assertFalse(JobColumns.usable(ours.drop(1))); assertFalse(JobColumns.usable(emptyList()))
+    }
+
     @Test fun orphanPartsRemovedOtherFilesKept() {
         val orphan = part(7, 3); val other = File(dir, "note.txt").apply { writeText("x") }
         store.recover()

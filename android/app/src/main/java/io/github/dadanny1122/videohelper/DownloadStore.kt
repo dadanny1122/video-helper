@@ -106,6 +106,21 @@ class DownloadStore(private val table: JobTable, private val partDir: File, priv
 /** 片段資料夾裡的檔名：下載完整才會改成這個結尾，所以看到就是可以用的 */
 object HlsDownloadFiles { const val DONE = ".seg" }
 
+/** 資料庫欄位的規則（P5-5）。不碰 Android API，JUnit 直接測 */
+object JobColumns {
+    data class Col(val name: String, val notNull: Boolean, val hasDefault: Boolean)
+
+    val NAMES = setOf("id", "name", "site", "url", "page_url", "state", "reason", "bytes", "total", "etag", "last_modified", "created_at", "updated_at", "saved_uri", "sha256")
+
+    /** 比較新的 App 留下的資料表，這一版能不能照用：我們要的欄位都在，多出來的欄位不填也能寫入 */
+    fun usable(have: List<Col>): Boolean =
+        have.map { it.name }.containsAll(NAMES) && have.none { it.name !in NAMES && it.notNull && !it.hasDefault }
+}
+
+/**
+ * 改資料表的規則（P5-5，docs/mobile/14 §4）：只加「可以空白」的欄位，用 [addColumn]；不改名、不刪、不改意思。
+ * 這樣退回舊程式時清單還能用，之後再升級也不會因為欄位已經在而出錯。
+ */
 class SqliteJobTable(c: Context, file: File) : JobTable {
     companion object {
         const val FILE = "downloads.db"
@@ -120,9 +135,25 @@ class SqliteJobTable(c: Context, file: File) : JobTable {
         override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() } }
         override fun onCreate(db: SQLiteDatabase) = db.execSQL(CREATE)
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion < 2) { db.execSQL("ALTER TABLE jobs ADD COLUMN saved_uri TEXT"); db.execSQL("ALTER TABLE jobs ADD COLUMN sha256 TEXT") }   // P3-4
+            if (oldVersion < 2) { addColumn(db, "saved_uri", "TEXT"); addColumn(db, "sha256", "TEXT") }   // P3-4
+        }
+        /** 退回舊程式（P5-5）：預設會丟例外，下載清單就打不開。能照用就照用，不能才重建（只少掉清單，影片都還在） */
+        override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (JobColumns.usable(columns(db))) return
+            db.execSQL("DROP TABLE IF EXISTS jobs")
+            db.execSQL(CREATE)
         }
     }.apply { setWriteAheadLoggingEnabled(false) }      // WAL 檔會留下舊內容
+
+    private fun columns(db: SQLiteDatabase): List<JobColumns.Col> = db.rawQuery("PRAGMA table_info(jobs)", null).use { c ->
+        val out = ArrayList<JobColumns.Col>()
+        while (c.moveToNext()) out += JobColumns.Col(c.getString(c.getColumnIndexOrThrow("name")), c.getInt(c.getColumnIndexOrThrow("notnull")) != 0, !c.isNull(c.getColumnIndexOrThrow("dflt_value")))
+        out
+    }
+
+    private fun addColumn(db: SQLiteDatabase, name: String, type: String) {
+        if (columns(db).none { it.name == name }) db.execSQL("ALTER TABLE jobs ADD COLUMN $name $type")
+    }
 
     override fun all(): List<DownloadJob> = query(null, null)
     override fun get(id: String): DownloadJob? = query("id=?", arrayOf(id)).firstOrNull()

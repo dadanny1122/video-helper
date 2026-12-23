@@ -220,6 +220,16 @@ object TestHooks {
                 val t = SqliteJobTable(c, f)
                 val old = t.get(saveId(9))
                 o.put("upgrade", old?.name == "old.mp4" && old.bytes == 5L && old.savedUri == null && run { t.put(old.copy(savedUri = "u", sha256 = "s")); t.get(saveId(9))?.sha256 == "s" })
+                // P5-5 退回舊程式：把資料庫改成「比較新的 App 留下的」，再用這一版打開
+                fun reopen(version: Int, vararg sql: String): SqliteJobTable {
+                    android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db -> sql.forEach(db::execSQL); db.version = version }
+                    return SqliteJobTable(c, f)
+                }
+                fun writes(x: SqliteJobTable) = x.get(saveId(9))?.let { j -> x.put(j.copy(bytes = j.bytes + 1)); x.get(saveId(9))?.bytes == j.bytes + 1 } == true
+                o.put("down", writes(reopen(99, "ALTER TABLE jobs ADD COLUMN future TEXT")))                     // 多一個欄位：清單還在、還能寫
+                o.put("upAgain", writes(reopen(1)))                                                              // 退回後再升級：欄位已經在，不能出錯
+                val lost = reopen(99, "ALTER TABLE jobs ADD COLUMN must TEXT NOT NULL DEFAULT 'x'", "ALTER TABLE jobs RENAME COLUMN name TO title")
+                o.put("rebuilt", lost.all().isEmpty() && run { lost.put(old!!); lost.get(saveId(9))?.name == "old.mp4" })      // 完全不能用：重建
             } else {
                 for (n in 4..5) {
                     o.put("s$n", st.get(saveId(n))?.state?.code ?: "")

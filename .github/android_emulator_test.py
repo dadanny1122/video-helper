@@ -15,7 +15,7 @@ R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
 U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
-S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
+S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）；S8 退回舊程式的資料庫（P5-5）。
 L1～L4 下載清單（P3-5a）：真的點畫面上的暫停、繼續、取消（不連網）。L5～L6（P3-6）：「清除」要確認、按鈕有紀錄。
 D1～D3 按了「下載」之後走新方式或舊方式（P3-5b，不連網）。
 N1～N8 真的連網下載（P3-6b）：正式的 NetFetcher／Downloader／Finisher 對這支程式的假影片網站（直接 TLS，port 8889，測試 CA）：
@@ -803,6 +803,7 @@ def save_case():
     ok(L + 'S2 只有聲音的檔被擋下，沒有存', a.get('r2') == 'failed:NO_VIDEO' and a.get('n2') == 0, d)
     ok(L + 'S3 被截斷的檔被擋下，沒有存', a.get('r3') == 'failed:MP4_TRUNCATED' and a.get('n3') == 0, d)
     ok(L + 'S4 舊版資料庫升級後資料還在', a.get('upgrade') is True, d)
+    ok(L + 'S8 退回舊程式：下載清單還在或安全重建，之後再升級也不出錯（P5-5）', a.get('down') is True and a.get('upAgain') is True and a.get('rebuilt') is True, d)
     b = run('after')
     d = json.dumps(b, ensure_ascii=False)
     ok(L + 'S5 存到一半被強制停止：重開後存好，只有一個檔', a.get('ok') and b.get('s4') == 'interrupted' and b.get('r4') == 'done:64x64' and b.get('n4') == 1, d)

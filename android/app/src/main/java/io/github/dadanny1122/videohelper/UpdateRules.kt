@@ -35,11 +35,12 @@ object UpdateRules {
         val newer = (0 until refs.length()).mapNotNull { refs.optJSONObject(it)?.optString("ref")?.takeIf { r -> r.startsWith("refs/tags/$TAG") }?.removePrefix("refs/tags/$TAG") }
             .mapNotNull { v -> code(v)?.let { v to it } }.filter { it.second > now }.sortedByDescending { it.second }
         // 版本號在、但發布被收回（或附件還沒傳完）的跳過，最多看 3 個
-        newer.take(3).firstOrNull { published(get(releaseApi(it.first)), it.first) }?.let { Newer(it.first) } ?: Latest
+        newer.take(3).firstOrNull { published(it.first, get) }?.let { Newer(it.first) } ?: Latest
     } catch (e: Exception) { Failed(e.message?.takeIf { it.matches(Regex("[A-Z_0-9]{1,30}")) } ?: e.javaClass.simpleName.take(40)) }
 
-    private fun published(json: String, v: String): Boolean {
-        val r = JSONObject(json)
+    private fun published(v: String, get: (String) -> String): Boolean {
+        // 收回的版本（改成草稿或刪掉發布），GitHub 對外回 404 → 當成沒有這一版；其他錯誤照樣往外丟
+        val r = JSONObject(try { get(releaseApi(v)) } catch (e: java.io.IOException) { if (e.message == "HTTP_404") return false; throw e })
         val files = r.optJSONArray("assets") ?: return false
         return r.optString("tag_name") == TAG + v && !r.optBoolean("draft") &&
             (0 until files.length()).any { files.optJSONObject(it)?.optString("name") == "VideoHelper-Android-$v.apk" }
