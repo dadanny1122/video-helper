@@ -86,7 +86,8 @@ KNOWN_HOSTS = {
     'services.addons.mozilla.org', 'versioncheck-bg.addons.mozilla.org', 'versioncheck.addons.mozilla.org', 'addons.mozilla.org',
     'safebrowsing.googleapis.com', 'aus5.mozilla.org', 'push.services.mozilla.com',
 }
-PLAIN = []                                   # 沒加密的 http 請求（主機名稱）；測試網站以外的都要是 0
+KNOWN_HTTP = {'firefox-portal-detection.com'}  # 瀏覽器核心確認網路通不通（Mozilla bug 2049252），本來就是沒加密的 http；只准這一個，也要寫在隱私說明
+PLAIN = []                                   # 沒加密的 http 請求（主機名稱）；測試網站以外的只准 KNOWN_HTTP
 TLS = {'ok': [], 'err': [], 'refused': []}   # 代理看到的 https 連線（主機名稱），失敗時用來判斷原因
 TEST_HOSTS = ('www.pornhub.com', 'example.com', 'ev.phncdn.com')
 CTX = None
@@ -715,8 +716,9 @@ def hosts_case():
     seen = set(TLS['refused']) - set(AD_RES.values())
     extra = sorted(seen - KNOWN_HOSTS)
     RUN['hosts'] = {'https': sorted(seen), 'http': sorted(set(PLAIN) - set(AD_RES.values()))}
-    ok(MODE['label'] + 'W1 只連隱私說明列出的主機', bool(seen) and not extra and not RUN['hosts']['http'],
-       f"不在清單：{extra}｜http：{RUN['hosts']['http']}｜全部：{sorted(seen)}")
+    http = sorted(set(RUN['hosts']['http']) - KNOWN_HTTP)
+    ok(MODE['label'] + 'W1 只連隱私說明列出的主機', bool(seen) and not extra and not http,
+       f"不在清單：{extra}｜不該有的 http：{http}｜全部 https：{sorted(seen)}｜全部 http：{RUN['hosts']['http']}")
 
 
 def bg_case():

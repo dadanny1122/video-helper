@@ -43,6 +43,7 @@
 <div class="c"><b>在網址列打的不是網址</b>會拿去 DuckDuckGo 搜尋，所以它會收到你打的字。<br><code>duckduckgo.com</code></div>
 <div class="c"><b>危險網站警告（Google 安全瀏覽）</b>定期下載危險網站的清單，在手機上比對。疑似符合時，才會再問 Google，送出的是網址雜湊值的一小段，不是網址。<br><code>safebrowsing.googleapis.com</code></div>
 <div class="c"><b>瀏覽器核心的安全資料（Mozilla）</b>下載憑證撤銷清單、擴充功能黑名單、追蹤者清單和核心設定。<br><code>firefox.settings.services.mozilla.com　firefox-settings-attachments.cdn.mozilla.net　content-signature-2.cdn.mozilla.net　aus5.mozilla.org　push.services.mozilla.com</code></div>
+<div class="c"><b>確認網路通不通（Mozilla）</b>瀏覽器核心會連一個固定的測試網址，看網路能不能用。這是清單裡唯一沒加密的連線（http），同一個 Wi-Fi 的人可能看得到你連了它，但裡面沒有你看的網站。<br><code>firefox-portal-detection.com</code></div>
 <div class="c"><b>擴充功能（Mozilla）</b>安裝和每天檢查更新時，會送出已安裝擴充的編號和版本。<br><code>addons.mozilla.org　services.addons.mozilla.org　versioncheck-bg.addons.mozilla.org　versioncheck.addons.mozilla.org</code></div>
 <div class="c"><b>意見回饋</b>只有你在網頁上的 Video Helper 面板按「送出」時才會連，內容是你寫的字、版本和語言，網址會先刪掉。<br><code>vh-discord.dadanny1122.workers.dev</code></div>
 <div class="c"><b>你自己裝的擴充功能</b>例如 uBlock Origin 會自己下載擋廣告清單，Violentmonkey 會自己更新腳本。它們有自己的隱私說明。</div>
@@ -80,7 +81,7 @@
 <ul>
   <li>No account, ads, analytics or crash reporting. What you watch or download is never sent to the author.</li>
   <li>This is a browser: the sites you open see your IP address and can set cookies, as in any browser.</li>
-  <li>The app itself contacts: GitHub (home page; a version check at most once a day, which you can turn off), DuckDuckGo (when you type words instead of an address), Google Safe Browsing (lists are checked on your phone; only a partial hash is sent on a possible match), and Mozilla (certificate, blocklist and add-on updates; add-on IDs and versions are sent). Feedback goes to the author only when you press send.</li>
+  <li>The app itself contacts: GitHub (home page; a version check at most once a day, which you can turn off), DuckDuckGo (when you type words instead of an address), Google Safe Browsing (lists are checked on your phone; only a partial hash is sent on a possible match), and Mozilla (certificate, blocklist and add-on updates; add-on IDs and versions are sent; plus an unencrypted connectivity check to a fixed address). Feedback goes to the author only when you press send.</li>
   <li>Cookies and the download list stay on your phone and are not backed up to the cloud. Finished downloads stay in the list for 7 days; the video address is deleted as soon as a download completes or is cancelled.</li>
   <li>To erase everything: Android Settings → Apps → Video Helper → Storage → Clear data. Saved videos stay in Download/VideoHelper until you delete them.</li>
 </ul>

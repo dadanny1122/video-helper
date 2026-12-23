@@ -344,11 +344,13 @@ def cmd_selftest():
         notes_for(f.read(), p['vhVersionName'])
     # P5-3：模擬器測試允許的主機都要寫在隱私說明裡
     with open(os.path.join(ROOT, '.github/android_emulator_test.py'), encoding='utf-8') as f:
-        hosts = re.findall(r"'([a-z0-9.-]+\.[a-z]+)'", re.search(r'^KNOWN_HOSTS = \{(.*?)^\}', f.read(), re.S | re.M).group(1))
+        t = f.read()
+    hosts, plain = (re.findall(r"'([a-z0-9.-]+\.[a-z]+)'", re.search(p, t, re.S | re.M).group(1))
+                    for p in (r'^KNOWN_HOSTS = \{(.*?)^\}', r'^KNOWN_HTTP = \{(.*?)\}'))
     with open(os.path.join(ROOT, 'docs/android/privacy.html'), encoding='utf-8') as f:
         page = f.read()
-    miss = [h for h in [*hosts, 'api.github.com'] if h not in page]
-    assert len(hosts) > 5 and not miss, f'隱私說明沒寫：{miss}'
+    miss = [h for h in [*hosts, *plain, 'api.github.com'] if h not in page]
+    assert len(hosts) > 5 and plain and not miss, f'隱私說明沒寫：{miss}'
     print('selftest OK')
 
 
