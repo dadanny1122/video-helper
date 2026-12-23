@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Video Helper Android 說明書</title>
+<style>
+  :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e4e3dc; --accent:#c62828; --blue:#1565c0; --tip:#eef5ee; --warn:#fff6e5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151514; --fg:#ecebe6; --muted:#a3a29b; --card:#1f1f1d; --line:#33332f; --accent:#ef5350; --blue:#64b5f6; --tip:#1d2a1f; --warn:#2e2715; }
+  }
+  * { box-sizing:border-box; }
+  figure { margin:14px 0 18px; } figure img { width:100%; border-radius:12px; border:1px solid var(--line); display:block; } figcaption { font-size:.92em; color:var(--muted); margin-top:6px; line-height:1.6; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.75 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 80px; }
+  h1 { font-size:30px; margin:0 0 4px; }
+  h2 { font-size:21px; margin:44px 0 10px; padding-top:12px; border-top:1px solid var(--line); }
+  h3 { font-size:17px; margin:24px 0 6px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  nav { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; }
+  nav a { display:inline-block; margin:2px 12px 2px 0; }
+  a { color:var(--blue); }
+  .parts { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0; }
+  @media (max-width:560px) { .parts { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card .t { display:block; font-size:17px; font-weight:700; margin-bottom:4px; }
+  ol, ul { padding-left:22px; } li { margin:4px 0; }
+  .tip, .warn { border-radius:8px; padding:10px 14px; margin:12px 0; }
+  .tip { background:var(--tip); } .warn { background:var(--warn); }
+  .k { display:inline-block; padding:0 7px; border-radius:5px; font-size:14px; color:#fff; background:var(--accent); white-space:nowrap; }
+  .k.b { background:#1565c0; } .k.g { background:#555; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td, th { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 14px; margin:8px 0; }
+  summary { cursor:pointer; font-weight:600; }
+  footer { margin-top:48px; color:var(--muted); font-size:14px; }
+  code { overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<main>
+<h1>Video Helper Android 說明書</h1>
+<p class="sub">在手機上看影片網站時擋廣告、下載影片的瀏覽器。目前是預覽版。最後更新：2026-12-24</p>
+
+<nav>
+  <a href="#install">1. 安裝</a><a href="#start">2. 第一次使用</a><a href="#download">3. 下載影片</a>
+  <a href="#list">4. 下載清單</a><a href="#ext">5. 加裝擋廣告</a><a href="#update">6. 更新</a>
+  <a href="#broken">7. 新版壞掉了</a><a href="#faq">8. 常見問題</a><a href="#safe">9. 隱私與移除</a>
+</nav>
+
+<h2 id="install">1. 安裝</h2>
+<p><b>需要：</b>Android 10 以上的 64 位元手機（近幾年的手機大多是）。Android 14 以上才能關螢幕繼續下載。</p>
+<ol>
+  <li>用手機打開 <a href="https://github.com/dadanny1122/video-helper/releases?q=android-v&amp;expanded=true">Android 版下載頁</a>，找最上面那一版（標題是「Video Helper Android v…」）</li>
+  <li>點 <b>VideoHelper-Android-….apk</b> 下載。其他檔案是給人檢查用的，不用下載</li>
+  <li>打開下載好的檔案。手機第一次會說不允許安裝，照畫面到設定允許，再回來按「安裝」</li>
+  <li><b>裝完把剛才那個權限關掉</b>：設定 → 應用程式 → 特殊應用程式存取權 → 安裝不明應用程式</li>
+</ol>
+<div class="warn"><b>只從上面的下載頁安裝。</b>別人傳給你的 APK 不要裝，就算名字一樣。也不要為了安裝去關掉手機的「Play 安全防護」。</div>
+
+<h2 id="start">2. 第一次使用</h2>
+<p>剛裝好時，擋廣告和下載是<b>關閉</b>的，要先打開：</p>
+<ol>
+  <li>按右上角 <b>⋮</b> →「<b>Video Helper 內建版（測試中）：關</b>」，點一下變成「開」</li>
+  <li>按 ⋮ →「重新整理」</li>
+  <li>在上面的網址列輸入網址，打開影片網站</li>
+</ol>
+<div class="tip">左下角出現 🛡 盾牌，就代表在運作了。盾牌、預估時間、老闆鍵這些網頁上的功能跟電腦一樣，看 <a href="../manual/#browser">電腦版說明書第 3 節</a>；支援哪些網站看 <a href="../manual/#what">第 1 節</a>。</div>
+<p>網址列打的如果不是網址，會拿去 DuckDuckGo 搜尋。</p>
+
+<h2 id="download">3. 下載影片</h2>
+<ol>
+  <li>打開影片頁，按右下角 <span class="k">⬇ 下載</span></li>
+  <li>選畫質</li>
+  <li>手機會跳出確認視窗，看一下檔名和大小，按「下載」（按鈕剛出現時會有不到一秒按不下去，這是防止誤按）</li>
+</ol>
+<table>
+  <tr><th>手機</th><th>下載時</th></tr>
+  <tr><td>Android 14 以上</td><td>可以關螢幕、切到別的 App。進度看通知，或 ⋮ →「下載清單…」</td></tr>
+  <tr><td>Android 10～13</td><td>要把 App 留在畫面上，切走或關螢幕可能會中斷</td></tr>
+</table>
+<p>影片存在手機的「<b>下載／VideoHelper</b>」資料夾，相簿和檔案管理 App 都看得到。</p>
+
+<h2 id="list">4. 下載清單</h2>
+<p>⋮ →「<b>下載清單…</b>」可以看進度，也可以暫停、繼續、取消、重試、打開影片。</p>
+<ul>
+  <li><b>已中斷</b>：網路斷了或手機把 App 關掉。按「繼續」會從停下來的地方接著下載</li>
+  <li><b>清除</b>：只是從清單拿掉，影片不會刪掉</li>
+  <li>停下來的和完成的紀錄保留 7 天</li>
+</ul>
+
+<h2 id="ext">5. 加裝擋廣告（選用）</h2>
+<p>內建版專門處理支援的影片網站。想連其他網站的廣告一起擋，可以加裝 uBlock Origin：</p>
+<ol>
+  <li>⋮ →「擴充功能…」→「推薦擴充…」→「uBlock Origin」</li>
+  <li>看一下它要的權限，按「安裝」</li>
+</ol>
+<p>兩個可以一起開。<b>不要</b>同時開內建版和 Violentmonkey 裡的 Video Helper 腳本，同一份腳本會跑兩次。</p>
+
+<h2 id="update">6. 更新</h2>
+<p>App 一天最多檢查一次，有新版會跳出提示。也可以自己按 ⋮ →「關於、更新與隱私…」→「檢查新版」。</p>
+<ol>
+  <li>按「打開下載頁」，會用手機的瀏覽器打開</li>
+  <li>下載 APK，打開，按「更新」</li>
+  <li>裝完把「安裝不明應用程式」的權限關掉</li>
+</ol>
+<div class="tip"><b>直接裝就好，不要先移除舊版。</b>這樣設定、下載清單、擴充功能都會留著。</div>
+<p>這個 App 裡面包著一整個瀏覽器，所以更新常常是在修安全漏洞，建議看到就更新。</p>
+
+<h2 id="broken">7. 新版壞掉了怎麼辦</h2>
+<ol>
+  <li>先把 App 從最近使用的畫面滑掉，再打開一次</li>
+  <li>還是不行，到 <a href="https://github.com/dadanny1122/video-helper/issues">GitHub 問題回報</a> 說一聲：哪一版、做了什麼、發生什麼事。那裡是公開的，不要貼影片網址</li>
+  <li><b>等修好的版本，照平常的方式更新</b>。作者會把壞掉的那一版收回，再用更新的版本號發布能用的程式，你的資料都會留著</li>
+</ol>
+<details><summary>等不了，現在就要換回舊版</summary>
+<p>Android 不准直接裝比較舊的版本，一定要<b>先移除 App</b>。移除會清掉：設定、登入狀態、下載清單、還沒下載完的影片、擴充功能。<b>已經存好的影片不會刪掉。</b></p>
+<ol>
+  <li>等正在下載的影片都完成</li>
+  <li>移除 Video Helper</li>
+  <li>到 <a href="https://github.com/dadanny1122/video-helper/releases?q=android-v&amp;expanded=true">Android 版下載頁</a> 下載舊的那一版，安裝</li>
+  <li>重新打開內建版（第 2 節），需要的話再裝一次 uBlock Origin</li>
+</ol>
+<p>舊版可能有還沒修的安全漏洞，修好的新版出來後請盡快更新。</p>
+</details>
+
+<h2 id="faq">8. 常見問題</h2>
+<details><summary>網頁上沒有盾牌，也沒有 ⬇ 下載</summary><p>先確認 ⋮ 裡的「Video Helper 內建版」是「開」，再重新整理。還是沒有的話，可能是這個網站不支援，或只支援擋廣告。</p></details>
+<details><summary>按了下載，顯示「影片網址過期」</summary><p>影片網站給的下載網址只能用一段時間。在下載清單按「回到網頁」，再按一次 ⬇。</p></details>
+<details><summary>顯示「網站拒絕下載」或「網路連不上」</summary><p>按「重試」。一直失敗的話按「改用舊方式」，回到網頁再按一次 ⬇，這次下載時要把 App 留在畫面上。</p></details>
+<details><summary>顯示「這支手機播不了這種影片」</summary><p>網站給的影片格式（例如 AV1）這支手機不能播，所以不下載。換一個畫質試試。</p></details>
+<details><summary>顯示「被安全檢查擋下」</summary><p>下載的來源不是這個網站該有的影片伺服器，App 不會下載，也不能略過。</p></details>
+<details><summary>沒有給通知權限可以下載嗎</summary><p>可以。只是看不到通知上的進度，改看 ⋮ →「下載清單…」。</p></details>
+<details><summary>「檢查新版」說查不到</summary><p>確認網路後再試。還是不行就直接打開第 1 節的下載頁看有沒有新版。</p></details>
+<details><summary>可以跟「Video Helper 測試版」一起裝嗎</summary><p>可以，兩個是分開的 App。測試版是開發時用的，一般不需要。</p></details>
+
+<h2 id="safe">9. 隱私與移除</h2>
+<ul>
+  <li>沒有帳號、廣告和使用統計。App 會連到哪些地方、手機裡存了什麼，看 <a href="privacy.html">隱私說明</a></li>
+  <li><b>清掉所有資料</b>：手機設定 → 應用程式 → Video Helper → 儲存空間 → 清除資料</li>
+  <li><b>移除</b>：像一般 App 一樣移除。影片會留在「下載／VideoHelper」，不要的話自己刪</li>
+</ul>
+<details><summary>想確認 APK 沒被換掉（進階）</summary>
+<p>每一版都用同一把金鑰簽章，手機會自動檢查：簽章不同的 APK 沒辦法蓋掉你裝好的 App。第一次安裝前想自己確認的話，在電腦上用 GitHub 的工具：</p>
+<p><code>gh attestation verify VideoHelper-Android-0.1.2.apk -R dadanny1122/video-helper</code></p>
+<p>（檔名換成你下載的那一版。）通過就代表這個檔案是從公開的程式碼打包出來的。</p></details>
+
+<footer>有問題到 <a href="https://github.com/dadanny1122/video-helper/issues">GitHub 問題回報</a>。電腦版和瀏覽器腳本看 <a href="../manual/">電腦版說明書</a>。</footer>
+</main>
+</body>
+</html>

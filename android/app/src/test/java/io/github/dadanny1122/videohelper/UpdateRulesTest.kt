@@ -37,10 +37,13 @@ class UpdateRulesTest {
         val tags = refs("android-v0.1.2", "android-v0.1.3", "android-v0.1.4")
         assertEquals(UpdateRules.Newer("0.1.2"), check("0.1.1", tags, mapOf("0.1.4" to rel("0.1.4", draft = true), "0.1.3" to rel("0.1.3", file = "x.apk"), "0.1.2" to rel("0.1.2"))))
         assertEquals(UpdateRules.Latest, check("0.1.1", refs("android-v0.1.2"), mapOf("0.1.2" to rel("0.1.9"))))
+        assertEquals(UpdateRules.Latest, check("0.1.1", refs("android-v0.1.2")))                                                 // 收回的版本 GitHub 回 404（P5-5）
+        assertEquals(UpdateRules.Newer("0.1.2"), check("0.1.1", refs("android-v0.1.2", "android-v0.1.3"), mapOf("0.1.2" to rel("0.1.2"))))
     }
 
     @Test fun badAnswersNeverLookLikeAnUpdate() {
-        assertEquals(UpdateRules.Failed("HTTP_404"), check("0.1.1", refs("android-v0.1.2")))
+        assertEquals(UpdateRules.Failed("HTTP_403"), UpdateRules.check("0.1.1") { if (it == UpdateRules.TAGS) refs("android-v0.1.2") else throw java.io.IOException("HTTP_403") })
+        assertEquals(UpdateRules.Failed("HTTP_404"), UpdateRules.check("0.1.1") { throw java.io.IOException("HTTP_404") })       // 連版本清單都查不到
         assertTrue(check("0.1.1", "<html>") is UpdateRules.Failed)
         assertTrue(check("abc", refs("android-v9.9.9")) is UpdateRules.Failed)
         assertEquals(UpdateRules.Latest, check("0.1.1", refs("android-v9.9.9/../../evil", "android-v9.9", "x/android-v9.9.9")))

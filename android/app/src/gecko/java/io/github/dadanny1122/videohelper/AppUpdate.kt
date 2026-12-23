@@ -45,6 +45,7 @@ class AppUpdate(private val a: Activity, private val prefs: SharedPreferences, p
         const val PREF_SKIP = "app_update_skip"
         const val PREF_OFF = "app_update_off"
         const val PRIVACY = "https://dadanny1122.github.io/video-helper/android/privacy.html"
+        const val MANUAL = "https://dadanny1122.github.io/video-helper/android/"
         @Volatile private var running = false
     }
 
@@ -97,15 +98,16 @@ class AppUpdate(private val a: Activity, private val prefs: SharedPreferences, p
     }
 
     fun about() {
-        val items = arrayOf("檢查新版", "自動檢查新版：${if (on()) "開（一天最多一次）" else "關"}", "隱私說明", "這一版的更新內容")
+        val items = arrayOf("檢查新版", "自動檢查新版：${if (on()) "開（一天最多一次）" else "關"}", "使用說明", "隱私說明", "這一版的更新內容")
         AlertDialog.Builder(a).setTitle("Video Helper ${BuildConfig.VERSION_NAME}\n瀏覽器核心 GeckoView ${BuildConfig.GECKOVIEW}")
             .setItems(items) { _, i ->
                 when (i) {
                     0 -> check(false)
                     1 -> { val off = on(); prefs.edit().putBoolean(PREF_OFF, off).apply()
                         toast(if (off) "已關閉。記得自己偶爾按「檢查新版」，瀏覽器的安全修正要靠更新" else "已開啟自動檢查新版") }
-                    2 -> open(PRIVACY)
-                    3 -> browse(UpdateRules.page(BuildConfig.VERSION_NAME.substringBefore('-')))
+                    2 -> open(MANUAL)
+                    3 -> open(PRIVACY)
+                    4 -> browse(UpdateRules.page(BuildConfig.VERSION_NAME.substringBefore('-')))
                 }
             }.setNegativeButton("關閉", null).show()
     }
