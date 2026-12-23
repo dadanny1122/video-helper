@@ -30,6 +30,17 @@ object TestHooks {
         if (a.intent?.getStringExtra("vh.test.update") != null) prefs.edit().remove(AppUpdate.PREF_AT).commit()
     }
 
+    /** P5-6：vh.test.crash=now 真的閃退（訊息裡放假網址）；check 重開後看紀錄，再清掉 */
+    private fun testCrash(a: Activity, mode: String) {
+        Thread.sleep(3000)
+        val log = CrashLog.open(a)
+        if (mode == "now") { log.clear(); throw IllegalStateException("https://example.com/VHSECRET", java.io.IOException("VHSECRET.mp4")) }
+        val s = log.list().joinToString("\n"); val exits = ExitLog.list(a, 0)
+        log.clear()
+        Metrics.log("test-crash", JSONObject().put("n", s.split("App ").size - 1).put("where", s.contains("TestHooks.testCrash:")).put("cause", s.contains("原因：java.io.IOException"))
+            .put("secret", (s + exits).contains("VHSECRET")).put("exit", exits.firstOrNull().orEmpty().substringAfter('｜')).put("cleared", log.list().isEmpty()))
+    }
+
     /** P5-3：vh.test.update=版本號 → 假裝 GitHub 上最新是這一版。debug 版一律不連真的 GitHub（CI 結果不能靠外面的網路） */
     fun updateGet(a: Activity): ((String) -> String)? {
         val v = a.intent?.getStringExtra("vh.test.update")
@@ -50,6 +61,7 @@ object TestHooks {
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ listExtensions(ctl, sec) }, sec * 1000)
         }
         if (a.intent?.getStringExtra("vh.test.oldExt") != null) testOldExt(ctl)
+        a.intent?.getStringExtra("vh.test.crash")?.let { mode -> Thread { testCrash(a, mode) }.start() }
         a.intent?.getStringExtra("vh.test.jobs")?.let { mode -> Thread { testJobs(a, mode) }.start() }
         a.intent?.getStringExtra("vh.test.bg")?.let { mode ->
             // 要在 Downloads.get 之前寫好（它只在第一次決定用哪個下載）

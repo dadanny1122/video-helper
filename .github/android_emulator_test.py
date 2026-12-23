@@ -12,7 +12,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
-U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）。
+U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）；K1 當機紀錄（P5-6，真的閃退一次）。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）；S8 退回舊程式的資料庫（P5-5）。
@@ -711,6 +711,18 @@ def update_case():
     ok(L + 'U3 已經是最新版：不提示', r == ['Latest'] and '有新版' not in screen(), str(r))
 
 
+def crash_case():
+    """P5-6 當機紀錄：真的讓 App 閃退一次，重開後看得到位置、看不到訊息裡的網址"""
+    launch({'vh.test.builtin': 'off', 'vh.test.crash': 'now'})
+    died = wait(lambda: 'VHSECRET' in adb('logcat', '-d', '-b', 'crash', check=False), 60)
+    time.sleep(3)
+    launch({'vh.test.builtin': 'off', 'vh.test.crash': 'check'})
+    r = (wait(lambda: [x for x in metrics() if x.get('kind') == 'test-crash'], 60) or [{}])[-1]
+    ok(MODE['label'] + 'K1 閃退後重開：有位置和原因、沒有網址和檔名、可以清除',
+       bool(died) and r.get('n') == 1 and r.get('where') is True and r.get('cause') is True and r.get('secret') is False
+       and r.get('exit') == '閃退｜App' and r.get('cleared') is True, json.dumps(r, ensure_ascii=False))
+
+
 def hosts_case():
     """P5-3：到這裡為止（還沒裝 uBO），App 自己連過的主機都要在隱私說明裡"""
     seen = set(TLS['refused']) - set(AD_RES.values())
@@ -873,6 +885,7 @@ def run_cases(ca_b64):
     net_case(ca_b64)
     old_ext_case()
     update_case()
+    crash_case()
     jobs_case()
     bg_case()
     save_case()

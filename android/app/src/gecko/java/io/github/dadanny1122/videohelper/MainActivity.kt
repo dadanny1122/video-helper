@@ -372,7 +372,7 @@ class MainActivity : Activity() {
     /** 進階（P2-7）：原生紀錄、給暴力猴的腳本、下載方式（P5-1 拿掉隔離測試頁和 P2 驗證） */
     private fun advanced() {
         val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）",
-            "下載方式：" + (if (android.os.Build.VERSION.SDK_INT < 34) "舊方式（背景下載要 Android 14 以上）" else if (Downloads.alwaysOld(this)) "舊方式（點一下改成背景下載）" else "背景下載（點一下改成舊方式）"))
+            "下載方式：" + (if (android.os.Build.VERSION.SDK_INT < 34) "舊方式（背景下載要 Android 14 以上）" else if (Downloads.alwaysOld(this)) "舊方式（點一下改成背景下載）" else "背景下載（點一下改成舊方式）"), "當機紀錄")
         AlertDialog.Builder(this).setTitle("進階").setItems(items) { _, i ->
             when (i) {
                 0 -> showLog()
@@ -382,8 +382,26 @@ class MainActivity : Activity() {
                     Downloads.setOld(this, old)
                     toast(if (old) "改成舊方式：下載時要把 App 留在畫面上" else "改成背景下載：可以關螢幕")
                 }
+                3 -> showCrash()
             }
         }.setNegativeButton("關閉", null).show()
+    }
+
+    /** 當機紀錄（P5-6）：只存在手機裡，按「複製」才帶得出去。系統的紀錄 App 刪不掉，所以記下清除時間，之前的不再顯示 */
+    private fun showCrash() {
+        val log = CrashLog.open(this)
+        val exits = ExitLog.list(this, prefs.getLong(PREF_CRASH_CLEAR, 0))
+        val own = log.list()
+        val body = if (exits.isEmpty() && own.isEmpty()) "沒有當機紀錄。" else
+            "App ${BuildConfig.VERSION_NAME}｜GeckoView ${BuildConfig.GECKOVIEW}｜Android ${android.os.Build.VERSION.RELEASE}｜${android.os.Build.MODEL}" +
+                (if (exits.isEmpty()) "" else "\n\n【系統紀錄】\n" + exits.joinToString("\n")) + (if (own.isEmpty()) "" else "\n\n【閃退位置】\n" + own.joinToString("\n\n"))
+        AlertDialog.Builder(this).setTitle("當機紀錄").setMessage("只存在這支手機裡，不會自動傳出去。沒有網址和檔名。\n\n$body")
+            .setPositiveButton("複製") { _, _ ->
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("vh-crash", body))
+                toast("已複製當機紀錄")
+            }
+            .setNeutralButton("清除") { _, _ -> log.clear(); prefs.edit().putLong(PREF_CRASH_CLEAR, System.currentTimeMillis()).apply(); toast("已清除當機紀錄") }
+            .setNegativeButton("關閉", null).show()
     }
 
     private fun pickTab() {
@@ -552,6 +570,7 @@ class MainActivity : Activity() {
         }
         const val PREF_VH = "builtin_vh"
         const val PREF_UPDATE_AT = "ext_update_at"
+        const val PREF_CRASH_CLEAR = "crash_clear_at"
         const val USERSCRIPT = "https://raw.githubusercontent.com/dadanny1122/video-helper/main/video-helper.user.js"
         private var rt: GeckoRuntime? = null
         fun runtime(a: Activity): GeckoRuntime = rt ?: GeckoRuntime.create(
