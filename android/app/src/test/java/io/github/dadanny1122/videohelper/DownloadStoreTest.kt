@@ -55,7 +55,7 @@ class DownloadStoreTest {
 
     @Test fun blockedCannotRetryOrFallback() {
         for (r in StopReason.entries.filter { it != StopReason.NONE }) {
-            val blocked = r == StopReason.BLOCKED || r == StopReason.FAKE_FILE || r == StopReason.UNSUPPORTED
+            val blocked = r == StopReason.BLOCKED || r == StopReason.FAKE_FILE || r == StopReason.UNSUPPORTED || r == StopReason.CANT_PLAY
             assertEquals(r.code, !blocked, JobRules.canMove(job(JobState.FAILED, r), JobState.QUEUED))
             assertEquals(r.code, r == StopReason.NETWORK || r == StopReason.SERVER_REFUSED, r.fallback)
         }

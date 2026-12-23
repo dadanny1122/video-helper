@@ -24,7 +24,7 @@ data class DownloadRow(val id: String, val name: String, val status: String, /**
                 JobState.PAUSED, JobState.INTERRUPTED -> listOf(Act.RESUME, Act.CANCEL)
                 // 網址過期：重試也沒用，要回網頁重新按 ⬇
                 JobState.FAILED -> listOfNotNull(if (j.reason == StopReason.URL_EXPIRED) Act.PAGE else if (j.reason.retry) Act.RETRY else null,
-                    if (j.reason.fallback) Act.OLD else null, Act.REMOVE)
+                    if (j.reason.fallback && !j.hls) Act.OLD else null, Act.REMOVE)
                 JobState.DONE -> listOf(Act.OPEN, Act.REMOVE)
             }
             val bar = j.state != JobState.DONE && j.state != JobState.FAILED
@@ -50,6 +50,7 @@ data class DownloadRow(val id: String, val name: String, val status: String, /**
             StopReason.SAVE_FAILED -> "存不進「下載」資料夾"
             StopReason.BLOCKED -> "被安全檢查擋下"
             StopReason.FAKE_FILE -> "網站給的不是影片"
+            StopReason.CANT_PLAY -> "這支手機播不了這種影片（例如 AV1 編碼），所以不下載"
             StopReason.UNSUPPORTED -> "這種影片不支援下載"
             StopReason.NONE, StopReason.PROCESS_DIED, StopReason.USER_PAUSED, StopReason.SYSTEM_STOPPED -> "已停止"
         }

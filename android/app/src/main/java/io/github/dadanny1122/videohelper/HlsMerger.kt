@@ -476,6 +476,20 @@ object HlsMerger {
 
     // ==================== fMP4 ====================
 
+    /** fMP4 開頭寫的影像編碼（Android 的 MIME）；認不得回 null */
+    fun videoMime(init: File): String? {
+        if (init.length() > MAX_FRAME) return null
+        val b = ByteBuffer.wrap(init.readBytes())
+        return try {
+            val moov = boxes(b, 0, b.capacity()).firstOrNull { it.type == "moov" } ?: return null
+            boxes(b, moov.at, moov.end).filter { it.type == "trak" }.firstNotNullOfOrNull { t ->
+                val stsd = b.find(t, "mdia", "minf", "stbl", "stsd") ?: return@firstNotNullOfOrNull null
+                boxes(b, stsd.at + 8, stsd.end).firstNotNullOfOrNull { MIMES[it.type] }
+            }
+        } catch (e: IOException) { null } catch (e: IndexOutOfBoundsException) { null }
+    }
+    private val MIMES = mapOf("avc1" to "video/avc", "avc3" to "video/avc", "hvc1" to "video/hevc", "hev1" to "video/hevc", "av01" to "video/av01", "vp09" to "video/x-vnd.on2.vp9")
+
     private class Box(val type: String, val at: Int, val end: Int)
 
     private fun boxes(b: ByteBuffer, from: Int, to: Int): List<Box> {

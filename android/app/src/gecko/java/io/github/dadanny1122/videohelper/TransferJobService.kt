@@ -36,9 +36,10 @@ object Downloads {
     fun setOld(c: Context, on: Boolean) = prefs(c).edit().putBoolean(PREF_OLD, on).apply()
     fun useOldOnce(site: String) { oldOnce = site to System.currentTimeMillis() }
 
-    /** 這次下載要不要走新方式；take＝真的要開始了（用掉「下一次走舊方式」） */
-    fun background(c: Context, site: String, take: Boolean): Boolean {
+    /** 這次下載要不要走新方式；take＝真的要開始了（用掉「下一次走舊方式」）。切片影片沒有舊方式（只會存到清單檔） */
+    fun background(c: Context, site: String, take: Boolean, hls: Boolean = false): Boolean {
         if (alwaysOld(c)) return false
+        if (hls) return true
         val once = oldOnce?.let { it.first == site && System.currentTimeMillis() - it.second < ONCE_MS } == true
         if (once && take) oldOnce = null
         return !once
@@ -77,9 +78,17 @@ object Downloads {
     }
 
     private fun runner(c: Context, store: DownloadStore): JobRunner {
-        val d = Downloader(NetFetcher(NativeBridge.sites(c), GeckoSession.getDefaultUserAgent()), store, { c.noBackupFilesDir.usableSpace })
-        return { id, ctl, onProgress -> d.run(id, ctl, onProgress) }
+        val net = NetFetcher(NativeBridge.sites(c), GeckoSession.getDefaultUserAgent())
+        val free = { c.noBackupFilesDir.usableSpace }
+        val d = Downloader(net, store, free)
+        val h = HlsDownloader(net, store, free, canPlay = ::canPlay)
+        return { id, ctl, onProgress -> if (store.get(id)?.hls == true) h.run(id, ctl, onProgress) else d.run(id, ctl, onProgress) }
     }
+
+    /** 手機有沒有這種影片的解碼器（軟體的也算）；查不到就當作可以 */
+    private fun canPlay(mime: String): Boolean = runCatching {
+        android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
+    }.getOrDefault(true)
 
     fun finisher(c: Context, store: DownloadStore) = Finisher(store, MediaShelf(c), { c.noBackupFilesDir.usableSpace }, MediaShelf::probe)
 

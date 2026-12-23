@@ -33,6 +33,13 @@ class DownloadRowTest {
         assertEquals(listOf(Act.REMOVE), row(JobState.FAILED, StopReason.BLOCKED).actions)
     }
 
+    @Test fun hlsHasNoOldWay() {               // P4-4：舊方式只會存到清單檔
+        for (r in StopReason.entries.filter { it != StopReason.NONE }) {
+            val acts = DownloadRow.of(job(JobState.FAILED, r).copy(url = "https://u/x.m3u8?token=SECRET")).actions
+            assertFalse(r.code, Act.OLD in acts); assertEquals(r.code, r.retry && r != StopReason.URL_EXPIRED, Act.RETRY in acts)
+        }
+    }
+
     @Test fun everyButtonIsAllowedByTheRules() {           // 畫面上按得到的「繼續／重試」，規則一定准
         for (s in JobState.entries) for (r in StopReason.entries) {
             val j = job(s, r); val acts = DownloadRow.of(j).actions

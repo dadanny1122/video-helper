@@ -17,7 +17,7 @@ fun mergeHls(p: HlsParts, out: File, ctl: Downloader.Control) {
 }
 
 /**
- * 下載切片影片（P4-2，docs/mobile/09 §6.8），再合成 MP4（P4-3，§6.9）。還沒有人呼叫，接上按鈕在 P4-4。
+ * 下載切片影片（P4-2，docs/mobile/09 §6.8），再合成 MP4（P4-3，§6.9）。由 [Downloads] 呼叫（P4-4，§6.10）。
  *
  * - 先讀清單、檢查裡面每一個網址，全部通過才開始抓；有加密就停，不讀金鑰
  * - 同時抓 [PARALLEL] 段；每段下載完整才改成正式檔名，所以中斷後只補沒抓完的
@@ -30,6 +30,8 @@ class HlsDownloader(
     private val store: DownloadStore,
     private val freeBytes: () -> Long,
     private val merge: (HlsParts, File, Downloader.Control) -> Unit = ::mergeHls,
+    /** 這支手機能不能播這種編碼（例如 video/av01） */
+    private val canPlay: (String) -> Boolean = { true },
     private val retryWaitMs: List<Long> = listOf(2_000, 5_000, 15_000),
 ) {
     companion object {
@@ -61,6 +63,12 @@ class HlsDownloader(
 
             val init = list.init?.let { Item(File(dir, "init" + HlsDownloadFiles.DONE), it, 0.0) }
             val segs = list.segments.mapIndexed { i, s -> Item(File(dir, "%05d".format(i) + HlsDownloadFiles.DONE), s.part, s.seconds) }
+            if (init != null) {
+                // 清單不一定寫編碼（xHamster 就沒寫）→ 先抓很小的開頭，播不了就不要下載幾百 MB
+                Fetch(job.id, page, listOf(init), fmp4 = true, ctl).all()
+                val mime = HlsMerger.videoMime(init.file)
+                if (mime != null && !canPlay(mime)) throw NetStop(StopReason.CANT_PLAY, "NO_DECODER")
+            }
             Fetch(job.id, page, listOfNotNull(init) + segs, fmp4 = init != null, ctl, onProgress).all()
             join(HlsParts(init?.file, segs.map { it.file }, list), dir, part, ctl)
         }
@@ -132,7 +140,7 @@ class HlsDownloader(
     // ---------- 片段 ----------
 
     private inner class Fetch(private val id: String, private val page: String, private val items: List<Item>, private val fmp4: Boolean,
-                              private val ctl: Downloader.Control, private val onProgress: (Long, Long?) -> Unit) {
+                              private val ctl: Downloader.Control, private val onProgress: (Long, Long?) -> Unit = { _, _ -> }) {
         private val lock = Any()
         private val allSeconds = items.sumOf { it.seconds }
         private var bytes = 0L                       // 已經完整的片段

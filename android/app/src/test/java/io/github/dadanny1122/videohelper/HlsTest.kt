@@ -118,6 +118,11 @@ class HlsTest {
         )) assertEquals(ref, want, Hls.resolve(ref, b))
     }
 
+    @Test fun listAddress() {
+        for (u in listOf("https://a.com/x/hls-1080p.m3u8?e=1", "https://a.com/720p.av1.mp4.m3u8", "https://a.com/I.M3U8#t")) assertTrue(u, Hls.isList(u))
+        for (u in listOf(null, "https://a.com/v.mp4", "https://a.com/v.mp4?u=x.m3u8", "https://a.com/v.mp4#x.m3u8", "https://a.com/m3u8")) assertTrue("$u", !Hls.isList(u))
+    }
+
     @Test fun onlyHttpUrls() {
         for (u in listOf("file:///etc/passwd", "content://x/y", "data:,x", "javascript:1", "https://a@b.com/x", "https:/x", "a\\b.ts", "https://[::1]/x", "https://中文.com/x", ""))
             assertNull(u, Hls.resolve(u, base))
