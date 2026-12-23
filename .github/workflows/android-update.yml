@@ -59,7 +59,7 @@ jobs:
             echo "GeckoView \`$OLD\` → \`$NEW\`，App 版本 v$APP。"
             if [ "$MAJOR" = "1" ]; then echo; echo "⚠ 這是大版本更新，可能要一起改編譯設定；CI 沒過就先不要合併。"; fi
             echo
-            echo "1. 機器人開的 PR 要你按一次核准，CI 才會跑（PR 下方的核准按鈕）"
+            echo "1. 機器人開的 PR 要你按一次核准，CI 才會跑（PR 下方的核准按鈕）；你自己開的會直接跑"
             echo "2. 等 build、ext-tests、emulator 全部通過，再合併"
             echo "3. 合併後會準備發布 v$APP，一樣要你核准簽章"
             echo
@@ -72,7 +72,7 @@ jobs:
             echo "::warning title=開不了 PR::$(head -c 200 err.txt)（改給建立 PR 的連結）"
             echo "url=https://github.com/$GITHUB_REPOSITORY/compare/main...$B?expand=1" >> "$GITHUB_OUTPUT"
           fi
-          echo "- 瀏覽器核心 $OLD → **$NEW**，打開連結照步驟核准、合併" > notes.md
+          echo "- 瀏覽器核心 $OLD → **$NEW**，打開連結按「Create pull request」，CI 全過再合併；合併後會準備發布，要你核准簽章" > notes.md
       - name: Tell Discord
         if: steps.pr.outputs.url != ''
         env:
