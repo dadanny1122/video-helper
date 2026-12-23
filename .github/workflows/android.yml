@@ -1,11 +1,11 @@
 name: Android PoC
 
 # docs/mobile/01-Android架構評估報告.md；WebView 對照組在 P5-1 拿掉
-# 只打包測試用 APK（附 SHA-256），不發布 Release；正式發布等 Go／No-Go 決定後再做
+# 只測試、打包「Video Helper 測試版」（套件名尾巴 .dev）；正式發布在 android-release.yml（P5-2）
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_release.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   # P2 收尾：PR 一律觸發（emulator 要設成 required check，沒觸發的 PR 會一直等不到）；
   # 有沒有改到 Android 相關檔案由下面的 changes job 判斷，沒改到就跳過（跳過的 required check 算通過）
   pull_request:
@@ -179,6 +179,31 @@ jobs:
             echo "::notice title=APK $f::檔案 $(awk "BEGIN{printf \"%.2f\", $fs/1048576}") MB｜下載 $(awk "BEGIN{printf \"%.2f\", $ds/1048576}") MB｜SHA-256 $sha"
           done
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
+
+      # P5-2 發布演練：照 android-release.yml 的步驟編正式版、用臨時金鑰簽章、產生附件，不發布。
+      # 真的發布前就知道流程會不會壞；臨時金鑰只活在這個步驟
+      - name: Release rehearsal (throwaway key, nothing is published)
+        run: |
+          set -e
+          R=.github/android_release.py
+          python3 -I $R selftest
+          rm -rf android/app/build/outputs/apk/gecko/release
+          (cd android && gradle --no-daemon assembleGeckoRelease -PvhOfficial=true)
+          (cd android && gradle --no-daemon -q :app:dependencies --configuration geckoReleaseRuntimeClasspath -PvhOfficial=true > ../deps.txt)
+          T=$(mktemp -d); mkdir -p "$T/libs" "$T/dist"
+          (cd ~/.gradle/caches/modules-2/files-2.1 && find . -type f \( -name '*.jar' -o -name '*.aar' \) -print0 | xargs -0 sha256sum) > "$T/libs/sha256.txt"
+          cp deps.txt android/app/src/gecko/assets/videohelper/bundle.lock.json "$T/libs/"
+          export VH_KEYSTORE_PASSWORD; VH_KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore "$T/k.p12" -storetype PKCS12 -storepass:env VH_KEYSTORE_PASSWORD -keypass:env VH_KEYSTORE_PASSWORD \
+            -alias videohelper -keyalg RSA -keysize 3072 -validity 1 -dname "CN=rehearsal only"
+          fp=$(keytool -exportcert -keystore "$T/k.p12" -storepass:env VH_KEYSTORE_PASSWORD -alias videohelper | sha256sum | cut -d' ' -f1)
+          export VH_KEYSTORE_B64; VH_KEYSTORE_B64=$(base64 -w0 "$T/k.p12")
+          python3 -I $R sign android/app/build/outputs/apk/gecko/release/*.apk "$T/dist/rehearsal.apk" "$fp"
+          python3 -I .github/android_release_check.py "$T/dist/rehearsal.apk"
+          python3 -I $R meta "$T/dist/rehearsal.apk" "$T/libs" "$T/dist" "$fp"
+          (cd "$T/dist" && sha256sum -c SHA256SUMS)
+          mkdir -p out/rehearsal && cp "$T"/dist/*.json "$T"/dist/*.md out/rehearsal/     # 不放 APK，免得被拿去裝
+          rm -rf "$T"
 
       # 把 GeckoView 擴充相關 API 的真實簽名印出來（程式照這個寫，不靠猜；也記在評估報告）
       - name: Inspect GeckoView API

@@ -23,6 +23,7 @@ import time
 
 APPS = {
     "gecko": ("io.github.dadanny1122.videohelper", "io.github.dadanny1122.videohelper/.MainActivity"),
+    "dev": ("io.github.dadanny1122.videohelper.dev", "io.github.dadanny1122.videohelper.dev/io.github.dadanny1122.videohelper.MainActivity"),
     "firefox": ("org.mozilla.firefox", None),
 }
 
