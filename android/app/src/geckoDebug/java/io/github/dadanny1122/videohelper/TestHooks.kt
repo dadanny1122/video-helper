@@ -185,6 +185,7 @@ object TestHooks {
             fun finish(n: Int) = fin.finish(saveId(n), Downloader.Control()).let { "${it.state?.code}:${it.code}" }
             val video = asset("video.mp4")
             if (mode == "run") {
+                hlsCheck(c, ::asset, o)                 // P4-3：不對就丟例外 → ok=false → CI 的 S5、S6 不會過
                 st.all().forEach { st.cancel(it.id) }
                 ready(1, video); o.put("r1", finish(1))
                 val j = st.get(saveId(1))!!
@@ -219,6 +220,44 @@ object TestHooks {
             o.put("ok", true)
         }.onFailure { o.put("ok", false).put("error", it.toString().take(200)) }
         Metrics.log("test-save", o)
+    }
+
+    /**
+     * P4-3：合成切片影片，再用 Android 自己的 MediaExtractor 讀、解出畫面。
+     * 120 格一格都不能少、顯示時間不能重複、間隔平均（P4-0 用 MediaMuxer 合成時這三項都不對）。
+     */
+    private fun hlsCheck(c: Context, asset: (String) -> ByteArray, o: JSONObject) {
+        val dir = java.io.File(c.cacheDir, "hlscheck").apply { deleteRecursively(); mkdirs() }
+        fun f(n: String) = java.io.File(dir, n).apply { writeBytes(asset("hls/$n")) }
+        for ((name, init, segs) in listOf(Triple("ts", null, listOf(f("ts0.ts"), f("ts1.ts"))), Triple("av1", f("avinit.mp4"), listOf(f("av0.m4s"), f("av1.m4s"))))) {
+            val out = java.io.File(dir, "$name.mp4")
+            HlsMerger.merge(init, segs, out)
+            check(Mp4Check.problem(out) == null) { "$name mp4check" }
+            val x = android.media.MediaExtractor()
+            try {
+                x.setDataSource(out.path)
+                check(x.trackCount == 2) { "$name tracks ${x.trackCount}" }
+                for (i in 0 until 2) {
+                    val video = x.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME)!!.startsWith("video/")
+                    x.selectTrack(i); x.seekTo(0, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    val t = ArrayList<Long>()
+                    while (x.sampleTrackIndex >= 0) { t += x.sampleTime; if (!x.advance()) break }
+                    x.unselectTrack(i)
+                    val gaps = t.sorted().zipWithNext { a, b -> b - a }.drop(1)
+                    o.put("$name-${if (video) "v" else "a"}", "${t.size} ${gaps.minOrNull()}..${gaps.maxOrNull()} us")
+                    check(if (video) t.size == 120 else t.size > 170) { "$name count ${t.size}" }
+                    check(gaps.all { it in (if (video) 33_000L..34_000L else 22_000L..24_500L) }) { "$name gaps ${gaps.minOrNull()}..${gaps.maxOrNull()}" }
+                }
+            } finally { x.release() }
+            // 解出中間和接近結尾的畫面。AV1 只記錄：不是每一版 Android 都有解碼器
+            val m = android.media.MediaMetadataRetriever()
+            val shown = runCatching { m.setDataSource(out.path); listOf(2_000_000L, 3_900_000L).count { m.getFrameAtTime(it, android.media.MediaMetadataRetriever.OPTION_CLOSEST) != null } }.getOrDefault(-1)
+            m.release()
+            o.put("$name-frames", shown)
+            check(name == "av1" || shown == 2) { "$name frames $shown" }
+        }
+        dir.deleteRecursively()
+        o.put("hls", true)
     }
 
     // ---------- P3-6b 真的連網下載：正式的 NetFetcher、Downloader、Finisher 對 CI 主機上的假影片網站 ----------
