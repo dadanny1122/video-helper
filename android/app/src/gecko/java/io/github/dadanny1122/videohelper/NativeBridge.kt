@@ -100,7 +100,6 @@ object NativeBridge {
         val action = m.optString("action")
         if (action !in ext.actions) return no("這個擴充不能用這個動作")
         return when (action) {
-            "ping" -> R(true, "ping", JSONObject().put("ok", true).put("pong", true))
             "clipboard.set" -> {
                 // 只收純文字、16KB 以內、每分鐘 30 次（background 也有同樣限制；這裡再擋一次）
                 val text = m.opt("text") as? String ?: return no("剪貼簿內容不是文字")

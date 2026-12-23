@@ -2,6 +2,7 @@ package io.github.dadanny1122.videohelper
 
 import org.json.JSONObject
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
 
 /**
  * 內建擴充登記表（docs/mobile/03 §2.3）：每個自有擴充各自一張「原生指令白名單」，
@@ -17,8 +18,20 @@ object BuiltIns {
     )
 
     val VIDEO_HELPER = Ext("video-helper@app", "resource://android/assets/videohelper/", setOf("ext.ready", "clipboard.set", "download.request"), userToggle = true)
-    val PROBE = Ext(MainActivity.PROBE_ID, MainActivity.PROBE_URI, setOf("ping"), userToggle = false)   // P2-5b：PoC 的 download.start 移除
-    val ALL = listOf(VIDEO_HELPER, PROBE)
+    val ALL = listOf(VIDEO_HELPER)
+    /** P5-1 拿掉的測試擴充：不再登記，叫不到原生 */
+    val RETIRED = setOf("vh-probe@app", "vh-spike@app", "vh-spike-ver@app")
+
+    /** 舊版 APK 裝過的測試擴充，檔案已經不在 APK 裡，登記還留在瀏覽器資料裡 → 開 App 時移除；回傳其他要照常使用的擴充 */
+    fun removeRetired(ctl: WebExtensionController, list: List<WebExtension>): List<WebExtension> {
+        val (old, keep) = list.partition { it.isBuiltIn && it.id in RETIRED }
+        fun done(id: String, ok: Boolean) {
+            Metrics.log("ext-retired", JSONObject().put("id", id).put("ok", ok))
+            NativeBridge.note("移除舊的測試擴充 $id：${if (ok) "好了" else "失敗，下次開啟再試"}")
+        }
+        old.forEach { e -> ctl.uninstall(e).accept({ done(e.id, true) }, { done(e.id, false) }) }
+        return keep
+    }
 
     fun byId(id: String): Ext? = ALL.firstOrNull { it.id == id }
 }
@@ -53,15 +66,18 @@ object VhPort {
     private var seq = 0
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /** 長連線的訊息內容只有 debug 版寫到 logcat（P5-1） */
+    private fun trace(s: String) { if (TestHooks.ENABLED) android.util.Log.i("VHPort", s) }
+
     fun accept(p: WebExtension.Port): Boolean {
         val s = p.sender
         if (s.webExtension.id != BuiltIns.VIDEO_HELPER.id || !s.webExtension.isBuiltIn ||
             s.environmentType != WebExtension.MessageSender.ENV_TYPE_EXTENSION) return false
-        android.util.Log.i("VHPort", "app accept port (replacing=${port != null})")
+        trace("app accept port (replacing=${port != null})")
         port = p
         p.setDelegate(object : WebExtension.PortDelegate {
             override fun onPortMessage(message: Any, port: WebExtension.Port) {
-                android.util.Log.i("VHPort", "app rx ${message.javaClass.simpleName} ${message.toString().take(160)}")
+                trace("app rx ${message.javaClass.simpleName} ${message.toString().take(160)}")
                 val m = message as? JSONObject ?: return
                 // P2-5d：擴充發現伺服器 IP 不安全 → 中止正在存的那一個（App 刪掉半成品）
                 if (m.optString("type") == "download.abort") { MainActivity.abortDownload(m.optString("id").take(32)); return }
@@ -83,7 +99,7 @@ object VhPort {
                 main.post { cb(tab, names, how) }
             }
             override fun onDisconnect(port: WebExtension.Port) {
-                android.util.Log.w("VHPort", "app port disconnected (current=${this@VhPort.port === port})")
+                trace("app port disconnected (current=${this@VhPort.port === port})")
                 main.post { NativeBridge.note("長連線斷了（background 會自己重連）") }
                 if (this@VhPort.port === port) this@VhPort.port = null
             }
@@ -98,7 +114,7 @@ object VhPort {
         val p = port ?: return cb(-1, emptyList(), "沒有長連線")
         val id = synchronized(this) { ++seq }
         synchronized(this) { pending[id] = cb; sentAt[id] = System.currentTimeMillis() }
-        android.util.Log.i("VHPort", "app tx menu.get req=$id")
+        trace("app tx menu.get req=$id")
         p.postMessage(JSONObject().put("type", "menu.get").put("url", url.take(2048)).put("req", id))
         main.postDelayed({ synchronized(this) { pending.remove(id) }?.invoke(-1, emptyList(), "5 秒沒回應") }, 5000)
     }

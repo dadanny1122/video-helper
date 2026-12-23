@@ -24,7 +24,6 @@ import java.util.concurrent.Executors
  * - 極簡瀏覽器（多分頁只為了讓擴充能開新分頁／彈出頁）
  * - 從 AMO 安裝 Violentmonkey、uBlock Origin（使用者自己按、看權限再同意：D3）
  * - 擴充清單：簽章狀態、版本、權限、啟用／停用（V-B）
- * - 內建測試擴充 vh-probe@app ＋ NativeBridge 白名單（V-C）
  * - 網頁／擴充的下載 → 存到「下載」
  */
 class MainActivity : Activity() {
@@ -52,7 +51,7 @@ class MainActivity : Activity() {
             override fun onInstalled(extension: WebExtension) = wire(extension)
             override fun onEnabled(extension: WebExtension) = wire(extension)
         })
-        ctl.list().accept({ list -> list?.forEach { wire(it) }; autoUpdate() }, {})
+        ctl.list().accept({ list -> BuiltIns.removeRetired(ctl, list.orEmpty()).forEach { wire(it) }; autoUpdate() }, {})
         TestHooks.afterStart(this, ctl) { wire(it) }    // P2-8：只有 debug 版有作用
         io.execute { MediaShelf.ifIdle { cleanupPending() } }     // P2-5c：上次沒寫完的下載
         io.execute {                        // P3-1b：下載工作資料庫；每次程序啟動只恢復一次（還沒接下載按鈕，壞了也不影響現有下載）
@@ -69,16 +68,13 @@ class MainActivity : Activity() {
                 }
             }, { e -> toast("${b.id} 安裝失敗：$e") })
         }
-        // P2-1 技術驗證擴充（只量測，不改產品功能；P2 做完拿掉）
-        ctl.ensureBuiltIn(Spike.URI, Spike.ID).accept({ ext ->
-            ext?.let { it.setMessageDelegate(Spike.delegate(), NativeBridge.APP); wire(it) }
-        }, { e -> toast("vh-spike 安裝失敗：$e") })
 
         // Android 16 起（targetSdk 36）預設「預測返回」，不再呼叫 onBackPressed → 返回鍵直接離開 App（P2-3 實機發現）
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBackOrExit() }
         }
-        openFirst(intent?.dataString ?: Shell.HOME)
+        // P5-1：別的 App 可以指名打開這個畫面並帶網址 → 正式版只收 https（模擬器的 http 備案只有 debug 版用得到）
+        openFirst(intent?.dataString?.takeIf { TestHooks.ENABLED || it.startsWith("https://") } ?: Shell.HOME)
     }
 
     // ---------- 內建版 Video Helper（P2：預設關，避免跟暴力猴同時跑兩份）----------
@@ -235,7 +231,6 @@ class MainActivity : Activity() {
      * 取消或檢查不過 → 關掉資料流（網路馬上停，P2-5-0 T4）
      */
     private fun saveDownload(r: WebResponse) {
-        if (Spike.onDownload(r, io)) return   // P2-1 V6：驗證中的 blob 下載只數大小、不存檔（只有按了驗證才會接手）
         current?.let { s -> pageUrl[s]?.let { shell.url.setText(it) } }    // 網址列回到目前的網頁
         val type = header(r, "Content-Type")
         val len = header(r, "Content-Length")?.trim()?.toLongOrNull()
@@ -371,20 +366,15 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 進階／除錯（P2-7）：測試頁、驗證工具、原生紀錄 */
+    /** 進階（P2-7）：原生紀錄、給暴力猴的腳本、下載方式（P5-1 拿掉隔離測試頁和 P2 驗證） */
     private fun advanced() {
-        val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）", "V-C 隔離測試頁", "P2 驗證：開始（約 3 分鐘）", "P2 驗證結果",
+        val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）",
             "下載方式：" + (if (android.os.Build.VERSION.SDK_INT < 34) "舊方式（背景下載要 Android 14 以上）" else if (Downloads.alwaysOld(this)) "舊方式（點一下改成背景下載）" else "背景下載（點一下改成舊方式）"))
         AlertDialog.Builder(this).setTitle("進階").setItems(items) { _, i ->
             when (i) {
                 0 -> showLog()
                 1 -> current?.loadUri(USERSCRIPT)
-                2 -> current?.loadUri(ISOLATION_PAGE)
-                3 -> Spike.run(this, runtime(this).webExtensionController, { u -> current?.loadUri(u) }, ::toast) {
-                    runOnUiThread { Spike.show(this, io, ::toast) }
-                }
-                4 -> Spike.show(this, io, ::toast)
-                5 -> if (android.os.Build.VERSION.SDK_INT >= 34) {
+                2 -> if (android.os.Build.VERSION.SDK_INT >= 34) {
                     val old = !Downloads.alwaysOld(this)
                     Downloads.setOld(this, old)
                     toast(if (old) "改成舊方式：下載時要把 App 留在畫面上" else "改成背景下載：可以關螢幕")
@@ -409,7 +399,6 @@ class MainActivity : Activity() {
 
     /**
      * 擴充功能（P2-7）：內建的 Video Helper（開關）、從 AMO 裝的（啟用／停用／移除／權限）、推薦清單、檢查更新。
-     * 內建的測試擴充（探針、P2 驗證）不列出來。
      */
     private fun extensions() {
         val ctl = runtime(this).webExtensionController
@@ -560,17 +549,16 @@ class MainActivity : Activity() {
         }
         const val PREF_VH = "builtin_vh"
         const val PREF_UPDATE_AT = "ext_update_at"
-        const val PROBE_ID = "vh-probe@app"
-        const val PROBE_URI = "resource://android/assets/vhprobe/"
         const val USERSCRIPT = "https://raw.githubusercontent.com/dadanny1122/video-helper/main/video-helper.user.js"
-        const val ISOLATION_PAGE = "https://dadanny1122.github.io/video-helper/android/isolation.html"
         private var rt: GeckoRuntime? = null
         fun runtime(a: Activity): GeckoRuntime = rt ?: GeckoRuntime.create(
             a.applicationContext,
             GeckoRuntimeSettings.Builder()
-                .consoleOutput(true)
-                .remoteDebuggingEnabled(true)   // PoC：讓電腦版 Firefox 的 about:debugging 檢查擴充（要開 USB 偵錯才有效）
-                .apply { TestHooks.configFile(a)?.let { configFilePath(it) } }   // P2-8：只有 debug 版有（CI 用它設代理）
+                // P5-1：下面的除錯入口只有 debug 版開（.github/android_release_check.py 會核對）
+                .consoleOutput(TestHooks.ENABLED)            // 網頁的 console 寫到 logcat
+                .remoteDebuggingEnabled(TestHooks.ENABLED)   // 電腦版 Firefox 的 about:debugging
+                .aboutConfigEnabled(TestHooks.ENABLED)       // about:config
+                .configFilePath(TestHooks.CONFIG_FILE)       // 正式版是空字串＝完全不讀；不設的話，用 adb 設成偵錯 App 就會讀 /data/local/tmp 的設定檔
                 .build()
         ).also { rt = it }
     }

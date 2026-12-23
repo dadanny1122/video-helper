@@ -19,7 +19,7 @@ object TestHooks {
     private val INSTALL_PREFIXES = listOf("https://example.com/vh-test/", "http://example.com/vh-test/")
 
     /** GeckoView 讀 /data/local/tmp 的設定檔（CI 用它設代理，把網路導到假網站） */
-    fun configFile(a: Activity): String? = "/data/local/tmp/${a.packageName}-geckoview-config.yaml"
+    const val CONFIG_FILE = "/data/local/tmp/${BuildConfig.APPLICATION_ID}-geckoview-config.yaml"
 
     /** onCreate 一開始：vh.test.builtin=on/off → 內建版開關（之後 ensureBuiltIn 照這個值套用） */
     fun beforeStart(a: Activity, prefs: SharedPreferences, key: String) {
@@ -38,6 +38,7 @@ object TestHooks {
         a.intent?.getStringExtra("vh.test.listAt")?.split(',')?.mapNotNull { it.trim().toLongOrNull() }?.filter { it in 0..120 }?.take(10)?.forEach { sec ->
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ listExtensions(ctl, sec) }, sec * 1000)
         }
+        if (a.intent?.getStringExtra("vh.test.oldExt") != null) testOldExt(ctl)
         a.intent?.getStringExtra("vh.test.jobs")?.let { mode -> Thread { testJobs(a, mode) }.start() }
         a.intent?.getStringExtra("vh.test.bg")?.let { mode ->
             // 要在 Downloads.get 之前寫好（它只在第一次決定用哪個下載）
@@ -369,6 +370,22 @@ object TestHooks {
             (1..5).forEach { Downloads.cancel(a, id(it)) }
         }.onFailure { o.put("error", it.toString().take(200)) }
         Metrics.log("test-btn", o)
+    }
+
+    /** P5-1：假裝舊版 APK 留下了測試擴充（同一個 id）→ 用正式的清理函式移除，前後各列一次。等 3 秒：讓啟動時的清理先跑完 */
+    private fun testOldExt(ctl: WebExtensionController) {
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        fun look(ev: String, then: (List<WebExtension>) -> Unit = {}) {
+            ctl.list().accept({ l ->
+                Metrics.log("test-old-ext", JSONObject().put("ev", ev).put("n", l.orEmpty().count { it.id == "vh-probe@app" }).put("all", l.orEmpty().size))
+                then(l.orEmpty())
+            }, {})
+        }
+        h.postDelayed({
+            ctl.ensureBuiltIn("resource://android/assets/vhtest/oldext/", "vh-probe@app").accept({
+                look("before") { l -> BuiltIns.removeRetired(ctl, l); h.postDelayed({ look("after") }, 5000) }
+            }, { err -> Metrics.log("test-old-ext", JSONObject().put("ev", "error").put("error", err.toString().take(200))) })
+        }, 3000)
     }
 
     private fun listExtensions(ctl: WebExtensionController, at: Long = -1) {
