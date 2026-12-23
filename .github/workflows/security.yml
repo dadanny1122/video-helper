@@ -29,6 +29,8 @@ on:
       - '.github/ISSUE_TEMPLATE/**'
       - 'nexus/**'
       - '.github/workflows/security.yml'
+      - '.github/ci/pick.py'
+      - '.github/package-lock.json'
   workflow_dispatch:
 
 # S0：只讀程式碼、往 Discord 貼訊息，不需要寫入 repo
@@ -40,6 +42,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       # HLS（m3u8）解析：腳本和電腦版都用同一份固定假資料測（不連網）
       - name: HLS parser tests (userscript + desktop)
         run: |
@@ -52,7 +56,16 @@ jobs:
           echo "::notice title=mux.js 指紋::腳本寫的 $want｜jsDelivr 實際 $got"
           [ "$want" = "$got" ]
       - name: Install Playwright
-        run: npm install --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
+        run: |
+          npm ci --prefix .github --ignore-scripts --no-audit --no-fund
+          node .github/node_modules/playwright/cli.js install --with-deps chromium
+      # 跟電腦版同一份版本和指紋（requirements.txt）；裝在獨立的環境，不動系統的 Python
+      - name: Python packages (pinned + hash-checked)
+        run: |
+          sudo apt-get install -y -q python3-tk >/dev/null
+          python3 -m venv /tmp/vh
+          python3 -I .github/ci/pick.py yt-dlp truststore cryptography cffi pycparser > /tmp/r.txt
+          /tmp/vh/bin/pip install -q --require-hashes --no-deps -r /tmp/r.txt
       # 新介面（電腦版的網頁畫面）：假資料餵進去，檢查畫面、按鈕、網站標題有跳脫、完全不連外
       - name: New UI page test (desktop webui)
         run: node .github/webui_test.js webui-shots
@@ -69,10 +82,9 @@ jobs:
         run: node .github/userscript_later_test.js video-helper.user.js
       - name: Feedback tests (word rule, Worker, script dialog)
         env:
-          PYTHON: python3
+          PYTHON: /tmp/vh/bin/python
         run: |
-          python3 -m pip install -q cryptography 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography
-          python3 -I .github/feedback_test.py
+          /tmp/vh/bin/python -I .github/feedback_test.py
           node .github/feedback_test.js
           node .github/userscript_feedback_test.js video-helper.user.js
       - name: Upload new UI screenshots
@@ -88,8 +100,8 @@ jobs:
           VH_LOCALE=en-US node .github/security_test.js video-helper.user.js
       # 攻擊模擬：接上真的電腦版連線服務，腳本走真的配對流程；網站用各種方法偷配對密碼、冒充腳本
       - name: Pairing-token attack simulation
+        env:
+          PYTHON: /tmp/vh/bin/python
         run: |
-          sudo apt-get install -y -q python3-tk >/dev/null
-          pip install -q yt-dlp truststore
-          PYTHON=python3 node .github/attack_test.js video-helper.user.js
-          PYTHON=python3 VH_LOCALE=en-US node .github/attack_test.js video-helper.user.js
+          node .github/attack_test.js video-helper.user.js
+          VH_LOCALE=en-US node .github/attack_test.js video-helper.user.js

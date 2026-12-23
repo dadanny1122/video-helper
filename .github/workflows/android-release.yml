@@ -182,7 +182,9 @@ jobs:
             dist/sbom-android.cdx.json
       - name: Desktop "latest" release is untouched
         if: always() && steps.before.outputs.tag != ''
-        run: python3 -I .github/android_release.py check-latest "${{ steps.before.outputs.tag }}"
+        env:
+          BEFORE: ${{ steps.before.outputs.tag }}
+        run: python3 -I .github/android_release.py check-latest "$BEFORE"
       - name: Check the tag and the published files
         run: |
           set -e

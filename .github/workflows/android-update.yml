@@ -24,6 +24,8 @@ jobs:
       pull-requests: write     # 開 PR
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: true      # 這個工作要推分支或 tag
       - run: python3 -I .github/android_update.py selftest
       - id: chk
         run: python3 -I .github/android_update.py check

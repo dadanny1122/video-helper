@@ -1,0 +1,2 @@
+# 節點下載測試（node-site-test.yml，Windows）
+playwright==1.48.0

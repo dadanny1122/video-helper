@@ -62,6 +62,7 @@
 - 說明書裡的分頁名稱要跟電腦版一致：① 下載影片 ② 下載紀錄 ③ 設定 ④ 安裝擋廣告；其他設定在「⚙ 進階設定…」
 - 推之前先 `git pull --rebase`
 - **S4（2026-11-25，方案 B）：機器人的狀態檔（`.github/*_state.json`、`news_seen.json`、`site_status.json`、`discord_manual_ids.json`、`docs/fx/rates.json`、`docs/fx/arena.json`）都在 `bot-data` 分支，不在 main**；workflow 用 `bash .github/bot_data.sh load|save` 讀寫；即時介面、換匯計算機、Cloudflare Worker 的 RAW 都指 `bot-data`；main 的 .gitignore 擋這些檔。要看狀態檔：`git fetch origin bot-data` 再 `git show origin/bot-data:路徑`
+- **打包流程加固（P6-1，`docs/infra/07-打包流程加固.md`）**：有寫入權限或簽章身分的工作**不能裝套件、不能打包、只能用 `actions/*`**；pip 一律 `--require-hashes`（CI 工具在 `.github/ci/*.in`→`.txt`，用 Python 3.12 的 pip-compile；要跟電腦版同版本的用 `.github/ci/pick.py`）；npm 一律 `npm ci --prefix .github --ignore-scripts`，不用 npx；發布流程不能用快取；`${{ }}` 不要直接放進 `run`，先放 `env`；checkout 要寫 `persist-credentials`。改完跑 `python3 .github/workflow_rules.py`。簽章身分是 `build.yml`，一鍵更新會核對，**簽章不能搬到別的 workflow**
 - **發布與 workflow 規則（S0，`docs/infra/00-架構稽核與改善計畫.md`）**：Actions 一律用 commit SHA 鎖版本（後面註解版本號）；每個 workflow 寫最小 `permissions`；build.yml 的測試每次都跑，只有簽章／發布看版號，發布 tag 用 `target_commitish: ${{ github.sha }}` 並在發布後核對；S1（v1.46.0）每次發布附 `components.lock.json`（`.github/components_lock.py` make＋verify，跟 EXE 一起 attest；只放版本／指紋，掃描到金鑰或個人路徑就失敗）；S2 腳本 `@version` 改了 → `userscript.yml` 自動建附註 tag `userscript-vX.Y.Z`（`.github/userscript_tag.py`；指紋寫在 tag 說明、不開 Release、不 force；沒升版就改腳本內容會讓 workflow 失敗、Discord 不貼；歷史 58 版 2026-11-25 使用者在自己電腦補上）；S3 相容性（`.github/compat_test.py`＋`compat.yml`，C1 新電腦版×上一版腳本、C2 上一版電腦版×新腳本、C3 新 Master×上一版 Worker、C4 `LEGACY_*` 表＋歷史 tag 對答案；build.yml／userscript.yml 沒過就不發布；改 `/ping`、Bridge、`LEGACY_*` 時本機跑 `python3 -I .github/compat_test.py`）
 - 改了新介面或電腦版會顯示的中文字：跑 `python3 -I .github/i18n_check.py`，漏翻的加進 `webui/en.json`（腳本的加進腳本裡的 `I18N_EN`；用詞照 `docs/i18n/00-英文版規格.md` 附錄）
 
@@ -69,7 +70,8 @@
 
 | Workflow | 什麼時候 | 做什麼 | Secret |
 |---|---|---|---|
-| `build.yml` | 改了電腦版 | 編 ffmpeg、測試、打包 EXE、發布 Release、通知 #進度 | `DISCORD_WEBHOOK` |
+| `build.yml` | 改了電腦版 | ffmpeg／audit／compat／build（唯讀）→ sign（簽章）→ selfcheck（唯讀，跑 EXE）→ publish（只有這裡能改發布頁）→ notify（#進度）；P6-1 `docs/infra/07` | `DISCORD_WEBHOOK` |
+| `workflow-lint.yml` | 改了 `.github/**` | zizmor（例外 `.github/zizmor.yml`）＋`.github/workflow_rules.py`（R1～R6） | — |
 | `userscript.yml` | 腳本 `@version` 改了 | 通知 #進度 | `DISCORD_WEBHOOK` |
 | `manual.yml` | 說明書改了 | 更新 #使用手冊（修改原本的訊息） | `DISCORD_MANUAL_WEBHOOK` |
 | `site-check.yml` | 每天 9:17 | 檢查網站改版，狀態變了才通知 #進度 | `DISCORD_WEBHOOK` |

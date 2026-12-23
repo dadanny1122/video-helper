@@ -17,8 +17,9 @@ on:
         required: false
         default: ''
 
+# P6-1：截圖的工作會執行第三方套件（playwright、Chromium），所以只能讀；要寫回 bot-data 的另外一個工作做
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: dash-${{ inputs.interaction != '' && github.run_id || 'auto' }}
@@ -27,27 +28,68 @@ concurrency:
 jobs:
   snap:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.st.outputs.changed }}
     steps:
+      # workflow_run 和手動觸發都是 main 最新的 commit
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: main
-      - name: Install browser
+          persist-credentials: false
+      - name: Install browser (pinned + hash-checked)
         run: |
-          pip install -q playwright
-          python -m playwright install --with-deps chromium > /dev/null
+          python3 -m venv /tmp/dash
+          /tmp/dash/bin/pip install -q --require-hashes -r .github/ci/dash.txt
+          /tmp/dash/bin/python -m playwright install --with-deps chromium > /dev/null
           sudo apt-get install -y -q fonts-noto-cjk fonts-noto-color-emoji > /dev/null
       - name: Hide the reply code in logs
         if: ${{ inputs.interaction != '' }}
-        run: echo "::add-mask::${{ inputs.interaction }}"
+        env:
+          INTERACTION: ${{ inputs.interaction }}
+        run: echo "::add-mask::$INTERACTION"
       - name: Load state (bot-data branch)
-        run: bash .github/bot_data.sh load .github/dash_state.json
+        run: |
+          bash .github/bot_data.sh load .github/dash_state.json
+          cp .github/dash_state.json /tmp/before.json 2>/dev/null || true
       - name: Take the snapshot and update Discord
         env:
           INTERACTION: ${{ inputs.interaction }}
           APP_ID: ${{ inputs.app_id }}
           DISCORD_DASH_WEBHOOK: ${{ secrets.DISCORD_DASH_WEBHOOK }}
           PYTHONIOENCODING: utf-8
-        run: python3 .github/dash_snapshot.py .github/dash_state.json
+        run: /tmp/dash/bin/python .github/dash_snapshot.py .github/dash_state.json
+      # 訊息編號很少變（平常都是改同一則），沒變就不用再開一台機器去存
+      - name: Did the message change?
+        id: st
+        run: |
+          if [ -f .github/dash_state.json ] && ! cmp -s .github/dash_state.json /tmp/before.json; then
+            mkdir state && cp .github/dash_state.json state/
+            echo "changed=1" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: steps.st.outputs.changed == '1'
+        with:
+          name: dash-state
+          path: state/
+          retention-days: 1
+
+  save:
+    needs: snap
+    if: needs.snap.outputs.changed == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write          # 只寫 bot-data 分支（main 有規則擋住）
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: true      # bot_data.sh 要推 bot-data
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: dash-state
+          path: state
       - name: Remember the message
         run: |
+          python3 -c "import json;json.load(open('state/dash_state.json', encoding='utf-8'))"
+          cp state/dash_state.json .github/dash_state.json
           bash .github/bot_data.sh save "記住即時介面的訊息" .github/dash_state.json

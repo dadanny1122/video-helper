@@ -92,7 +92,7 @@ ok(R.fbMask('看 https://x.com/a?b=1 和 www.y.com/z 這裡') === '看 [網址�
   ok(/你現在是 🥉/.test(await interact(r1.token, 'u1')) && roles[0].includes('/guilds/g1/members/u1/roles/999'), '/回饋者 真代碼 → 給銅牌身分組');
   ok(/已經用過/.test(await interact(r1.token, 'u1')), '同一個人再用同一組 → 不重複算');
   ok(/別人用過/.test(await interact(r1.token, 'u2')), '同一組代碼給別人用 → 拒絕');
-  ok(/代碼不對/.test(await interact(r1.token.slice(0, -3) + 'AAA', 'u3')), '改過的代碼 → 拒絕');
+  ok(/代碼不對/.test(await interact(r1.token.slice(0, -20) + (r1.token.at(-20) === 'B' ? 'C' : 'B') + r1.token.slice(-19), 'u3')), '改過的代碼 → 拒絕');
   ok(/代碼不對/.test(await interact('VH1.abc.def', 'u3')), '亂打 → 拒絕');
 
   // ---- 回饋等級（銅 1／銀 3／金 10，1 小時內只算 1 組）----
@@ -135,7 +135,9 @@ ok(R.fbMask('看 https://x.com/a?b=1 和 www.y.com/z 這裡') === '看 [網址�
   // 電腦版（Python）也驗得過 Worker 簽的代碼
   const py = require('child_process').spawnSync(process.env.PYTHON || 'python3', ['-I', '-c',
     'import sys,json; sys.path.insert(0, sys.argv[1]); import vh_feedback as F; d=json.loads(sys.argv[2]); ' +
-    'print("OK" if F.verify_token(d["t"], d["p"]) and F.rewards([d["t"]], d["p"])["level"] == "bronze" and not F.verify_token(d["t"][:-2] + "AA", d["p"]) else "BAD")',
+    // 改簽章中間的一個字。不能只把結尾換成 AA：約 6% 的簽章本來就是 AA 結尾，等於沒改（P6-1）
+    't=d["t"]; bad=t[:-20] + ("B" if t[-20] != "B" else "C") + t[-19:]; ' +
+    'print("OK" if F.verify_token(d["t"], d["p"]) and F.rewards([d["t"]], d["p"])["level"] == "bronze" and not F.verify_token(bad, d["p"]) else "BAD")',
     ROOT, JSON.stringify({ t: r1.token, p: pub })], { encoding: 'utf8' });
   ok(/OK/.test(py.stdout), '電腦版（Python）驗得過 Worker 的代碼、改過的不過' + (py.stderr ? '：' + py.stderr.slice(-200) : ''));
 
