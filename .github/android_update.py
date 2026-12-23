@@ -224,6 +224,9 @@ def cmd_selftest():
         for a in json.load(f)['allow']:
             assert a['id'] and a['why'] and datetime.date.fromisoformat(a['until'])
     gv_key(rel.props()['geckoviewVersion'])
+    with open(os.path.join(ROOT, 'android/settings.gradle.kts'), encoding='utf-8') as f:
+        assert re.search(r'exclusiveContent \{\s*forRepository \{ maven\("https://maven\.mozilla\.org/maven2/"\) \}\s*'
+                         r'filter \{ includeGroup\("org\.mozilla\.geckoview"\) \}', f.read()), 'GeckoView 只准從 Mozilla 抓'
     print('selftest OK')
 
 
