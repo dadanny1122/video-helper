@@ -17,14 +17,10 @@ android {
         ndk { abiFilters += (providers.gradleProperty("vhAbi").orNull ?: "arm64-v8a") }
     }
 
-    // 兩個引擎各一個 APK：可以同時裝在 Pixel 上比較（D2、D4）
+    // 只剩 GeckoView（P5-1 拿掉 WebView 對照版）；flavor 留著，資料夾和工作名稱（assembleGeckoRelease）不用全部改名
     flavorDimensions += "engine"
     productFlavors {
         create("gecko") { dimension = "engine" }
-        create("webview") {
-            dimension = "engine"
-            applicationIdSuffix = ".webview"
-        }
     }
 
     // PoC 測試簽章：CI 產生一把固定的金鑰（存在 Actions 快取，不進 git），每次打包簽章一樣 → 手機可以直接覆蓋更新
@@ -64,7 +60,6 @@ dependencies {
     "geckoImplementation"("com.squareup.okio:okio") { version { strictly("3.6.0") } }
     "testGeckoImplementation"("com.squareup.okhttp3:mockwebserver:4.12.0")
     "testGeckoImplementation"("com.squareup.okhttp3:okhttp-tls:4.12.0")
-    "webviewImplementation"("androidx.webkit:webkit:1.14.0")
     // P2-5a：純 Kotlin 的 JUnit 測試（UrlGuard）；android.jar 的 org.json 只是空殼，測試要真的實作
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

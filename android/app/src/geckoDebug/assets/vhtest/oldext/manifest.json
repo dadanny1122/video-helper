@@ -1,0 +1,7 @@
+{
+  "manifest_version": 2,
+  "name": "VH old test extension",
+  "version": "0.0.1",
+  "description": "P5-1 emulator test: stands in for vh-probe@app left behind by an older APK. Debug build only.",
+  "browser_specific_settings": { "gecko": { "id": "vh-probe@app" } }
+}

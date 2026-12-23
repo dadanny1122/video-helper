@@ -3,6 +3,7 @@
 > 2026-12-09｜依據：`01-Android架構評估報告.md` §11 決策 D1～D4、驗收 V-A／V-B／V-C
 > 測試機：**Pixel 11 Pro、Android 17**｜GeckoView **162**（arm64）｜系統 WebView **Chrome 158.0.8127.92**｜Firefox 對照組
 > PoC 程式：`android/`（PR #24、#25、#26、#28）、測試頁 `docs/android/isolation.html`、`docs/android/adblock.html`（PR #27）
+> 更新（2026-12-23）：WebView 對照版、`isolation.html`、`android_shim_test.js` 已在 P5-1 拿掉，要看請翻 git 歷史（`faa47b5` 以前）
 > **狀態：等使用者審核 Go／No-Go；確認前不進入完整 Android 瀏覽器開發**
 
 ---

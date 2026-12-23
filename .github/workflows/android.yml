@@ -1,11 +1,11 @@
 name: Android PoC
 
-# docs/mobile/01-Android架構評估報告.md：P0（骨架）＋P1（GeckoView 基準線＋WebView 對照組）
+# docs/mobile/01-Android架構評估報告.md；WebView 對照組在 P5-1 拿掉
 # 只打包測試用 APK（附 SHA-256），不發布 Release；正式發布等 Go／No-Go 決定後再做
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_shim_test.js', '.github/android_spike_desktop.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   # P2 收尾：PR 一律觸發（emulator 要設成 required check，沒觸發的 PR 會一直等不到）；
   # 有沒有改到 Android 相關檔案由下面的 changes job 判斷，沒改到就跳過（跳過的 required check 算通過）
   pull_request:
@@ -53,7 +53,7 @@ jobs:
         with:
           node-version: '22'
       - name: Syntax check
-        run: for f in android/app/src/gecko/assets/vhspike*/*.js android/extensions/*/*.js; do node --check "$f"; done
+        run: for f in android/extensions/*/*.js; do node --check "$f"; done
       - name: mux.js (pinned by the userscript's @require sha256)
         run: |
           set -e
@@ -79,15 +79,11 @@ jobs:
         run: |
           firefox --version || true
           python3 -I .github/android_ext_desktop.py android/app/src/gecko/assets/videohelper
-      - name: P2-1 spike in desktop Firefox (reference)
-        run: python3 -I .github/android_spike_desktop.py out/spike-desktop.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
           name: p2-ext-tests
-          path: |
-            out/
-            android/app/src/gecko/assets/videohelper/bundle.lock.json
+          path: android/app/src/gecko/assets/videohelper/bundle.lock.json
           retention-days: 14
 
   build:
@@ -119,16 +115,6 @@ jobs:
           fp=$(keytool -list -v -keystore "$ks" -storepass android -alias androiddebugkey | sed -n 's/.*SHA256: //p' | head -1)
           echo "::notice title=PoC 簽章指紋::$fp（只給測試用）"
 
-      # V-A：WebView 相容層＋原版腳本在模擬 WebView 裡跑（Playwright）
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
-        with:
-          node-version: '22'
-      - name: GM shim test (WebView compat layer + real userscript)
-        run: |
-          npm install --no-save playwright@1.48.2
-          npx playwright install --with-deps chromium
-          node .github/android_shim_test.js video-helper.user.js
-
       - name: GeckoView version (pinned) and newer release check
         id: gv
         run: |
@@ -139,22 +125,18 @@ jobs:
           echo "::notice title=GeckoView::使用 $a $v（最新穩定版 ${latest:-查不到}）"
           if [ -n "$latest" ] && [ "$latest" != "$v" ]; then echo "::warning title=GeckoView 有新版::$latest（安全更新要跟上，改 android/gradle.properties）"; fi
 
-      # WebView 對照組要把原版腳本和 mux.js 包進 APK；mux.js 照腳本 @require 的 sha256 核對
-      - name: Bundle userscript and mux.js (webview)
-        run: |
-          set -e
-          d=android/app/src/webview/assets
-          cp video-helper.user.js "$d/"
-          req=$(grep -m1 '@require .*mux.min.js' video-helper.user.js | awk '{print $3}')
-          url=${req%%#*}; want=${req##*sha256=}
-          curl -fsSL "$url" -o "$d/mux.min.js"
-          got=$(sha256sum "$d/mux.min.js" | cut -d' ' -f1)
-          [ "$got" = "$want" ] || { echo "::error::mux.js 指紋不對 $got != $want"; exit 1; }
-          echo "::notice title=mux.js::$url sha256 OK"
+      # mux.js 照腳本 @require 的 sha256 核對
       - name: Build built-in extension (gecko)
         run: |
+          set -e
+          req=$(grep -m1 '@require .*mux.min.js' video-helper.user.js | awk '{print $3}')
+          url=${req%%#*}; want=${req##*sha256=}
+          curl -fsSL "$url" -o /tmp/mux.min.js
+          got=$(sha256sum /tmp/mux.min.js | cut -d' ' -f1)
+          [ "$got" = "$want" ] || { echo "::error::mux.js 指紋不對 $got != $want"; exit 1; }
+          echo "::notice title=mux.js::$url sha256 OK"
           python3 -I android/tools/bundle_ext.py check-lock
-          python3 -I android/tools/bundle_ext.py build --mux android/app/src/webview/assets/mux.min.js
+          python3 -I android/tools/bundle_ext.py build --mux /tmp/mux.min.js
       # P2-5a：原生端純 Kotlin 單元測試（UrlGuard 跟 nexus/net/guard.py 共用 nexus/net/guard_cases.json）
       # AGP 9 預設只幫 debug 建單元測試工作（testBuildType＝debug），所以跑 testGeckoDebugUnitTest
       - name: Unit tests (JUnit)
@@ -175,16 +157,20 @@ jobs:
           PY
       - name: Native library fingerprints (deps.lock.json)
         run: python3 -I .github/android_deps_check.py
-      - name: Build release APKs (gecko + webview)
+      - name: Build release APK
         working-directory: android
-        run: gradle --no-daemon assembleGeckoRelease assembleWebviewRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+        run: gradle --no-daemon assembleGeckoRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+
+      # P5-1：正式版不能有測試擴充、測試入口、遠端除錯
+      - name: Release has no debug entry points
+        run: python3 -I .github/android_release_check.py android/app/build/outputs/apk/gecko/release/*.apk
 
       - name: APK size and SHA-256
         run: |
           set -e
           AA=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -1)/apkanalyzer
           mkdir -p out
-          for f in gecko webview; do
+          for f in gecko; do
             apk=$(ls android/app/build/outputs/apk/$f/release/*.apk | head -1)
             cp "$apk" "out/videohelper-$f-poc.apk"
             fs=$("$AA" apk file-size "$apk"); ds=$("$AA" apk download-size "$apk")
@@ -266,6 +252,9 @@ jobs:
           gradle --no-daemon assembleGeckoDebug -PgeckoviewArtifact=geckoview-x86_64 -PgeckoviewVersion=$v -PvhAbi=x86_64
           mkdir -p ../out && cp app/build/outputs/apk/gecko/debug/*.apk ../out/videohelper-gecko-debug-x86_64.apk
           ls -l ../out
+      # 反向確認：同一支檢查要認得出 debug 版（抓不到就代表檢查失效）
+      - name: Release check recognizes a debug APK
+        run: python3 -I .github/android_release_check.py --expect-debug out/videohelper-gecko-debug-x86_64.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

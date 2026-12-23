@@ -10,7 +10,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 
-/** 兩個引擎共用的極簡外框：網址列＋「⋮」選單鈕＋內容區（PoC 不做完整瀏覽器，D2） */
+/** 極簡外框：網址列＋「⋮」選單鈕＋內容區（PoC 不做完整瀏覽器，D2） */
 class Shell(val activity: Activity, onGo: (String) -> Unit, onMenu: (View) -> Unit) {
     val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
     val url: EditText = EditText(activity).apply {

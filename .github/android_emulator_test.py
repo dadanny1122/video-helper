@@ -11,6 +11,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    網頁程式動態加的 script／img／iframe、fetch、XHR），每種用不同的子網域；代理有沒有收到連線＝有沒有被擋。
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
+R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
@@ -651,6 +652,19 @@ def jobs_case():
     ok(L + 'J5 同一個程序不會重複恢復（下載中不被誤標）', b.get('again') == 'running', d)
 
 
+def old_ext_case():
+    """P5-1 舊版 APK 留下的測試擴充：先裝一個同 id 的（只有 debug 版有），再用正式的清理函式移除"""
+    launch({'vh.test.builtin': 'off', 'vh.test.oldExt': 'run'})
+    look = lambda ev: [x for x in metrics() if x.get('kind') == 'test-old-ext' and x.get('ev') == ev]
+    after = (wait(lambda: look('after') or look('error'), 60) or [{}])[-1]
+    before = (look('before') or [{}])[-1]
+    done = [x for x in metrics() if x.get('kind') == 'ext-retired']
+    ok(MODE['label'] + 'R1 舊版留下的測試擴充會移除，其他擴充還在',
+       before.get('n') == 1 and after.get('n') == 0 and after.get('all') == before.get('all', 0) - 1 and after.get('all') >= 1
+       and any(x.get('ok') and x.get('id') == 'vh-probe@app' for x in done),
+       json.dumps({'before': before, 'after': after, 'retired': done}, ensure_ascii=False))
+
+
 def bg_case():
     """P3-3 背景下載：debug 版的假下載（不連網）跑在真的 Android 系統排程上。工作 1、3、4 很大，2 很小"""
     L = MODE['label']
@@ -796,6 +810,7 @@ def button_case():
 def run_cases(ca_b64):
     L = MODE['label']
     net_case(ca_b64)
+    old_ext_case()
     jobs_case()
     bg_case()
     save_case()
