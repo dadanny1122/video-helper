@@ -23,6 +23,7 @@ android {
         versionCode = vhVersionCode
         versionName = vhVersion
         manifestPlaceholders["vhLabel"] = "@string/app_name"
+        buildConfigField("String", "GECKOVIEW", "\"${providers.gradleProperty("geckoviewVersion").get()}\"")
         // Pixel 只要 arm64，不打 universal；P2-8 模擬器 CI 傳 -PvhAbi=x86_64（配 -PgeckoviewArtifact=geckoview-x86_64）
         ndk { abiFilters += (providers.gradleProperty("vhAbi").orNull ?: "arm64-v8a") }
     }

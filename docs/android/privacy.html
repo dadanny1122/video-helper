@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Video Helper Android 隱私說明</title>
+<style>
+  :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e4e3dc; --blue:#1565c0; --tip:#eef5ee; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151514; --fg:#ecebe6; --muted:#a3a29b; --card:#1f1f1d; --line:#33332f; --blue:#64b5f6; --tip:#1d2a1f; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.75 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:28px 16px 64px; }
+  h1 { font-size:26px; margin:0 0 4px; line-height:1.4; }
+  h2 { font-size:20px; margin:36px 0 10px; padding-top:12px; border-top:1px solid var(--line); }
+  a { color:var(--blue); } .sub { color:var(--muted); margin:0 0 16px; }
+  .tip { background:var(--tip); border-radius:8px; padding:10px 14px; margin:12px 0; }
+  .c { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:10px 0; }
+  .c b { display:block; } .c code { font-size:13px; overflow-wrap:anywhere; color:var(--muted); }
+  ul { padding-left:22px; } li { margin:4px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Video Helper Android 隱私說明</h1>
+<p class="sub">適用 v0.1.1 起。最後更新：2026-12-23　<a href="#en" lang="en">English</a></p>
+
+<div class="tip"><b>重點</b>
+<ul>
+  <li>沒有帳號、沒有廣告、沒有使用統計，也沒有當機回報。</li>
+  <li>你看了什麼、下載了什麼，都不會送給作者。</li>
+  <li>這是一個瀏覽器：你開的網站，跟用別的瀏覽器開一樣，會看到你的 IP 位址，也可以存 Cookie。</li>
+</ul></div>
+
+<h2>會連到哪些地方</h2>
+<p>連線時，對方都會看到你的 IP 位址，這是上網的必要條件。下面沒列的，App 自己不會連。</p>
+
+<div class="c"><b>你開的網站和影片伺服器</b>跟一般瀏覽器一樣。按下載時，App 只連那個網站自己的影片伺服器，不帶 Cookie，只告訴對方是從哪個網站來的（不含哪一頁）。</div>
+<div class="c"><b>首頁</b>打開 App 時載入練習頁，放在 GitHub。<br><code>dadanny1122.github.io</code></div>
+<div class="c"><b>檢查新版</b>一天最多一次，只問「有哪些版本」，不送你的版本、手機型號或任何編號。可以在 ⋮ →「關於、更新與隱私」關掉。<br><code>api.github.com</code></div>
+<div class="c"><b>在網址列打的不是網址</b>會拿去 DuckDuckGo 搜尋，所以它會收到你打的字。<br><code>duckduckgo.com</code></div>
+<div class="c"><b>危險網站警告（Google 安全瀏覽）</b>定期下載危險網站的清單，在手機上比對。疑似符合時，才會再問 Google，送出的是網址雜湊值的一小段，不是網址。<br><code>safebrowsing.googleapis.com</code></div>
+<div class="c"><b>瀏覽器核心的安全資料（Mozilla）</b>下載憑證撤銷清單、擴充功能黑名單、追蹤者清單和核心設定。<br><code>firefox.settings.services.mozilla.com　firefox-settings-attachments.cdn.mozilla.net　content-signature-2.cdn.mozilla.net　aus5.mozilla.org　push.services.mozilla.com</code></div>
+<div class="c"><b>確認網路通不通（Mozilla）</b>瀏覽器核心會連一個固定的測試網址，看網路能不能用。這是清單裡唯一沒加密的連線（http），同一個 Wi-Fi 的人可能看得到你連了它，但裡面沒有你看的網站。<br><code>firefox-portal-detection.com</code></div>
+<div class="c"><b>擴充功能（Mozilla）</b>安裝和每天檢查更新時，會送出已安裝擴充的編號和版本。<br><code>addons.mozilla.org　services.addons.mozilla.org　versioncheck-bg.addons.mozilla.org　versioncheck.addons.mozilla.org</code></div>
+<div class="c"><b>意見回饋</b>只有你在網頁上的 Video Helper 面板按「送出」時才會連，內容是你寫的字、版本和語言，網址會先刪掉。<br><code>vh-discord.dadanny1122.workers.dev</code></div>
+<div class="c"><b>你自己裝的擴充功能</b>例如 uBlock Origin 會自己下載擋廣告清單，Violentmonkey 會自己更新腳本。它們有自己的隱私說明。</div>
+
+<p class="sub">這份清單怎麼來的：每次改程式，自動測試都會把 App 的瀏覽器流量導到假的網路，記下它想連的每個主機；出現清單以外的就不通過。測試只跑幾分鐘，所以 Mozilla 那幾個比較少用到的主機，是依 Mozilla 和其他同核心瀏覽器的公開資料補上的。App 自己的「檢查新版」和下載影片另外有測試，確認只連得到指定的主機。</p>
+
+<h2>手機裡存了什麼</h2>
+<ul>
+  <li><b>網站資料</b>：Cookie、快取、登入狀態，跟一般瀏覽器一樣，只存在手機裡。</li>
+  <li><b>下載清單</b>：檔名、來源網站、進度。完成或停下來的紀錄保留 7 天；下載完成或取消後，影片網址會馬上刪掉。</li>
+  <li><b>影片</b>：存在手機的「下載／VideoHelper」。別的 App（例如相簿、檔案管理）看得到，移除 Video Helper 也不會刪掉。</li>
+  <li><b>原生紀錄</b>（⋮ → 進階）：只記動作、結果和網站名稱，不記完整網址和檔名；App 關掉就沒了。只有你按「複製」才會離開 App。</li>
+</ul>
+<p>這些都不會備份到 Google 雲端。</p>
+
+<h2>怎麼清掉</h2>
+<ul>
+  <li><b>下載清單</b>：⋮ →「下載清單」，可以清一筆，或按「清除已完成」全部清掉。</li>
+  <li><b>全部清掉</b>：手機「設定 → 應用程式 → Video Helper → 儲存空間 → 清除資料」。設定、Cookie、下載清單和擴充功能都會一起清掉，影片要自己到「下載／VideoHelper」刪。</li>
+</ul>
+
+<h2>App 要的權限</h2>
+<ul>
+  <li>網路、看有沒有網路：上網和下載。</li>
+  <li>通知：顯示下載進度，通知上不會寫影片名稱。不給也能下載。</li>
+  <li>背景下載、下載時不要休眠、調整音訊：看影片和背景下載要用。</li>
+</ul>
+<p>不會要位置、相機、麥克風、通訊錄，也不會要讀取你的照片和檔案。</p>
+
+<h2>有問題</h2>
+<p>到 <a href="https://github.com/dadanny1122/video-helper/issues">GitHub 問題回報</a> 發問，那是公開的，不要貼影片網址或個人資料。安全問題請看 <a href="https://github.com/dadanny1122/video-helper/blob/main/SECURITY.md">安全說明</a>。程式碼全部公開，每一版的 APK 都能驗證是從公開的程式碼打包的。</p>
+
+<section id="en" lang="en">
+<h2>English summary</h2>
+<ul>
+  <li>No account, ads, analytics or crash reporting. What you watch or download is never sent to the author.</li>
+  <li>This is a browser: the sites you open see your IP address and can set cookies, as in any browser.</li>
+  <li>The app itself contacts: GitHub (home page; a version check at most once a day, which you can turn off), DuckDuckGo (when you type words instead of an address), Google Safe Browsing (lists are checked on your phone; only a partial hash is sent on a possible match), and Mozilla (certificate, blocklist and add-on updates; add-on IDs and versions are sent; plus an unencrypted connectivity check to a fixed address). Feedback goes to the author only when you press send.</li>
+  <li>Cookies and the download list stay on your phone and are not backed up to the cloud. Finished downloads stay in the list for 7 days; the video address is deleted as soon as a download completes or is cancelled.</li>
+  <li>To erase everything: Android Settings → Apps → Video Helper → Storage → Clear data. Saved videos stay in Download/VideoHelper until you delete them.</li>
+</ul>
+</section>
+</main>
+</body>
+</html>
