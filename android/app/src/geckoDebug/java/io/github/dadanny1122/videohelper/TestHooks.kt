@@ -27,6 +27,17 @@ object TestHooks {
             "on" -> prefs.edit().putBoolean(key, true).commit()
             "off" -> prefs.edit().putBoolean(key, false).commit()
         }
+        if (a.intent?.getStringExtra("vh.test.update") != null) prefs.edit().remove(AppUpdate.PREF_AT).commit()
+    }
+
+    /** P5-3：vh.test.update=版本號 → 假裝 GitHub 上最新是這一版。debug 版一律不連真的 GitHub（CI 結果不能靠外面的網路） */
+    fun updateGet(a: Activity): ((String) -> String)? {
+        val v = a.intent?.getStringExtra("vh.test.update")
+        return { url ->
+            if (v == null) throw java.io.IOException("TEST_OFF")
+            if (url == UpdateRules.TAGS) "[{\"ref\":\"refs/tags/android-v$v\"}]"
+            else "{\"tag_name\":\"android-v$v\",\"assets\":[{\"name\":\"VideoHelper-Android-$v.apk\"}]}"
+        }
     }
 
     /** 開第一頁前等 ext.ready 最多幾毫秒（模擬器慢，CI 傳 30000；預設跟 release 一樣 1000） */

@@ -12,6 +12,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
+U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）。
@@ -78,6 +79,14 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
 })();
 </script></body></html>"""
 REPORTS = {}
+# P5-3：App 和瀏覽器核心自己會連的地方，要跟 docs/android/privacy.html 一致（android_release.py selftest 會核對）。多連了別的主機就不通過
+KNOWN_HOSTS = {
+    'dadanny1122.github.io',                       # 首頁（練習場）、隱私說明
+    'firefox.settings.services.mozilla.com', 'firefox-settings-attachments.cdn.mozilla.net', 'content-signature-2.cdn.mozilla.net',
+    'services.addons.mozilla.org', 'versioncheck-bg.addons.mozilla.org', 'versioncheck.addons.mozilla.org', 'addons.mozilla.org',
+    'safebrowsing.googleapis.com', 'aus5.mozilla.org', 'push.services.mozilla.com',
+}
+PLAIN = []                                   # 沒加密的 http 請求（主機名稱）；測試網站以外的都要是 0
 TLS = {'ok': [], 'err': [], 'refused': []}   # 代理看到的 https 連線（主機名稱），失敗時用來判斷原因
 TEST_HOSTS = ('www.pornhub.com', 'example.com', 'ev.phncdn.com')
 CTX = None
@@ -154,6 +163,8 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         host = (self.headers.get('Host') or '').split(':')[0]
         path = re.sub(r'^https?://[^/]+', '', self.path)
+        if host not in TEST_HOSTS:
+            PLAIN.append(host)
         if path.startswith('/vh-test/report'):
             q = dict(x.split('=', 1) for x in path.split('?', 1)[1].split('&') if '=' in x)
             rec = {'ui': int(q.get('ui', -1)), 'ms': int(q.get('ms', -1)), 'host': host, 't': time.time()}
@@ -675,6 +686,39 @@ def old_ext_case():
        json.dumps({'before': before, 'after': after, 'retired': done}, ensure_ascii=False))
 
 
+def update_case():
+    """P5-3 新版提示：假裝 GitHub 有新版／沒有新版（debug 版不連真的 GitHub）"""
+    L = MODE['label']
+
+    def got():
+        return [x.get('result') for x in metrics() if x.get('kind') == 'app-update']
+
+    def screen():
+        adb('shell', 'uiautomator', 'dump', '/sdcard/vh-ui.xml', check=False)
+        return adb('shell', 'cat', '/sdcard/vh-ui.xml', check=False)
+    launch({'vh.test.builtin': 'off', 'vh.test.update': '9.9.9'})
+    x = wait(lambda: (lambda u: u if '有新版 v9.9.9' in u else None)(screen()), 60) or ''
+    ok(L + 'U1 有新版：開 App 就提示，按「略過這一版」', bool(x) and got() == ['Newer'] and tap_text('略過這一版', 30), str(got()))
+    time.sleep(2)                                # 讓「略過」寫進設定檔，再強制停止
+    launch({'vh.test.builtin': 'off', 'vh.test.update': '9.9.9'})
+    r = wait(got, 60)
+    time.sleep(3)
+    ok(L + 'U2 略過的版本不再提示', r == ['Newer'] and '有新版' not in screen(), str(r))
+    launch({'vh.test.builtin': 'off', 'vh.test.update': '0.0.1'})
+    r = wait(got, 60)
+    time.sleep(3)
+    ok(L + 'U3 已經是最新版：不提示', r == ['Latest'] and '有新版' not in screen(), str(r))
+
+
+def hosts_case():
+    """P5-3：到這裡為止（還沒裝 uBO），App 自己連過的主機都要在隱私說明裡"""
+    seen = set(TLS['refused']) - set(AD_RES.values())
+    extra = sorted(seen - KNOWN_HOSTS)
+    RUN['hosts'] = {'https': sorted(seen), 'http': sorted(set(PLAIN) - set(AD_RES.values()))}
+    ok(MODE['label'] + 'W1 只連隱私說明列出的主機', bool(seen) and not extra and not RUN['hosts']['http'],
+       f"不在清單：{extra}｜http：{RUN['hosts']['http']}｜全部：{sorted(seen)}")
+
+
 def bg_case():
     """P3-3 背景下載：debug 版的假下載（不連網）跑在真的 Android 系統排程上。工作 1、3、4 很大，2 很小"""
     L = MODE['label']
@@ -825,6 +869,7 @@ def run_cases(ca_b64):
     L = MODE['label']
     net_case(ca_b64)
     old_ext_case()
+    update_case()
     jobs_case()
     bg_case()
     save_case()
@@ -834,6 +879,7 @@ def run_cases(ca_b64):
     ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)
     a2 = ad_case('A2 擋廣告：內建版開', 'on', 'r1')
+    hosts_case()
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
     TRACE['on'] = True                 # 從這裡開始，每次重開 App 前記下擴充紀錄（找 uBO 在哪一步不見）
     DIAG['on'] = True                  # 方案 B：從裝 uBO 開始的項目只記錄、不算通過條件

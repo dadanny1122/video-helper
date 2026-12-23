@@ -75,10 +75,12 @@ class MainActivity : Activity() {
         }
         // P5-1：別的 App 可以指名打開這個畫面並帶網址 → 正式版只收 https（模擬器的 http 備案只有 debug 版用得到）
         openFirst(intent?.dataString?.takeIf { TestHooks.ENABLED || it.startsWith("https://") } ?: Shell.HOME)
+        appUpdate.auto()                                // P5-3：有新版就提示（一天最多問一次 GitHub）
     }
 
     // ---------- 內建版 Video Helper（P2：預設關，避免跟暴力猴同時跑兩份）----------
     private val prefs by lazy { getSharedPreferences("vh", MODE_PRIVATE) }
+    private val appUpdate by lazy { AppUpdate(this, prefs) { u -> current?.loadUri(u) } }
     private fun vhOn() = prefs.getBoolean(PREF_VH, false)
 
     private fun applyToggle(e: WebExtension, on: Boolean) {
@@ -362,6 +364,7 @@ class MainActivity : Activity() {
             menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
             // 測試、除錯用的放到「進階」裡（P2-7：一般使用不會看到）
             menu.add("進階…").setOnMenuItemClickListener { advanced(); true }
+            menu.add("關於、更新與隱私…").setOnMenuItemClickListener { appUpdate.about(); true }
             show()
         }
     }
