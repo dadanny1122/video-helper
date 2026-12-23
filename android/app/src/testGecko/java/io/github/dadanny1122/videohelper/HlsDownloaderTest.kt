@@ -33,6 +33,7 @@ class HlsDownloaderTest : MockSite() {
     private val hls get() = File(dir, "$id.hls")
     private var free = 10L shl 30
     private var merges = 0
+    private var canPlay: (String) -> Boolean = { true }
     private var merge: (HlsParts, File, Downloader.Control) -> Unit = { p, out, _ ->
         out.outputStream().use { o -> (listOfNotNull(p.init) + p.segments).forEach { f -> o.write(f.readBytes()) } }
     }
@@ -74,7 +75,7 @@ class HlsDownloaderTest : MockSite() {
     private fun add(url: String = "https://ev.phncdn.com/v/index.m3u8?token=SECRET") =
         store.create(DownloadPolicy.Request(id, 1, page, url, "a.mp4", null, "ev.phncdn.com"), "Pornhub")!!
     private fun run(c: Downloader.Control = Downloader.Control(), waits: List<Long> = listOf(1, 1, 1), onProgress: (Long, Long?) -> Unit = { _, _ -> }) =
-        HlsDownloader(net(), store, { free }, { p, o, ctl -> merges++; merge(p, o, ctl) }, waits).run(id, c, onProgress)!!
+        HlsDownloader(net(), store, { free }, { p, o, ctl -> merges++; merge(p, o, ctl) }, canPlay, waits).run(id, c, onProgress)!!
     private fun again() = store.move(id, JobState.QUEUED)!!
     private fun complete(d: ByteArray) {
         val j = store.get(id)!!
@@ -117,6 +118,16 @@ class HlsDownloaderTest : MockSite() {
         s.files += mapOf("init.mp4" to box("ftyp", 1), "a.m4s" to box("moof", 2), "b.m4s" to box("styp", 3)); add()
         assertEquals(JobState.VERIFYING, run().state)
         complete(box("ftyp", 1) + box("moof", 2) + box("styp", 3))
+    }
+
+    @Test fun noDecoderStopsAfterInit() {                 // P4-4：手機播不了 AV1 → 只抓了開頭就停
+        val s = site(0, "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\na.m4s\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST\n")
+        s.files += mapOf("init.mp4" to fx("avinit.mp4"), "a.m4s" to fx("av0.m4s"), "b.m4s" to fx("av1.m4s")); add()
+        val asked = ArrayList<String>(); canPlay = { asked += it; false }
+        failed(StopReason.CANT_PLAY, "NO_DECODER", run(), kept = false)
+        assertEquals(listOf("index.m3u8", "init.mp4"), s.asks); assertEquals(listOf("video/av01"), asked)
+        store.cancel(id); add(); canPlay = { true }; merge = ::mergeHls
+        assertEquals(JobState.VERIFYING, run().state); assertEquals(null, Mp4Check.problem(part))
     }
 
     @Test fun byteRanges() {

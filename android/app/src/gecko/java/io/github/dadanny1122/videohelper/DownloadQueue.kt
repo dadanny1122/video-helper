@@ -113,6 +113,11 @@ object TransferText {
         r.state == null -> "已取消"
         r.state == JobState.DONE -> ""
         r.state == JobState.PAUSED -> "已暫停，可以到「下載清單」繼續"
+        r.reason == StopReason.CANT_PLAY || r.reason == StopReason.UNSUPPORTED -> when (r.code) {      // 重試沒用，不用叫人去清單
+            "HLS_ENCRYPTED" -> "這部影片有加密，不能下載"
+            "HLS_SEPARATE_AUDIO" -> "這個畫質的聲音另外放，還不支援，請選別的畫質"
+            else -> DownloadRow.why(r.reason)
+        }
         r.state == JobState.FAILED -> "${DownloadRow.why(r.reason)}（可以到「下載清單」處理）"
         else -> "已中斷，可以到「下載清單」繼續"
     }

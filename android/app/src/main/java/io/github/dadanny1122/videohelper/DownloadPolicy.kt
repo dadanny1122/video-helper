@@ -13,7 +13,10 @@ import org.json.JSONObject
  * 純 Kotlin（只用 org.json），JUnit 直接測。
  */
 class DownloadPolicy(private val sites: UrlGuard.Sites, private val now: () -> Long = System::currentTimeMillis) {
-    data class Request(val id: String, val tabId: Long, val pageUrl: String, val url: String, val name: String, val size: Long?, val host: String)
+    data class Request(val id: String, val tabId: Long, val pageUrl: String, val url: String, val name: String, val size: Long?, val host: String) {
+        /** 切片影片：size 只是估計，而且只能走背景下載（P4-4） */
+        val hls: Boolean get() = Hls.isList(url)
+    }
 
     /** code：OK 或拒絕原因（只有代碼，不含網址、檔名，可以直接寫進安全紀錄） */
     data class Result(val ok: Boolean, val code: String, val req: Request? = null)

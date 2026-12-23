@@ -89,6 +89,11 @@ class HlsMergerTest {
         assertEquals(0, v.keys!!.first()); assertTrue(read().getValue("soun").sizes.size > 170)
     }
 
+    @Test fun codecFromInit() {
+        assertEquals("video/av01", HlsMerger.videoMime(fx("avinit.mp4")))
+        for (b in listOf(ByteArray(0), ByteArray(100), "<html>".repeat(50).toByteArray())) assertEquals(null, HlsMerger.videoMime(file("i", b)))
+    }
+
     // ---------- 時間 ----------
     @Test fun everySegmentStartsFromZero() {                                 // 有的網站每段都重新計時，有標或沒標都要接得起來
         for (tagged in listOf(true, false)) {

@@ -205,6 +205,7 @@ const DL_TEXT = {
   BUSY: '已經有一個下載在等你確認', RATE: '下載太頻繁，等一分鐘再試', REPLAY: '重複的下載要求', STALE: '要求過期了，再按一次下載',
   NET_OTHER_SITE: '影片不在這個網站的伺服器上', NET_PAGE_NOT_SITE: '這個網站不支援下載', HTTP_STATUS: '網站沒有給檔案（狀態碼不對）',
   BAD_TYPE: '網站回的不是影片', TOO_SMALL: '檔案太小，不像影片（可能是錯誤頁）', SIZE_MISMATCH: '檔案大小跟查到的不一樣',
+  HLS_OLD: 'HLS_OLD',                              // 腳本認這個代碼：舊方式存不了切片影片，改在網頁裡下載（P4-4）
   SAVE_FAILED: '存檔失敗', NO_BODY: '網站沒有給內容', native: 'App 沒有回應',
 };
 const dlText = code => DL_TEXT[code] || (/^(NET_|not-|host-|site-|port|ip|credentials|bad-url)/.test(String(code)) ? '這個網址不能下載（' + code + '）' : '下載失敗（' + String(code).slice(0, 40) + '）');

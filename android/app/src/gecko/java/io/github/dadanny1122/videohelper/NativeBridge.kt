@@ -20,6 +20,8 @@ import org.mozilla.geckoview.WebExtension
 object NativeBridge {
     const val APP = "videohelper"
     val log = SecurityLog()
+    /** 舊方式存不了切片影片 → 腳本看到這個代碼就改在網頁裡下載（Android 13 以下、使用者選舊方式） */
+    private const val HLS_OLD = "HLS_OLD"
 
     /** 網站清單：APK 內 assets/videohelper/config.json 的 xhr.sites（打包時從 nexus/net/sites.json 產生，跟擴充同一份） */
     @Volatile private var sites: UrlGuard.Sites? = null
@@ -50,7 +52,9 @@ object NativeBridge {
 
     /** 使用者在原生確認畫面按了「下載」：走背景下載，或照舊交給 GeckoView（方案 C） */
     fun confirmed(a: Activity, q: DownloadPolicy.Request, site: String) {
-        if (!Downloads.background(a, site, take = true)) { gate(a).approve(q); decided(q.id, true); return }
+        val background = Downloads.background(a, site, take = true, hls = q.hls)
+        if (!background && q.hls) { saved(q.id, false, HLS_OLD, 0); return }      // 確認畫面開著時改了設定
+        if (!background) { gate(a).approve(q); decided(q.id, true); return }
         VhPort.send(JSONObject().put("type", "download.native").put("id", q.id))
         Thread {
             val ok = runCatching { Downloads.add(a, q, site) }.getOrDefault(false)
@@ -119,10 +123,13 @@ object NativeBridge {
                 if (!r.ok || q == null) return no(r.code)
                 // 原生確認畫面：使用者按「下載」才登記放行（60 秒內、只用一次）；結果用長連線告訴 background
                 val site = sites?.siteOfPage(UrlGuard.hostOf(q.pageUrl))?.name ?: q.host
+                val background = Downloads.background(a, site, take = false, hls = q.hls)
+                if (q.hls && !background) return no(HLS_OLD, q.host)
+                val size = DownloadGate.sizeText(q.size).let { if (q.hls && q.size != null) "約 $it" else it }
                 a.runOnUiThread {
                     DownloadConfirm.ask(a, "要下載這部影片嗎？", listOf(
-                        "網站：$site", "檔名：${q.name}", "大小：${DownloadGate.sizeText(q.size)}", "影片伺服器：${q.host}", "存到：下載/VideoHelper", "",
-                        if (Downloads.background(a, site, take = false)) DownloadConfirm.BACKGROUND_NOTE else DownloadConfirm.KEEP_NOTE,
+                        "網站：$site", "檔名：${q.name}", "大小：$size" + (if (q.hls) "（切片影片，下載完會合成 MP4）" else ""), "影片伺服器：${q.host}", "存到：下載/VideoHelper", "",
+                        if (background) DownloadConfirm.BACKGROUND_NOTE else DownloadConfirm.KEEP_NOTE,
                     )) { ok ->
                         log.add(BuiltIns.VIDEO_HELPER.id, "download.confirm", ok, if (ok) "使用者按下載" else "使用者取消", q.host)
                         if (ok) confirmed(a, q, site) else decided(q.id, false)

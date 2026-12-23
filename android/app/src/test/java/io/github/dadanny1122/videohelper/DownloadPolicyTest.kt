@@ -37,6 +37,15 @@ class DownloadPolicyTest {
         "url" to "https://mp4-cdn77.xvideos-cdn.com/v/mp4_low.mp4")).ok)
     @Test fun doubleNumbersAccepted() = assertTrue(policy().check(req("tabId" to 7.0, "frameId" to 0.0, "ts" to clock.toDouble())).ok)
 
+    /** P4-4：切片影片用同一套檢查，種類只看網址（網頁不能自己說） */
+    @Test fun hlsFromAddress() {
+        val hls = "https://hls-cdn77.xvideos-cdn.com/v/hls-1080p.m3u8?e=1"
+        val r = policy().check(req("pageUrl" to "https://www.xvideos.com/video1/x", "url" to hls)).req!!
+        assertTrue(r.hls); assertFalse(policy().check(req()).req!!.hls)
+        assertEquals("NET_OTHER_SITE", code(policy(), req("url" to hls)))
+        assertEquals("BAD_FIELDS", code(policy(), req("kind" to "hls")))
+    }
+
     @Test fun extraFieldRejected() {
         assertEquals("BAD_FIELDS", code(policy(), req("referer" to "https://www.pornhub.com/")))
         assertEquals("BAD_FIELDS", code(policy(), req("trusted" to true)))

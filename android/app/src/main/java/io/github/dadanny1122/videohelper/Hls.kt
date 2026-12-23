@@ -47,6 +47,9 @@ object Hls {
     /** 加密方式不是明確寫 NONE 就算加密（沒寫、看不懂也算） */
     private fun locked(line: String) = attrs(line)["METHOD"] != "NONE"
 
+    /** 是不是切片影片的清單網址。工作的種類從網址看，不另外存（資料庫不用改版，裝回舊版也打得開） */
+    fun isList(url: String?) = url != null && url.substringBefore('#').substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+
     fun isMaster(text: String) = "#EXT-X-STREAM-INF" in text
 
     /** 畫質總表。規則跟腳本一樣：只有聲音的不列、同一個畫質留頻寬最高的、一個網址壞掉只跳過那一個 */
