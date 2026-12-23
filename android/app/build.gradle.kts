@@ -2,6 +2,15 @@ plugins {
     id("com.android.application")
 }
 
+// P5-2：版本只寫在 gradle.properties；版本碼＝major*10000＋minor*100＋patch（跟 .github/android_release.py 同一條規則）
+val vhVersion = providers.gradleProperty("vhVersionName").get()
+val vhVersionCode = vhVersion.split(".").map { it.toInt() }.let { (a, b, c) ->
+    require(b < 100 && c < 100) { "版本第二、三段不能超過 99：$vhVersion" }
+    a * 10000 + b * 100 + c
+}
+// 正式版：只有 android-release.yml 和 CI 的發布演練會傳 -PvhOfficial=true；這裡不簽章，簽章在另一個 job 做
+val vhOfficial = providers.gradleProperty("vhOfficial").orNull == "true"
+
 android {
     namespace = "io.github.dadanny1122.videohelper"
     compileSdk = 37
@@ -11,8 +20,9 @@ android {
         applicationId = "io.github.dadanny1122.videohelper"
         minSdk = 29          // P2-5b：存檔用 MediaStore.Downloads／IS_PENDING 要 Android 10（GeckoView 本身最低 8.0）
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-poc"
+        versionCode = vhVersionCode
+        versionName = vhVersion
+        manifestPlaceholders["vhLabel"] = "@string/app_name"
         // Pixel 只要 arm64，不打 universal；P2-8 模擬器 CI 傳 -PvhAbi=x86_64（配 -PgeckoviewArtifact=geckoview-x86_64）
         ndk { abiFilters += (providers.gradleProperty("vhAbi").orNull ?: "arm64-v8a") }
     }
@@ -23,8 +33,8 @@ android {
         create("gecko") { dimension = "engine" }
     }
 
-    // PoC 測試簽章：CI 產生一把固定的金鑰（存在 Actions 快取，不進 git），每次打包簽章一樣 → 手機可以直接覆蓋更新
-    // 正式版另外用 GitHub Secrets 的金鑰（Go 之後才做）
+    // 測試簽章：CI 產生一把固定的金鑰（存在 Actions 快取，不進 git），每次打包簽章一樣 → 測試版可以直接覆蓋更新
+    // 正式版的金鑰只在 android-release.yml 的 sign job 用，Gradle 碰不到
     signingConfigs {
         create("poc") {
             storeFile = file(System.getenv("VH_POC_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
@@ -37,7 +47,15 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName(if (System.getenv("VH_POC_KEYSTORE") != null) "poc" else "debug")
+            if (vhOfficial) {
+                signingConfig = null
+            } else {
+                // PR 的測試版換一個套件名和名稱：可以跟正式版同時裝在手機上，測試不會動到正式版的資料
+                applicationIdSuffix = ".dev"
+                versionNameSuffix = "-dev"
+                manifestPlaceholders["vhLabel"] = "Video Helper 測試版"
+                signingConfig = signingConfigs.getByName(if (System.getenv("VH_POC_KEYSTORE") != null) "poc" else "debug")
+            }
         }
     }
     compileOptions {

@@ -116,6 +116,7 @@
 | **瀏覽器腳本每版都有 tag**（S2，2026-11-25） | 找不回、驗證不了舊版腳本 | 附註 tag `userscript-vX.Y.Z`（說明裡有 SHA-256），舊版從 `https://raw.githubusercontent.com/dadanny1122/video-helper/userscript-vX.Y.Z/video-helper.user.js` 下載；v3.23.1 起腳本檔也有 GitHub 簽章（`gh attestation verify video-helper.user.js -R dadanny1122/video-helper`）；CI 每次重新下載所有版本核對 |
 | **發布 tag 對到打包的 commit**（S0，2026-11-25） | tag 指到後來的 commit，看不出 EXE 到底是哪份程式碼 | 發布用 `target_commitish: ${{ github.sha }}`，發布完核對 tag，對不上 workflow 失敗；Actions 一律用 commit SHA 鎖版本 |
 | **GitHub 發布簽章**（artifact attestation，Sigstore） | 有人換掉發布頁的 EXE 和指紋：簽章是 GitHub 用「這個 repo 的這次打包」身分簽的，不在發布頁上，偽造不了 | `gh attestation verify VideoHelper.exe -R dadanny1122/video-helper`，或看 https://github.com/dadanny1122/video-helper/attestations；v1.43.0 起電腦版「🔒 安全與統計」有「🔍 檢查這個 EXE」：算指紋 → 查 GitHub 的簽章紀錄 → 比對發布頁指紋（只送出指紋；是查紀錄，不是完整的密碼學驗證）。每次打包後 CI 也用真的 EXE 跑一次 |
+| **Android 版的簽章金鑰**（P5-2） | 有人拿到金鑰、發布假的更新 | 金鑰放在 GitHub 的 environment，只准 main 用，每次發布都要擁有者按核准才讀得到；編譯和簽章分開，執行第三方套件的工作碰不到金鑰；憑證指紋寫在 `android/gradle.properties` 和發布頁 |
 | Dependabot | 套件出新版或修漏洞時沒跟上 | 自動開 PR |
 
 沒做的：Windows 程式碼簽章（Authenticode，讓 Windows 不跳「不明發行者」），要付費憑證。

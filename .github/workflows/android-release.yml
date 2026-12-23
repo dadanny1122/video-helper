@@ -1,0 +1,192 @@
+name: Android release
+
+# P5-2（docs/mobile/09 §6.13）：android/gradle.properties 的版本改了、合併到 main → 準備發布
+# plan（要不要發布）→ 等 Android CI 全過 → build（編譯，碰不到金鑰）→ sign（你核准後才拿得到金鑰）→ 發布成預覽版
+# 一定是預覽版：releases/latest 要留給電腦版，不然電腦版的一鍵更新會壞
+on:
+  push:
+    branches: [main]
+    paths: ['android/gradle.properties']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read            # 看 android.yml 的結果
+    outputs:
+      publish: ${{ steps.p.outputs.publish }}
+      version: ${{ steps.p.outputs.version }}
+      tag: ${{ steps.p.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - run: python3 -I .github/android_release.py selftest
+      - id: p
+        run: python3 -I .github/android_release.py plan
+      - name: Wait for Android CI on this commit
+        if: steps.p.outputs.publish == '1'
+        run: python3 -I .github/android_release.py wait-ci
+
+  # 編譯：會執行 Gradle 和第三方套件，所以沒有金鑰、沒有寫入權限，也不用 Actions 快取
+  build:
+    needs: plan
+    if: needs.plan.outputs.publish == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6.4.1
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+      - name: Build built-in extension
+        run: |
+          set -e
+          req=$(grep -m1 '@require .*mux.min.js' video-helper.user.js | awk '{print $3}')
+          url=${req%%#*}; want=${req##*sha256=}
+          curl -fsSL "$url" -o /tmp/mux.min.js
+          [ "$(sha256sum /tmp/mux.min.js | cut -d' ' -f1)" = "$want" ] || { echo "::error::mux.js 指紋不對"; exit 1; }
+          python3 -I android/tools/bundle_ext.py build --mux /tmp/mux.min.js
+      - name: Build unsigned release APK
+        working-directory: android
+        run: |
+          set -e
+          gradle --no-daemon assembleGeckoRelease -PvhOfficial=true
+          gradle --no-daemon -q :app:dependencies --configuration geckoReleaseRuntimeClasspath -PvhOfficial=true > ../deps.txt
+      - name: Native library fingerprints (deps.lock.json)
+        run: python3 -I .github/android_deps_check.py
+      - name: Release has no debug entry points
+        run: |
+          set -e
+          mkdir -p unsigned
+          cp android/app/build/outputs/apk/gecko/release/*.apk unsigned/app-unsigned.apk
+          python3 -I .github/android_release_check.py unsigned/app-unsigned.apk
+      # 依賴清單的指紋要從 Gradle 快取算，所以在這裡先整理好（APK 的部分簽完再補）
+      - name: Collect library files for the SBOM
+        run: |
+          set -e
+          mkdir -p libs
+          (cd ~/.gradle/caches/modules-2/files-2.1 && find . -type f \( -name '*.jar' -o -name '*.aar' \) -print0 | xargs -0 sha256sum) > libs/sha256.txt
+          cp deps.txt android/app/src/gecko/assets/videohelper/bundle.lock.json libs/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: android-unsigned
+          path: |
+            unsigned/
+            libs/
+          retention-days: 7
+
+  sign:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: android-release      # 只准 main；要擁有者核准，下面才讀得到金鑰
+    permissions:
+      contents: write                 # 發布
+      id-token: write                 # GitHub 建置來源簽章
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APK: VideoHelper-Android-${{ needs.plan.outputs.version }}.apk
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: android-unsigned
+          path: in
+      # 等核准的期間可能又發布了別的版本，再確認一次
+      - name: Still not released
+        run: |
+          set -e
+          python3 -I .github/android_release.py plan
+          grep -qx 'publish=1' "$GITHUB_OUTPUT" || { echo "::error title=Android 發布::這個版本已經發布過"; exit 1; }
+      - name: Sign APK
+        env:
+          VH_KEYSTORE_B64: ${{ secrets.VH_KEYSTORE_B64 }}
+          VH_KEYSTORE_PASSWORD: ${{ secrets.VH_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p dist
+          python3 -I .github/android_release.py sign in/unsigned/app-unsigned.apk "dist/$APK"
+      - name: Check the signed APK again, write SBOM and release notes
+        run: |
+          set -e
+          python3 -I .github/android_release_check.py "dist/$APK"
+          python3 -I .github/android_release.py meta "dist/$APK" in/libs dist
+      - name: Sign build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
+        with:
+          subject-path: |
+            dist/${{ env.APK }}
+            dist/components-android.lock.json
+      - name: Sign SBOM
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b  # v2.4.0
+        with:
+          subject-path: dist/${{ env.APK }}
+          sbom-path: dist/sbom-android.cdx.json
+      - name: Verify attestation
+        run: |
+          for i in 1 2 3 4 5 6; do
+            gh attestation verify "dist/$APK" -R "$GITHUB_REPOSITORY" && exit 0
+            sleep 10
+          done
+          exit 1
+      - id: before
+        run: |
+          set -e
+          t=$(python3 -I .github/android_release.py latest)
+          echo "tag=$t" >> "$GITHUB_OUTPUT"
+      - name: Publish pre-release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Video Helper Android v${{ needs.plan.outputs.version }}（預覽版）
+          body_path: dist/release_notes.md
+          prerelease: true
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+          files: |
+            dist/${{ env.APK }}
+            dist/SHA256SUMS
+            dist/components-android.lock.json
+            dist/sbom-android.cdx.json
+      - name: Desktop "latest" release is untouched
+        if: always() && steps.before.outputs.tag != ''
+        run: python3 -I .github/android_release.py check-latest "${{ steps.before.outputs.tag }}"
+      - name: Check the tag and the published files
+        run: |
+          set -e
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" -q '.object.type + " " + .object.sha')
+          sha=${ref#* }
+          if [ "${ref%% *}" = "tag" ]; then sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" -q .object.sha); fi
+          [ "$sha" = "$GITHUB_SHA" ] || { echo "::error title=tag 指錯 commit::$TAG 指向 $sha，但這次打包的是 $GITHUB_SHA"; exit 1; }
+          mkdir back && gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D back
+          (cd back && sha256sum -c SHA256SUMS)
+          echo "::notice title=Android 發布::$TAG 已發布，檔案指紋核對過"
