@@ -267,6 +267,28 @@ class HlsDownloaderTest : MockSite() {
         merge = ok; again(); run(); complete(whole(3))
     }
 
+    // 用真的合成（P4-3）
+    private fun fx(n: String) = File(System.getProperty("user.dir"), "src/geckoDebug/assets/vhtest/hls/$n").readBytes()
+    private fun real(seconds: Int = 2) = site(0, list(2, seconds = seconds)).also { it.files["0.ts"] = fx("ts0.ts"); it.files["1.ts"] = fx("ts1.ts"); merge = ::mergeHls }
+
+    @Test fun realMergeMakesAnMp4() {
+        real(); add()
+        assertEquals(Downloader.Result(JobState.VERIFYING), run())
+        assertEquals(null, Mp4Check.problem(part)); assertEquals(part.length(), store.get(id)!!.total); assertFalse(hls.exists())
+    }
+
+    @Test fun realMergeTooShort() {                       // 清單說 200 秒，合起來只有 4 秒
+        real(seconds = 100); add()
+        assertEquals(Downloader.Result(JobState.FAILED, StopReason.VERIFY_FAILED, "HLS_SHORT"), run()); assertFalse(hls.exists()); assertFalse(part.exists())
+    }
+
+    @Test fun mergeProblemsHaveTheRightReason() {
+        for ((e, want) in listOf(HlsBad("HLS_VIDEO_CODEC") to (StopReason.UNSUPPORTED to false), HlsBad("HLS_BAD_TS") to (StopReason.VERIFY_FAILED to false), HlsWriteFailed() to (StopReason.NO_SPACE to true))) {
+            store.cancel(id); site(3); add(); merge = { _, _, _ -> throw e }
+            assertEquals(want.first, run().reason); assertEquals(want.second, hls.exists())       // 只有空間不夠會留著片段
+        }
+    }
+
     @Test fun stopWhileMergingKeepsSegments() {
         val s = site(3); add(); val ok = merge; merge = { _, _, c -> c.stop(Downloader.Stop.SYSTEM); throw IOException("stopped") }
         assertEquals(JobState.INTERRUPTED, run().state); assertFalse(part.exists())

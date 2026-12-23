@@ -10,8 +10,14 @@ import kotlin.concurrent.thread
 /** 下載好的片段，照播放順序。init＝fMP4 的開頭（TS 沒有） */
 class HlsParts(val init: File?, val segments: List<File>, val list: Hls.Media)
 
+/** 正式版的合成。合成後比清單寫的短很多＝中間有片段是壞的，不能當成完整的影片 */
+fun mergeHls(p: HlsParts, out: File, ctl: Downloader.Control) {
+    val got = HlsMerger.merge(p.init, p.segments, out, jumps = { p.list.segments[it].jump }, stopped = { ctl.stop != null })
+    if (got < p.list.seconds * 0.95 - 2) throw HlsBad("HLS_SHORT")
+}
+
 /**
- * 下載切片影片（P4-2，docs/mobile/09 §6.8）。還沒有人呼叫；合成由 merge 負責（P4-3），接上按鈕在 P4-4。
+ * 下載切片影片（P4-2，docs/mobile/09 §6.8），再合成 MP4（P4-3，§6.9）。還沒有人呼叫，接上按鈕在 P4-4。
  *
  * - 先讀清單、檢查裡面每一個網址，全部通過才開始抓；有加密就停，不讀金鑰
  * - 同時抓 [PARALLEL] 段；每段下載完整才改成正式檔名，所以中斷後只補沒抓完的
@@ -23,7 +29,7 @@ class HlsDownloader(
     private val net: NetFetcher,
     private val store: DownloadStore,
     private val freeBytes: () -> Long,
-    private val merge: (HlsParts, File, Downloader.Control) -> Unit,
+    private val merge: (HlsParts, File, Downloader.Control) -> Unit = ::mergeHls,
     private val retryWaitMs: List<Long> = listOf(2_000, 5_000, 15_000),
 ) {
     companion object {
@@ -70,8 +76,10 @@ class HlsDownloader(
             merge(parts, out, ctl)
         } catch (e: Exception) {
             if (ctl.stop != null || e is NetStop) throw e
+            if (e is HlsWriteFailed) { out.delete(); throw NetStop(StopReason.NO_SPACE, "WRITE_FAILED") }      // 片段沒問題，留著
+            if (e is HlsBad && e.unsupported) throw NetStop(StopReason.UNSUPPORTED, e.code)
             dir.deleteRecursively()                  // 合不起來：重試要從頭下載
-            throw NetStop(StopReason.VERIFY_FAILED, "MERGE_FAILED")
+            throw NetStop(StopReason.VERIFY_FAILED, (e as? HlsBad)?.code ?: "MERGE_FAILED")
         }
         if (ctl.stop != null) throw stopped()
         if (!out.renameTo(part)) throw NetStop(StopReason.NO_SPACE, "WRITE_FAILED")
