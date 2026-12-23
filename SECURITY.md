@@ -110,7 +110,7 @@
 | 做法 | 擋什麼 | 自己驗證 |
 |---|---|---|
 | 套件版本＋指紋寫死（`requirements.txt`，`pip install --require-hashes`） | 打包時裝到被換掉的套件 | 看 `requirements.txt` |
-| 每次發布先跑 `pip-audit` 掃已知漏洞（CVE），有就不發布 | 用到有已知漏洞的版本 | 發布頁附的 `audit.md` |
+| 每次發布先跑 `pip-audit` 掃已知漏洞（CVE），有就不發布。例外要擁有者同意、寫明編號和到期日，並寫進更新內容；目前只有 pillow CVE-2026-137940（沒用到出問題的 ImageMath、還沒有修正版，2027-01-31 之後自動失效） | 用到有已知漏洞的版本 | 發布頁附的 `audit.md` |
 | SBOM（`sbom.cdx.json`，CycloneDX 格式） | 不知道用了什麼 | 發布頁附件；v1.46.0 起也列出非 Python 元件（打包的 ffmpeg、執行時下載的 whisper.cpp 和模型、瀏覽器腳本和 mux.js） |
 | **元件清單 `components.lock.json`**（v1.46.0 起） | 不知道某一版 EXE 配的是哪一版腳本、Nexus 協定、資料檔 | 發布頁附件、跟 EXE 一起由 GitHub 簽章；CI 產生後立刻重算比對，對不上不發布；只放版本、大小、SHA-256、公開網址，產生時會掃描、出現金鑰或個人路徑就失敗（`.github/components_lock.py`） |
 | **瀏覽器腳本每版都有 tag**（S2，2026-11-25） | 找不回、驗證不了舊版腳本 | 附註 tag `userscript-vX.Y.Z`（說明裡有 SHA-256），舊版從 `https://raw.githubusercontent.com/dadanny1122/video-helper/userscript-vX.Y.Z/video-helper.user.js` 下載；v3.23.1 起腳本檔也有 GitHub 簽章（`gh attestation verify video-helper.user.js -R dadanny1122/video-helper`）；CI 每次重新下載所有版本核對 |
