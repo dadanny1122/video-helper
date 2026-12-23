@@ -87,9 +87,12 @@ class AppUpdate(private val a: Activity, private val prefs: SharedPreferences, p
 
     private fun seen() = prefs.edit().putLong(PREF_AT, System.currentTimeMillis()).apply()
 
-    /** 用手機的瀏覽器：下載和安裝的步驟大家比較熟；沒有別的瀏覽器才用自己開 */
+    /** 用手機的瀏覽器：下載和安裝的步驟大家比較熟；沒有別的瀏覽器才用自己開。
+     *  selector＝只挑「什麼網址都能開」的 App，不然裝了 GitHub App 會被它接走（P5-3 實測） */
     private fun browse(url: String) {
-        try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+        i.selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("https", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
+        try { a.startActivity(i) }
         catch (e: ActivityNotFoundException) { open(url) }
     }
 

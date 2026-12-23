@@ -5,7 +5,7 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_release.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_release.py', '.github/android_update.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   # P2 收尾：PR 一律觸發（emulator 要設成 required check，沒觸發的 PR 會一直等不到）；
   # 有沒有改到 Android 相關檔案由下面的 changes job 判斷，沒改到就跳過（跳過的 required check 算通過）
   pull_request:
@@ -204,6 +204,13 @@ jobs:
           (cd "$T/dist" && sha256sum -c SHA256SUMS)
           mkdir -p out/rehearsal && cp "$T"/dist/*.json "$T"/dist/*.md out/rehearsal/     # 不放 APK，免得被拿去裝
           rm -rf "$T"
+
+      # P5-4：PR 只警告（新漏洞不該擋住不相干的 PR），發布時才擋
+      - name: Known vulnerabilities (warning only)
+        run: |
+          set -e
+          python3 -I .github/android_update.py selftest
+          python3 -I .github/android_update.py vuln deps.txt
 
       # 把 GeckoView 擴充相關 API 的真實簽名印出來（程式照這個寫，不靠猜；也記在評估報告）
       - name: Inspect GeckoView API
