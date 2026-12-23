@@ -436,10 +436,20 @@ def addon_snapshot():
         RUN.setdefault('addon_trace', []).append({'after': TRACE['label'], 'error': str(e)[:200]})
 
 
+def settle():
+    """強制停止後，系統排程收到廣播才會取消這個 App 的背景工作。模擬器忙的時候廣播會晚到，把重開後新排的下載也取消掉
+    （2026-12-23 PR #79：bg-stop reason 13、B2～B8 連帶失敗）→ 等已經送出的廣播都處理完再開 App"""
+    try:
+        adb('shell', 'am', 'wait-for-broadcast-barrier', '--flush-broadcast-loopers', check=False, timeout=60)
+    except subprocess.TimeoutExpired:
+        print('等廣播超過 60 秒，照樣繼續', flush=True)
+
+
 def launch(extras, url=None, label=''):
     addon_snapshot()
     TRACE['label'] = label or json.dumps(extras, ensure_ascii=False)
     adb('shell', 'am', 'force-stop', PKG)
+    settle()
     adb('logcat', '-c', check=False)
     adb('logcat', '-b', 'crash', '-c', check=False)
     cmd = ['shell', 'am', 'start', '-W', '-n', ACT, '--el', 'vh.test.readyWaitMs', '30000']
@@ -721,6 +731,10 @@ def bg_case():
     ok(L + 'B6 程序被砍掉後，系統重新叫起來、從原本的進度繼續', bool(g) and g['n'] > n > 0, f'pid {pid}｜{n} → {g}')
     button('cancel', '3')
     ok(L + 'B7 通知按鈕：取消第 3 個，接著做第 4 個', bool(wait(lambda: [x for x in ev('end', '3') if x['state'] == 'removed'], 20)) and bool(grows('4', 2)))
+    if any(not r['ok'] for r in results if r['name'].startswith(L + 'B')):
+        # launch 會清掉 logcat → 有失敗就先留一份完整的系統紀錄，才查得到是誰停掉工作
+        with open(os.path.join(OUT, 'logcat-bg.txt'), 'w', encoding='utf-8') as f:
+            f.write(adb('logcat', '-d', '-b', 'main,system,events', check=False))
     launch({'vh.test.builtin': 'off', 'vh.test.bg': 'check'})           # launch 會先強制停止
     c = wait(lambda: ev('check'), 60) or [{}]
     ok(L + 'B8 強制停止後重開：沒有卡在「下載中」或「等待」', c[-1].get('states', '').split(',')[0] == '1:paused' and c[-1]['states'].endswith('4:interrupted')
