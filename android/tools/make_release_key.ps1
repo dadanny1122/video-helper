@@ -25,11 +25,12 @@ if (-not $keytool) {
         if ($base) {
             $places += (Join-Path $base "Android\Android Studio\jbr\bin\keytool.exe")
             $places += (Join-Path $base "Programs\Android Studio\jbr\bin\keytool.exe")
+            $places += @(Get-ChildItem (Join-Path $base "Microsoft\jdk-*\bin\keytool.exe") -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
         }
     }
     $keytool = $places | Where-Object { Test-Path $_ } | Select-Object -First 1
 }
-if (-not $keytool) { Stop-Here "找不到 keytool（Android Studio 或 Java 會附）" }
+if (-not $keytool) { Stop-Here "找不到 keytool（Android Studio 或 Java 會附；可以裝微軟官方的：winget install --id Microsoft.OpenJDK.17 --exact）" }
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Stop-Here "找不到 gh（GitHub CLI）" }
 gh auth status | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-Here "gh 還沒登入，先跑 gh auth login" }
