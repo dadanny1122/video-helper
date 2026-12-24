@@ -610,8 +610,21 @@ def t_watch():
         ok(not touched, "還是沒有去碰網路路徑")
     finally:
         os.lstat, os.stat = real
-    ok(W.path_ok("//nas/v/a.mp4", "//nas/v") and not W.path_ok("//nas/v/../x/a.mp4", "//nas/v") and not W.path_ok("//nas/v2/a.mp4", "//nas/v")
-       and not W.path_ok("//evil/a.mp4", "/home/x"), "下載資料夾設在 NAS：只收那裡面的")
+    # 下載資料夾設在 NAS。用 Windows 的路徑規則算（在 Linux 跑測試也一樣）：\\\\nas\\v 是最上層，「..」爬不出去；子資料夾就爬得出去，要擋
+    import ntpath
+
+    class Win:
+        path, sep = ntpath, "\\"
+    keep, W.os = W.os, Win
+    try:
+        dl = "//nas/v/dl"
+        good = [("//nas/v/dl/a.mp4", dl), ("//NAS/V/DL/sub/a.mp4", "\\\\nas\\v\\dl\\"), ("//nas/v/a.mp4", "//nas/v"), ("C:\\v\\a.mp4", dl), ("C:\\v\\a.mp4", "")]
+        evil = [("//nas/v/dl/../x/a.mp4", dl), ("//nas/v/dl/../../../evil/a.mp4", dl), ("//nas/v/dl2/a.mp4", dl), ("//nas/v2/a.mp4", "//nas/v"), ("//evil/v/dl/a.mp4", dl),
+                ("//nasty/v/a.mp4", "//nas"), ("//evil/s/a.mp4", "C:\\x"), ("//evil/s/a.mp4", ""), ("\\\\?\\UNC\\evil\\s\\a.mp4", dl), ("C:\\v\\x.mp4:evil.mp4", ""), ("a.mp4", ""), ("C:a.mp4", "")]
+        ok([x for x in good if not W.path_ok(*x)] == [], "下載資料夾在 NAS 或本機：裡面的影片收得到")
+        ok([x for x in evil if W.path_ok(*x)] == [], "下載資料夾在 NAS：外面的、別台電腦的、用 .. 爬出去的都不收")
+    finally:
+        W.os = keep
     link_to = os.path.join(d, "link.mp4")
     try:
         os.symlink(big, link_to)
