@@ -3818,6 +3818,8 @@ class App:
             while True:
                 kind, data = self.q.get_nowait()
                 getattr(self, "on_" + kind)(data)
+                if self.quitting:                          # 剛剛那件事把程式關了：視窗已經不在，不能再更新畫面
+                    return
         except queue.Empty:
             pass
         self._tick = getattr(self, "_tick", 0) + 1
@@ -5202,9 +5204,21 @@ class App:
                   foreground=C["muted"], wraplength=px(460), justify="left").pack(anchor="w", pady=(4, 10))
         body = ttk.Frame(f)
         body.pack(fill="x")
+        # 獨立一行、不跟 body 一起重畫：不然提醒一出現，打到一半的號碼會被清掉
+        net = ttk.Label(f, wraplength=px(460), justify="left", foreground=C["warn"], text=T(
+            "⚠ Windows 把現在的網路當成「公用網路」，手機可能找不到這台電腦。\n"
+            "自己家的網路：Windows 設定 → 網路和網際網路 → 點目前的網路 → 選「私人網路」。\n"
+            "學校、店家、很多人共用的網路不要改。"))
         msg = ttk.Label(f, text="", wraplength=px(460), justify="left")
         msg.pack(anchor="w", pady=(8, 0))
         shown = []
+        public = {"ips": set(), "at": 0.0, "busy": False}     # 被 Windows 當成「公用」的位址；另一條執行緒問，不卡畫面
+
+        def ask_public():
+            try:
+                public["ips"] = VL.public_addresses()
+            finally:
+                public["busy"] = False
 
         def say(text, good=True):
             msg.config(text=T(text), foreground=C["ok"] if good else C["bad"])
@@ -5289,6 +5303,16 @@ class App:
             if not w.winfo_exists():
                 return
             state.config(text=T(self.phone_state()))
+            if self.link.pairing() and not public["busy"] and time.monotonic() - public["at"] > 3:
+                public.update(busy=True, at=time.monotonic())             # 每 3 秒再問：改好了，提醒自己消失
+                threading.Thread(target=ask_public, daemon=True).start()
+            if self.link.pairing() and public["ips"] & set(self.link.listeners):
+                if not net.winfo_manager():
+                    net.pack(anchor="w", pady=(8, 0), after=body)
+                    w.update_idletasks()
+                    w.geometry(f"{px(500)}x{max(px(480), f.winfo_reqheight())}")       # 變高一點，提醒才不會被切掉
+            else:
+                net.pack_forget()
             draw()
             if self.link.pairing() and body.left:
                 s = self.link.pair_left()

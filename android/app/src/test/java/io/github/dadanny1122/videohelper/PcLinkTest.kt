@@ -59,6 +59,8 @@ class PcLinkTest {
     }
 
     @Test fun texts() {
+        assertEquals("（讀取中的影片）", PcText.title("https://www.pornhub.com/x"))
+        assertEquals("測試片", PcText.title("測試片"))
         assertEquals("下載中 42%" to 425, PcText.row("running", 42.5, ""))
         assertEquals("需要處理：影片位址過期了" to null, PcText.row("action", 10.0, " 影片位址過期了 "))
         assertEquals("✅ 完成，存在電腦裡" to null, PcText.row("done", 100.0, ""))

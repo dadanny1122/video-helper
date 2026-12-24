@@ -531,11 +531,47 @@ def serve(folder):
             say(phones=[p["name"] for p in s.phones().values()], got=s.got, pairing=s.pairing())
 
 
+def t_public_network():
+    """Windows 的網路類型：跟 PowerShell 問到的一樣；在 GitHub 的測試機上真的改成公用、私人各看一次"""
+    if sys.platform != "win32":
+        ok(L.public_addresses() == set(), "不是 Windows：不提醒")
+        return
+    import subprocess
+    import uuid
+
+    def ps(cmd):
+        return subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, check=True, timeout=90).stdout.strip()
+    ask = ("Get-NetConnectionProfile | ForEach-Object { $a = Get-NetAdapter -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue; "
+           "if ($a) { \"$($a.InterfaceGuid) $([int]$_.NetworkCategory) $($_.InterfaceIndex)\" } }")
+    rows = [x.split() for x in ps(ask).splitlines() if x.strip()]
+    cats = L._categories()
+    ok(rows and all(cats.get(uuid.UUID(g)) == int(c) for g, c, _ in rows), f"網路類型跟 Windows 說的一樣（{len(rows)} 個）")
+    cards = L._adapters()
+    mine = [(uuid.UUID(g), c, i) for g, c, i in rows if any(L.is_lan(ip) for ip in cards.get(uuid.UUID(g), []))]
+    ok(all(ip in L.lan_addresses() for g, _, _ in mine for ip in cards[g] if L.is_lan(ip)), "網卡的位址對得上")
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return                                             # 不要動自己電腦的網路設定
+    ok(mine, "測試機有接到路由器的網卡")
+    g, old, idx = mine[0]
+    ips = {ip for ip in cards[g] if L.is_lan(ip)}
+    try:
+        for name, want in (("Public", True), ("Private", False)):
+            ps(f"Set-NetConnectionProfile -InterfaceIndex {idx} -NetworkCategory {name}")
+            ok((ips <= L.public_addresses()) == want and bool(ips & L.public_addresses()) == want, f"改成 {name}：{'要' if want else '不'}提醒")
+    finally:
+        if old in ("0", "1"):
+            ps(f"Set-NetConnectionProfile -InterfaceIndex {idx} -NetworkCategory {'Private' if old == '1' else 'Public'}")
+    for _ in range(200):
+        L.public_addresses()
+    ok(True, "連問 200 次不會壞")
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--serve"]:
         serve(sys.argv[2])
         sys.exit(0)
-    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict):
+    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
+               t_public_network):
         print(fn.__name__)
         fn()
     print(f"::notice title=手機連動測試::{N[0]} 項全部通過")

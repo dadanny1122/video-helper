@@ -118,7 +118,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
     private var state: TextView? = null
     private var jobs: LinearLayout? = null
     private var shape: List<String> = emptyList()
-    private var rows: List<Pair<TextView, ProgressBar>> = emptyList()
+    private var rows: List<Triple<TextView, TextView, ProgressBar>> = emptyList()     // 片名、狀態、進度條
     private var pairing: PcPairing? = null
     private val main = android.os.Handler(a.mainLooper)
     private val tick = object : Runnable { override fun run() { refresh(); main.postDelayed(this, 2000) } }
@@ -247,17 +247,20 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
             shape = ids
             box.removeAllViews()
             if (list.isEmpty()) box.addView(TextView(a).apply { text = "（還沒有）" })
-            rows = list.map { j ->
-                box.addView(TextView(a).apply { text = PcFinder.cleanName(j.optString("title")).let { if (it.startsWith("https://")) "（讀取中的影片）" else it }; textSize = 15f; maxLines = 2; setPadding(0, dp(10), 0, 0) })
+            rows = list.map {
+                val n = TextView(a).apply { textSize = 15f; maxLines = 2; setPadding(0, dp(10), 0, 0) }
+                box.addView(n)
                 val t = TextView(a); val b = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
-                box.addView(t); box.addView(b); t to b
+                box.addView(t); box.addView(b); Triple(n, t, b)
             }
         }
         list.zip(rows).forEach { (j, v) ->
             val (s, bar) = PcText.row(j.optString("status"), j.optDouble("progress", 0.0), j.optString("error"))
-            if (v.first.text.toString() != s) v.first.text = s
-            v.second.visibility = if (bar == null) View.GONE else View.VISIBLE
-            bar?.let { v.second.progress = it }
+            val name = PcText.title(j.optString("title"))                 // 電腦讀完網頁才知道片名，所以每次都要看
+            if (v.first.text.toString() != name) v.first.text = name
+            if (v.second.text.toString() != s) v.second.text = s
+            v.third.visibility = if (bar == null) View.GONE else View.VISIBLE
+            bar?.let { v.third.progress = it }
         }
     }
 }
