@@ -5,7 +5,7 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_release.py', '.github/android_update.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', '.github/package-lock.json', 'nexus/net/guard_cases.json', 'nexus/net/sites.json', 'vh_link.py', '.github/link_test.py', 'docs/link/vectors.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_release.py', '.github/android_update.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', '.github/package-lock.json', 'nexus/net/guard_cases.json', 'nexus/net/sites.json', 'vh_link.py', 'vh_watch.py', '.github/link_test.py', 'docs/link/vectors.json']
   # P2 收尾：PR 一律觸發（emulator 要設成 required check，沒觸發的 PR 會一直等不到）；
   # 有沒有改到 Android 相關檔案由下面的 changes job 判斷，沒改到就跳過（跳過的 required check 算通過）
   pull_request:
@@ -37,7 +37,7 @@ jobs:
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "android=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
-          if echo "$changed" | grep -qE '^(android/|video-helper\.user\.js$|\.github/workflows/android\.yml$|\.github/android_|\.github/emulator_streak\.py$|\.github/package-lock\.json$|nexus/net/(guard_cases|sites)\.json$|vh_link\.py$|\.github/link_test\.py$|docs/link/vectors\.json$)'; then a=true; else a=false; fi
+          if echo "$changed" | grep -qE '^(android/|video-helper\.user\.js$|\.github/workflows/android\.yml$|\.github/android_|\.github/emulator_streak\.py$|\.github/package-lock\.json$|nexus/net/(guard_cases|sites)\.json$|vh_link\.py$|vh_watch\.py$|\.github/link_test\.py$|docs/link/vectors\.json$)'; then a=true; else a=false; fi
           echo "android=$a" >> "$GITHUB_OUTPUT"
           echo "::notice title=Android CI::這個 PR 有改到 Android 相關檔案：$a（false＝build、ext-tests、emulator 跳過）"
 

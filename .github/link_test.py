@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
 
 import vh_link as L  # noqa: E402
+import vh_watch as W  # noqa: E402
 
 VECTORS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "link", "vectors.json")
 N = [0]
@@ -73,6 +74,8 @@ class Phone:
             c.request(method, path, body, headers or {})
             r = c.getresponse()
             data = r.read()
+            if (r.getheader("Content-Type") or "").startswith("application/octet-stream"):
+                return r.status, data
             return r.status, json.loads(data) if data else {}
         finally:
             c.close()
@@ -531,6 +534,173 @@ def serve(folder):
             say(phones=[p["name"] for p in s.phones().values()], got=s.got, pairing=s.pairing())
 
 
+def t_watch():
+    """P7-2 手機看電腦裡的影片：正常的手機看得到、讀得對；其他想得到的偷讀方法都要失敗"""
+    d, link = tempfile.mkdtemp(), tempfile.mkdtemp()
+
+    def put(name, body=None, head=b"\0\0\0\x20ftypisom"):
+        p = os.path.join(d, name)
+        with open(p, "wb") as f:
+            f.write(head + (os.urandom(3000) if body is None else body))
+        return p
+    big = put("片名.mp4", os.urandom((2 << 20) + 777))
+    secret = put("secret.txt")
+    fake = put("fake.mp4", b"MZ" * 900, b"MZ\x90\0" * 3)                       # 副檔名是影片，內容不是
+    rows, ver = [], [1]
+
+    def rec(path, status="完成", **k):
+        return dict({"status": status, "file": path, "title": os.path.basename(str(path)), "url": PAGE, "height": 1080, "time": "2026-12-25 01:00"}, **k)
+
+    def history(*r):
+        rows[:] = r
+        ver[0] += 1
+    touched, real = [], (os.lstat, os.stat)
+    pics = {}
+    shelf = W.Shelf(link, lambda: (ver[0], list(rows), True), lambda: "", lambda p: pics.get(p))
+    history(rec(big, title="好片\u202e\n"), rec(secret), rec(fake), rec(put("no.mp4"), "失敗"), rec(put("url.webm", None, b"\x1aE\xdf\xa3" * 3), title=PAGE), rec(big, title="舊的一筆"))
+    st = Settings(link_phones={})
+    s = make(st, limits={k: (100000, 60) for k in L.LIMITS}, shelf=shelf)
+    p = Phone(s.port).pair(s)
+    pid = p.fp[:16]
+
+    def get(path, who=None):
+        return (who or p).call("GET", path)
+    vid0 = "0" * 32
+    asks = ("/v1/videos/1", f"/v1/thumb/{vid0}", f"/v1/media/{vid0}/{'0' * 16}/0/10")
+    ok(all(get(a) == (403, {"error": "NOT_ALLOWED"}) for a in asks) and get("/v1/info")[1]["watch"] is False, "剛配對的手機：預設不能看，三種請求都拒絕")
+    ok(p.raw("GET", asks[0])[1]["error"] == "NOT_PAIRED", "沒簽章的：連有沒有權限都問不到")
+    ok(s.set_watch(pid, True) and get("/v1/info")[1]["watch"] is True and not s.set_watch("f" * 16, True), "在電腦上允許這支手機")
+    code, r = get("/v1/videos/1")
+    ok(code == 200 and [v["title"] for v in r["videos"]] == ["好片", "fake.mp4", ""] and r["pages"] == 1, f"清單：只有完成的影片、同一個檔案一筆、片名是網址就不給 {r}")
+    text = json.dumps(r, ensure_ascii=False)
+    ok(d not in text and "http" not in text and "video.abc123" not in text and set(r["videos"][0]) == {"id", "ver", "title", "site", "height", "size", "time"}, "清單沒有檔案位置、沒有網址")
+    v, bad = r["videos"][0], r["videos"][1]
+    whole, at = b"", 0
+    while at < v["size"]:
+        code, b = get(f"/v1/media/{v['id']}/{v['ver']}/{at}/{1 << 20}")
+        ok(code == 200 and isinstance(b, bytes), f"讀一塊 {at}")
+        whole, at = whole + b, at + len(b)
+    with open(big, "rb") as f:
+        ok(whole == f.read(), "一塊一塊讀完，跟原檔一個位元組都不差")
+    ok(get(f"/v1/media/{bad['id']}/{bad['ver']}/0/10")[1] == {"error": "GONE"}, "副檔名是影片、內容不是：不給")
+
+    base = f"/v1/media/{v['id']}/{v['ver']}"
+    for x in (f"{base}/0/0", f"{base}/0/{(1 << 20) + 1}", f"{base}/{v['size']}/1", f"{base}/{'9' * 15}/1", f"{base}/-1/5", f"{base}/00/5", f"{base}/0/5/", f"{base}/0/5?x=1",
+              f"{base}/٠/5", f"/v1/media/../{v['ver']}/0/5", f"/v1/media/{v['id'].upper()}/{v['ver']}/0/5" if v["id"] != v["id"].upper() else f"{base}/x/5",
+              "/v1/media/C:%5Cx.mp4/0/0/5", "/v1/videos/0", "/v1/videos/1000", "/v1/thumb/..%2f..%2fsettings.json"):
+        try:
+            code, r = get(x)
+        except (UnicodeError, ValueError):                 # 手機端自己就送不出去的字
+            continue
+        ok(code == 400 and r["error"] == "BAD_FIELDS", f"壞參數：{x[:60]}")
+    ok(get(f"/v1/media/{vid0}/{v['ver']}/0/5")[1]["error"] == "GONE", "亂猜的編號")
+    ok(get(f"/v1/media/{shelf._id(secret)}/{v['ver']}/0/5")[1]["error"] == "GONE", "就算知道編號怎麼算，不在名單上的檔案也拿不到")
+    ok(p.call("POST", "/v1/videos/1", {})[0] == 404 and p.call("POST", base + "/0/5", {})[0] == 404, "只能讀，沒有寫入的請求")
+
+    # 動過手腳的紀錄：路徑指到別的地方。網路路徑連「看在不在」都不可以（一看就會連過去）
+    unc = ["\\\\evil\\s\\a.mp4", "//evil/s/a.mp4", "\\\\?\\UNC\\evil\\s\\a.mp4", "\\\\.\\pipe\\a.mp4"]
+    odd = [secret, "a.mp4", os.path.join(d, "x.mp4:evil.mp4") if sys.platform == "win32" else "x:y.mp4", big + "\0.mp4", d, None, 5, ["a.mp4"], ""]
+    watch_net = lambda f: lambda q, *a, **k: (touched.append(q) if "evil" in str(q) else None, f(q, *a, **k))[1]     # noqa: E731
+    os.lstat, os.stat = watch_net(real[0]), watch_net(real[1])
+    try:
+        history(*[rec(x) for x in unc + odd])
+        ok(get("/v1/videos/1")[1]["videos"] == [] and not touched, "動過手腳的紀錄：一筆都不列，也沒有去碰網路路徑")
+        for x in unc:
+            ok(get(f"/v1/media/{shelf._id(x)}/{v['ver']}/0/5")[1]["error"] == "GONE" and get(f"/v1/thumb/{shelf._id(x)}")[1]["error"] == "GONE", f"直接用編號要 {x!r}")
+        ok(not touched, "還是沒有去碰網路路徑")
+    finally:
+        os.lstat, os.stat = real
+    ok(W.path_ok("//nas/v/a.mp4", "//nas/v") and not W.path_ok("//nas/v/../x/a.mp4", "//nas/v") and not W.path_ok("//nas/v2/a.mp4", "//nas/v")
+       and not W.path_ok("//evil/a.mp4", "/home/x"), "下載資料夾設在 NAS：只收那裡面的")
+    link_to = os.path.join(d, "link.mp4")
+    try:
+        os.symlink(big, link_to)
+        history(rec(link_to))
+        ok(get("/v1/videos/1")[1]["videos"] == [] and get(f"/v1/media/{shelf._id(link_to)}/{v['ver']}/0/5")[1]["error"] == "GONE", "捷徑（symlink）：不跟過去")
+    except OSError:
+        print("  - 這台電腦不能建 symlink，略過")
+
+    # 檔案、紀錄中途變了
+    history(rec(big))
+    put("片名.mp4", os.urandom(5000))
+    ok(get(f"{base}/0/5")[1] == {"error": "CHANGED"}, "播到一半檔案被換掉：說換過了，不會混在一起")
+    v = get("/v1/videos/1")[1]["videos"][0]
+    base = f"/v1/media/{v['id']}/{v['ver']}"
+    ok(get(f"{base}/0/5")[0] == 200, "重新拿清單就能看")
+    history()
+    ok(get(f"{base}/0/5")[1]["error"] == "GONE", "電腦刪掉紀錄：馬上拿不到")
+    history(rec(big))
+    ok(get(f"{base}/0/5")[0] == 200, "名單先建好")
+    rows[0]["file"] = secret                                # 紀錄被改了，版本號沒變
+    ok(get(f"{base}/0/5")[1]["error"] == "GONE", "紀錄偷偷改成別的檔案：不給")
+    rows[0]["file"] = put("other.mp4")
+    ok(get(f"{base}/0/5")[1]["error"] == "GONE", "改成另一部真的影片也不給：編號跟檔案要對得上")
+    history(*[rec(put(f"m{i}.mp4")) for i in range(60)])
+    a, b = get("/v1/videos/1")[1], get("/v1/videos/2")[1]
+    ok(len(a["videos"]) == 50 and len(b["videos"]) == 10 and a["pages"] == 2 and not {x["id"] for x in a["videos"]} & {x["id"] for x in b["videos"]}, "一頁 50 部")
+
+    # 縮圖
+    history(rec(big))
+    ok(get(f"/v1/thumb/{v['id']}")[1]["error"] == "LATER", "縮圖還在做")
+    pics[big] = b"\xff\xd8jpeg"
+    ok(get(f"/v1/thumb/{v['id']}") == (200, b"\xff\xd8jpeg"), "縮圖")
+    pics[big] = b""
+    ok(get(f"/v1/thumb/{v['id']}")[1]["error"] == "NO_THUMB", "做不出縮圖")
+
+    # 幾支手機同時看、關掉權限、取消配對
+    v = get("/v1/videos/1")[1]["videos"][0]
+    base = f"/v1/media/{v['id']}/{v['ver']}"
+    q, z = Phone(s.port, "第二支").pair(s), Phone(s.port, "第三支").pair(s)
+    ok(get(f"{base}/0/5", q)[1]["error"] == "NOT_ALLOWED", "別支手機有權限，不代表這支也有")
+    s.set_watch(q.fp[:16], True)
+    s.set_watch(z.fp[:16], True)
+    ok(get(f"{base}/0/5")[0] == 200 and get(f"{base}/0/5", q)[0] == 200 and get(f"{base}/0/5", z) == (429, {"error": "BUSY"}), "最多兩支手機同時看")
+    s.watching[q.fp[:16]] = (v["id"], time.monotonic() - 60)
+    ok(get(f"{base}/0/5", z)[0] == 200, "有一支不看了，第三支就能看")
+
+    def held(who):
+        """開著一條連線，拿到一塊之後留著"""
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        c = http.client.HTTPSConnection("127.0.0.1", who.port, timeout=5, context=ctx)
+        c.request("GET", f"{base}/0/5", headers=who.sign("GET", f"{base}/0/5", b""))
+        r = c.getresponse()
+        assert r.status == 200 and len(r.read()) == 5
+        return c
+
+    def dead(c, who):
+        try:
+            c.sock.settimeout(3)
+            return c.sock.recv(1) == b""
+        except TimeoutError:
+            return False                                   # 連線還開著
+        except OSError:
+            return True
+    c = held(p)
+    s.set_watch(pid, False)
+    ok(dead(c, p) and get(f"{base}/0/5")[1]["error"] == "NOT_ALLOWED" and get("/v1/jobs")[0] == 200, "關掉權限：正在播的馬上切斷；送影片的功能不受影響")
+    s.watching.clear()
+    c = held(q)
+    s.unpair(q.fp[:16])
+    ok(dead(c, q) and get(f"{base}/0/5", q)[1]["error"] == "NOT_PAIRED", "取消配對：正在播的馬上切斷")
+    ok(all(m.get("watch") is not True for k, m in st["link_phones"].items() if k != z.fp[:16]), "權限跟著每一支手機")
+    s.stop()
+
+    s = make(Settings(link_phones={}), limits={**L.LIMITS, "any": (20, 60), "media": (5, 60)}, shelf=shelf)
+    p = Phone(s.port).pair(s)
+    s.set_watch(p.fp[:16], True)
+    codes = [get(f"{base}/0/5")[0] for _ in range(7)]
+    ok(codes[:5] == [200] * 5 and codes[-1] == 429 and get("/v1/jobs")[0] == 200, f"讀太快就擋，而且不會佔掉送影片的額度 {codes}")
+    s.stop()
+    s = make(Settings(link_phones={}))
+    p = Phone(s.port).pair(s)
+    i = p.call("GET", "/v1/info")[1]
+    ok(i["features"] == ["jobs"] and p.call("GET", "/v1/videos/1")[1]["error"] == "NOT_FOUND", "沒有書架的版本：不說自己有這個功能")
+    s.stop()
+    again = W.Shelf(link, lambda: (1, [rec(big)], True))
+    ok(again._id(big) == v["id"], "電腦版重開：編號不變（之後接著看要用）")
+
+
 def t_public_network():
     """Windows 的網路類型：跟 PowerShell 問到的一樣；在 GitHub 的測試機上真的改成公用、私人各看一次"""
     if sys.platform != "win32":
@@ -571,7 +741,7 @@ if __name__ == "__main__":
         serve(sys.argv[2])
         sys.exit(0)
     for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
-               t_public_network):
+               t_watch, t_public_network):
         print(fn.__name__)
         fn()
     print(f"::notice title=手機連動測試::{N[0]} 項全部通過")
