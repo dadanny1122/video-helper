@@ -46,7 +46,9 @@ import hmac
 import secrets
 import hashlib
 import time
+import errno
 import queue
+import shutil
 import logging
 import threading
 import subprocess
@@ -332,10 +334,10 @@ class Settings:
                 self.save()
 
     def load(self):
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                self.data.update(json.load(f))
-        except Exception:
+        data = VQ.read_json(self.path, dict, None)
+        if data is not None:
+            self.data.update(data)
+        else:
             # 舊版（v1.3 以前）把網速存在 ~/.video_helper.json，搬過來
             try:
                 with open(os.path.join(os.path.expanduser("~"), ".video_helper.json"), encoding="utf-8") as f:
@@ -345,10 +347,7 @@ class Settings:
 
     def save(self):
         try:
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, self.path)            # 先寫暫存檔再換掉，避免寫到一半當機把設定弄壞
+            VQ.write_json(self.path, self.data)   # 先寫暫存檔再換掉，避免寫到一半當機把設定弄壞
         except Exception:
             log.exception("儲存設定失敗")
 
@@ -375,12 +374,7 @@ class History:
 
     def __init__(self, path=None):
         self.path = path or os.path.join(data_dir(), "history.json")
-        self.items = []
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                self.items = json.load(f)
-        except Exception:
-            self.items = []
+        self.items = [r for r in VQ.read_json(self.path, list, []) if isinstance(r, dict)]
 
     def add(self, **rec):
         rec.setdefault("time", datetime.now().strftime("%Y-%m-%d %H:%M"))
@@ -410,10 +404,7 @@ class History:
     def save(self):
         self.version = getattr(self, "version", 0) + 1     # v1.37.0 新介面看這個號碼決定要不要重送紀錄
         try:
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.items, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, self.path)
+            VQ.write_json(self.path, self.items)
         except Exception:
             log.exception("儲存下載紀錄失敗")
 
@@ -664,7 +655,7 @@ class TaskQueue:
         self._next_id = 1
 
     def add(self, task):
-        task = dict(task, id=self._next_id, status=WAITING, progress=0, note="")
+        task = dict(task, id=self._next_id, status=WAITING, progress=0, note="", added=time.time())
         self._next_id += 1
         self.tasks.append(task)
         return task
@@ -681,6 +672,19 @@ class TaskQueue:
 
     def count(self, *statuses):
         return sum(t["status"] in statuses for t in self.tasks)
+
+    def restore(self, task):
+        """v1.55.0 上次沒下載完的：狀態、進度照舊放回來"""
+        task = dict(task, id=self._next_id)
+        self._next_id += 1
+        self.tasks.append(task)
+        return task
+
+    def find_same(self, url, height, *statuses):
+        """同一支影片、同一個畫質、狀態是 statuses 其中之一的任務"""
+        k = video_key(url)
+        return next((t for t in self.tasks if t["status"] in statuses and t["fmt"]["height"] == height
+                     and video_key(t["url"]) == k), None)
 
     def is_duplicate(self, url, height):
         """同一支影片（網址參數不同也算）、同一個畫質已經在排隊、下載中或暫停"""
@@ -701,7 +705,7 @@ class TaskQueue:
         n = 0
         for t in self.tasks:
             if t["status"] in (FAILED, NEEDS_ACTION):
-                t.update(status=WAITING, progress=0, note="", tries=0)
+                t.update(status=WAITING, note="", tries=0, renew=0, progress=t["progress"] if t.get("root") else 0)
                 n += 1
         return n
 
@@ -770,6 +774,7 @@ BRIDGE_API = 1        # 腳本和電腦版溝通的「語言版本」：改了�
 # 支援下載的網站：唯一來源是 nexus/net/sites.json（電腦版、節點下載、安卓 vh_mobile.py 共用）
 from nexus.net import sites as _sites  # noqa: E402, I001
 import vh_extras as VX  # noqa: E402, I001  v1.48.0 密碼鎖、稍後清單、定時、整理、通知手機
+import vh_queue as VQ  # noqa: E402, I001  v1.55.0 下載不白費：佇列存檔、檔名不撞、暫存檔
 BRIDGE_HOSTS = _sites.page_hosts()
 # 瀏覽器送來的「影片真正的位址」只接受這些網站自己的影片伺服器
 BRIDGE_MEDIA_HOSTS = _sites.media_hosts()
@@ -1516,6 +1521,8 @@ def analyze_media(media, height=None):
 #   每個決定都寫進 decisions.jsonl（只記網站名稱，不記網址）
 # ======================================================================
 RETRY_MAX = 3                 # 可重試的錯誤最多自動重試幾次
+RETRY_MAX_NET = 8             # 斷線、逾時：多試幾次（25 秒起、最長等 15 分鐘，加起來大約撐 1 小時；半夜路由器重開機也接得回來）
+RENEW_MAX = 2                 # 影片網址過期：連續重拿幾次都沒進度就停下來
 RETRY_CAP = 900               # 最長等 15 分鐘
 
 ERROR_RULES = (
@@ -1524,8 +1531,10 @@ ERROR_RULES = (
      "硬碟空間不足", False, 0, "清出空間後按「▶ 繼續」"),
     ("http_429", r"\b429\b|too many requests",
      "請求太頻繁（429）", True, 90, ""),
-    ("http_403", r"\b40[13]\b|\b410\b|forbidden|login required|需要登入",
-     "網站拒絕存取（403）", False, 0, "可能是地區限制、要登入，或網站擋下載；稍後或換個網路再試"),
+    ("http_410", r"\b410\b",
+     "網站擋下載程式（410）", False, 0, "請到影片網頁按「⬇ 下載」→「🖥 送到電腦版」，不要直接貼網址"),
+    ("http_403", r"\b40[13]\b|forbidden|login required|需要登入",
+     "網站拒絕存取（403）", False, 0, "請到影片網頁按「🖥 送到電腦版」試試；還是不行可能是地區限制或要登入"),
     ("http_404", r"\b404\b|not found|video unavailable|content unavailable|has been removed|private video|已被移除|影片不存在",
      "影片不存在（404）", False, 0, "影片可能被刪除或設為私人，確認網頁還開得開嗎"),
     ("invalid_url", r"unsupported url|is not a valid url|不支援的網站|找不到影片",
@@ -1548,7 +1557,7 @@ def classify_error(msg):
     for kind, pat, label, retry, base, hint in ERROR_RULES:
         if re.search(pat, low):
             return {"kind": kind, "label": label, "retry": retry, "base": base, "hint": hint,
-                    "max": RETRY_MAX}
+                    "max": RETRY_MAX_NET if kind in ("timeout", "network") else RETRY_MAX}
     return {"kind": "unknown", "label": "不明錯誤", "retry": True, "base": 30, "hint": "", "max": 1}
 
 
@@ -1729,7 +1738,7 @@ class SegmentController:
         if st["hold"] > 0:
             st["hold"] -= 1
         decision, reason = "keep", "stable"
-        if kind in ("http_429", "http_403", "http_404", "invalid_url", "disk_full"):
+        if kind in ("http_429", "http_403", "http_404", "http_410", "invalid_url", "disk_full"):
             reason = "server_or_local"              # 網站限流／拒絕、本機問題：不是分段的錯，不改
         elif tele.get("no_range"):
             reason = "no_range"
@@ -1849,7 +1858,7 @@ def cleanup_partials(paths, include_complete=False):
         if not p:
             continue
         cands = (glob.glob(glob.escape(p) + ".part*") + glob.glob(glob.escape(p) + ".ytdl") +
-                 glob.glob(glob.escape(p) + "-Frag*"))
+                 glob.glob(glob.escape(p) + ".joining") + glob.glob(glob.escape(p) + "-Frag*"))
         if include_complete:
             cands.append(p)
         for f in set(cands):
@@ -1883,18 +1892,42 @@ def _probe_size(url, headers):
         return int(total) if total.isdigit() else 0
 
 
+CHECK_TAIL = 1 << 20                    # 接著下載前，先重抓最後 1 MB 跟手上的比對
+SPACE_MARGIN = 200_000_000              # 硬碟至少多留 200 MB
+
+
+class _Mismatch(Exception):
+    """手上的半成品跟伺服器上的檔案對不起來"""
+
+
+def _free_space(folder):
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
 def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None, cancel_event=None,
                       touched=None, keep_partials=None, tele=None):
     """
     把一個檔案切成幾段同時下載，再接回去（內容跟一條線下載的一模一樣）。
-    成功回傳 {"bytes", "start", "end"}；伺服器不支援分段就回傳 None（改用一般下載）。
+    成功回傳 {"bytes", "start", "end", "resumed"}；伺服器不支援分段就回傳 None（改用一般下載）。
     取消會丟出 Cancelled；某一段一直失敗會丟出例外。
+    v1.55.0：暫停或失敗都留著已經下載的部分，下次從斷掉的地方接（影片位址換了也可以，接之前會比對內容）。
     """
-    if parts <= 1:                                   # 智慧分段決定只用 1 段 → 直接用一般下載
+    info_path = dest + ".parts.json"
+    try:
+        prev = json.load(open(info_path, encoding="utf-8"))
+        prev = prev if isinstance(prev, dict) and type(prev.get("total")) is int and prev.get("parts") in range(1, 65) else None
+    except Exception:
+        prev = None
+    if parts <= 1 and not prev:                      # 智慧分段決定只用 1 段 → 直接用一般下載
         return None
     try:
         total = _probe_size(url, headers)
     except Exception as e:
+        if prev and VQ.denied_code(e):               # 有半成品、位址過期：不要改用一般下載從頭來
+            raise
         log.info("分段下載：問不到檔案大小，改用一般下載（%s）", e)
         if tele is not None:
             tele.no_range = True
@@ -1904,18 +1937,15 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
             tele.no_range = True
         return None
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
-    step = -(-total // parts)
-    ranges = [(i, i * step, min(total, (i + 1) * step) - 1) for i in range(parts) if i * step < total]
+    # 有半成品就照上次的切法（段數變了也接得起來），同時連線數才用這次的 parts
+    n_parts = prev["parts"] if prev and prev["total"] == total else max(2, parts)
+    step = -(-total // n_parts)
+    ranges = [(i, i * step, min(total, (i + 1) * step) - 1) for i in range(n_parts) if i * step < total]
     got = [0] * len(ranges)
-    # 接著下載（暫停過）：分段的大小和段數一樣，才沿用上次已經下載的部分
-    info_path = dest + ".parts.json"
     if touched is not None:
         touched.add(info_path)
-    try:
-        prev = json.load(open(info_path, encoding="utf-8"))
-    except Exception:
-        prev = None
-    if prev == {"total": total, "parts": len(ranges)}:
+        touched.update(f"{dest}.part{i}" for i, _, _ in ranges)
+    if prev and prev["total"] == total:
         for i, a, b in ranges:
             p = f"{dest}.part{i}"
             if os.path.isfile(p):
@@ -1923,12 +1953,18 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
         if sum(got):
             log.info("分段下載：接著上次的 %.1f MB 繼續", sum(got) / 1e6)
     else:
-        for i, _, _ in ranges:
+        if prev:
+            log.info("分段下載：伺服器上的檔案大小變了（%s → %s），從頭下載", prev["total"], total)
+        for p in glob.glob(glob.escape(dest) + ".part[0-9]*"):
             try:
-                os.remove(f"{dest}.part{i}")
+                os.remove(p)
             except OSError:
                 pass
-    json.dump({"total": total, "parts": len(ranges)}, open(info_path, "w", encoding="utf-8"))
+    # 空間：還沒下載的＋接成一個檔案時多佔的（空間夠就整份另外接，不夠就邊接邊刪）
+    free = _free_space(os.path.dirname(dest) or ".")
+    if free is not None and free < total - sum(got) + step + SPACE_MARGIN:
+        raise IOError(f"硬碟空間不足：至少要 {fmt_size(total - sum(got) + step + SPACE_MARGIN)}，只剩 {fmt_size(free)}")
+    VQ.write_json(info_path, {"total": total, "parts": n_parts})
     resumed = sum(got)
     lock = threading.Lock()
     errors = []
@@ -1944,30 +1980,60 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
             return
         last["t"] = now
         done = sum(got)
-        speed = (done - resumed) / max(0.01, now - start)
+        speed = max(0, done - resumed) / max(0.01, now - start)
         on_progress(done, total, speed, (total - done) / speed if speed else None)
+
+    def stopped():
+        return bool(errors) or (cancel_event is not None and cancel_event.is_set())
+
+    def pause(sec):
+        """等一下再試；按了取消／暫停馬上醒來"""
+        if cancel_event is not None:
+            cancel_event.wait(sec)
+        else:
+            time.sleep(sec)
+
+    def open_range(x, y):
+        """要第 x～y 個位元組；伺服器給的不是這一段就當失敗，不能寫進檔案"""
+        r = urllib.request.urlopen(urllib.request.Request(url, headers={**headers, "Range": f"bytes={x}-{y}"}), timeout=30)
+        cr = r.headers.get("Content-Range") or ""
+        if r.status != 206 or not cr.replace(" ", "").startswith(f"bytes{x}-") or cr.rsplit("/", 1)[-1].strip() != str(total):
+            r.close()
+            raise IOError(f"伺服器沒有照分段回應（{r.status} {cr[:60]}）")
+        return r
+
+    def check_tail(part, i, a):
+        """接之前重抓最後一小段比對：網站換過檔案、或停電把檔案尾巴弄壞，都看得出來"""
+        n = min(got[i], CHECK_TAIL)
+        with open(part, "rb") as f:
+            f.seek(got[i] - n)
+            mine = f.read(n)
+        with open_range(a + got[i] - n, a + got[i] - 1) as r:
+            theirs = r.read(n)
+        if len(theirs) != n:
+            raise IOError("比對時資料沒收完")
+        if theirs != mine:
+            raise _Mismatch()
 
     def worker(i, a, b):
         part = f"{dest}.part{i}"
-        if touched is not None:
-            touched.add(part)
-        tries = 0
-        with open(part, "ab" if got[i] else "wb") as f:
+        tries, checked = 0, not got[i]
+        with open(part, "r+b" if got[i] else "wb") as f:
             f.truncate(got[i])
-            while a + got[i] <= b:
-                if cancel_event is not None and cancel_event.is_set():
-                    return
-                if errors:
+            f.seek(got[i])
+            while a + got[i] <= b or not checked:
+                if stopped():
                     return
                 try:
-                    req = urllib.request.Request(url, headers={**headers, "Range": f"bytes={a + got[i]}-{b}"})
-                    with urllib.request.urlopen(req, timeout=30) as r:
-                        if r.status != 206:
-                            raise IOError(f"伺服器沒有照分段回應（{r.status}）")
-                        while True:
-                            if cancel_event is not None and cancel_event.is_set():
+                    if not checked:
+                        check_tail(part, i, a)
+                        checked = True
+                        continue
+                    with open_range(a + got[i], b) as r:
+                        while a + got[i] <= b:
+                            if stopped():
                                 return
-                            chunk = r.read(256 * 1024)
+                            chunk = r.read(min(256 * 1024, b - a - got[i] + 1))
                             if not chunk:
                                 break
                             f.write(chunk)
@@ -1975,17 +2041,42 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
                                 got[i] += len(chunk)
                                 report()
                             THROTTLE.wait(len(chunk))
-                    tries = 0
+                            tries = 0
+                    if a + got[i] <= b:
+                        raise IOError("連線中斷，這一段還沒收完（incomplete read）")
+                except _Mismatch:
+                    log.warning("分段下載：第 %d 段跟伺服器上的對不起來，這一段重新下載", i)
+                    with lock:
+                        got[i] = 0
+                    f.seek(0)
+                    f.truncate(0)
+                    checked = True
                 except Exception as e:
+                    f.flush()
                     tries += 1
                     if tele is not None:
                         tele.error(e)
-                    if tries > 8:
-                        errors.append(e)
+                    if tries > (1 if VQ.denied_code(e) else 8) or getattr(e, "errno", None) == errno.ENOSPC:
+                        errors.append(e)             # 位址過期（403／410…）：同一個位址再試也沒用
                         return
-                    time.sleep(min(10, tries * 1.5))
+                    pause(min(10, tries * 1.5))
 
-    threads = [threading.Thread(target=worker, args=r, daemon=True) for r in ranges]
+    todo = queue.Queue()
+    for r in ranges:
+        todo.put(r)
+
+    def runner():
+        while not stopped():
+            try:
+                job = todo.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                worker(*job)
+            except Exception as e:                   # 開不了檔案、硬碟寫不進去…：不能安靜地少一段
+                errors.append(e)
+
+    threads = [threading.Thread(target=runner, daemon=True) for _ in range(min(max(1, parts), len(ranges)))]
     for t in threads:
         t.start()
     for t in threads:
@@ -1995,23 +2086,28 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
         if keep_partials and keep_partials():
             raise Paused()
         raise Cancelled()
-    if errors or sum(got) != total:
-        for p in parts_files:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+    if errors or sum(got) != total:                  # 失敗也留著，下次接著下載
+        if on_progress:
+            on_progress(sum(got), total, 0, None)    # 畫面上的 % 要跟留下來的一樣
         raise errors[0] if errors else IOError(f"下載不完整（{sum(got)}/{total}）")
     end = time.time()
     tmp = dest + ".joining"
+    if touched is not None:
+        touched.add(tmp)
+    free = _free_space(os.path.dirname(dest) or ".")
+    tight = free is not None and free < total + SPACE_MARGIN       # 空間不夠放兩份：接完一段刪一段
     with open(tmp, "wb") as out:
-        for p in parts_files:
-            with open(p, "rb") as f:
-                while True:
-                    buf = f.read(4 * 1024 * 1024)
-                    if not buf:
-                        break
-                    out.write(buf)
+        for i, a, b in ranges:
+            with open(parts_files[i], "rb") as f:
+                shutil.copyfileobj(f, out, 4 * 1024 * 1024)
+            if tight:
+                out.flush()
+                os.fsync(out.fileno())
+                os.remove(parts_files[i])
+        out.flush()
+        os.fsync(out.fileno())
+    if os.path.getsize(tmp) != total:
+        raise IOError(f"下載不完整（接起來是 {os.path.getsize(tmp)}/{total}）")
     os.replace(tmp, dest)
     for p in parts_files + [info_path]:
         try:
@@ -2021,7 +2117,17 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
     if on_progress:
         on_progress(total, total, (total - resumed) / max(0.01, end - start), 0)
     log.info("分段下載完成：%d 段，%.1f MB，%.1f 秒", len(ranges), total / 1e6, end - start)
-    return {"bytes": total, "start": start, "end": end}
+    return {"bytes": total, "start": start, "end": end, "resumed": resumed}
+
+
+def _short_nap(n):
+    return min(5, 0.5 * n)
+
+
+def _media_sig(info):
+    """這次下載的是哪一種檔案；不一樣就不能接在上次的半成品後面"""
+    fs = info.get("requested_formats") or [info]
+    return "+".join(f"{f.get('protocol') or ''}:{f.get('format_id') or ''}" for f in fs)[:200]
 
 
 def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_event=None,
@@ -2033,6 +2139,8 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
     name_template：FILENAME_TEMPLATES 裡的名字
     stats：傳一個 dict 進來，下載完會填上實際的 bytes（總大小）和 seconds（下載花的秒數，不含轉檔）
     keep_partials：停下來時呼叫；回傳 True（暫停）就保留已下載的部分、丟出 Paused，下次接著下載
+    v1.55.0：失敗也保留。stats["resume"]＝上次的 {"root", "sig"} 就從那裡接；這次用的會寫回 stats["root"]、stats["sig"]。
+    檔名撞到別的檔案會改成「 (2)」，不會蓋掉。
     """
     touched = set()          # 這次下載碰過的檔案（取消時要清掉）
     tele = None              # 下面設定好再換成 Telemetry（hook 先看到 None 沒關係）
@@ -2089,6 +2197,8 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
         "continuedl": True,                     # 有暫停留下的 .part 就接著下載
         "retries": 10,
         "fragment_retries": 10,
+        "retry_sleep_functions": {"http": _short_nap, "fragment": _short_nap},   # 不要一瞬間把 10 次用完
+        "skip_unavailable_fragments": False,    # 少一片就算失敗；預設是跳過，影片會變短卻說「完成」
         "merge_output_format": "mp4",
     }
     if FFMPEG:
@@ -2124,6 +2234,21 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
                 info = ydl.process_ie_result(raw, download=False)
             else:
                 info = ydl.extract_info(url, download=False)
+            # 檔名：接著上次的就用上次的；新的就挑一個沒有人用的（同名的影片不會互相蓋掉）
+            st = stats if stats is not None else {}
+            prev = st.get("resume") or {}
+            root, sig = prev.get("root") or "", _media_sig(info)
+            if root and VQ.inside(root, out_dir):
+                if prev.get("sig") != sig:              # 一般下載的 .part 不能接到不同的檔案上（分段的會自己比對內容）
+                    for f in VQ.own_files(root):
+                        if not re.search(r"\.part\d+$|\.parts\.json$", f):
+                            os.remove(f)
+            else:
+                root = VQ.pick_root(os.path.splitext(ydl.prepare_filename(info))[0])
+            tmpl = ydl.params["outtmpl"]
+            tmpl = dict(tmpl) if isinstance(tmpl, dict) else {}
+            ydl.params["outtmpl"] = {**tmpl, "default": root.replace("%", "%%") + ".%(ext)s"}
+            st.update(root=root, sig=sig, stage="download")
             # 單一個 MP4 檔：自己分 6 段同時下載（網站常限制每條連線的速度）
             done = None
             if parallel_ok(info):
@@ -2133,19 +2258,25 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
                                          on_progress=on_progress, cancel_event=cancel_event,
                                          touched=touched, keep_partials=keep_partials, tele=tele)
                 if done:
+                    if done["resumed"]:
+                        st["resumed"] = True            # 這次只抓了一部分，不能拿來算速度
                     clock["start"], clock["end"] = done["start"], done["end"]
                     sizes[path] = done["bytes"]
                     final["path"] = path
             if not done:
+                if VQ.own_files(root, temp_only=True):
+                    st["resumed"] = True
                 ydl.process_ie_result(info, download=True)
+        VQ.drop_files(root, out_dir, temp_only=True)    # 完成了：換過下載方式留下的半成品清掉
     except BaseException as e:
         # yt-dlp 會把進度回呼裡丟出的例外包起來，所以也要檢查 cancel_event
         cancelled = isinstance(e, (Cancelled, Paused)) or (cancel_event is not None and cancel_event.is_set())
         if cancelled and keep_partials and keep_partials():
             log.info("已暫停：%s（保留已下載的部分）", log_url(url))
             raise Paused() from None
+        root = (stats or {}).get("root") or ((stats or {}).get("resume") or {}).get("root") or ""
         if cancelled:
-            n = cleanup_partials(touched, include_complete=True)
+            n = cleanup_partials(touched, include_complete=True) + VQ.drop_files(root, out_dir)
             log.info("已取消：%s（清掉 %d 個殘檔）", log_url(url), n)
             raise Cancelled() from None
         # 影片已經下載完，只是最後的修正／轉檔失敗 → 保留檔案，不要讓使用者白等
@@ -2155,8 +2286,8 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
                 stats.update(bytes=sum(sizes.values()), seconds=max(0.01, clock["end"] - clock["start"]))
             log.warning("下載完成但轉檔失敗，保留原檔：%s（%s）", log_url(url), e)
             return final["path"], "下載完成，但轉檔失敗；檔案還是可以播放（建議用 VLC）"
-        n = cleanup_partials(touched)
-        log.exception("下載失敗：%s（%s，清掉 %d 個暫存檔）", log_url(url), quality_label(fmt.get("height")), n)
+        kept = VQ.own_files(root) if root else []
+        log.exception("下載失敗：%s（%s，保留 %d 個暫存檔，之後可以接著下載）", log_url(url), quality_label(fmt.get("height")), len(kept))
         raise
     if cancel_event is not None and cancel_event.is_set() and not (keep_partials and keep_partials()):
         cleanup_partials(touched, include_complete=True)
@@ -3463,6 +3594,8 @@ class App:
         self.analyzing = False         # 正在讀取單一網址
         self.batch_running = False     # 正在讀取多個網址
         self.queue = TaskQueue()
+        self.qstore = VQ.QueueStore(os.path.join(data_dir(), "queue.json"))   # v1.55.0 沒下載完的，關掉也記得
+        self.restored = self.restore_queue()
         self.cancel_event = None       # 目前下載的「取消開關」；None = 沒有在下載
         self.stop_mode = "cancel"      # 停下來的原因：cancel（刪掉已下載的）／pause（保留，之後接著下載）
         self.queue_paused = False      # 按了暫停：不自動開始下一個
@@ -4275,6 +4408,37 @@ class App:
         self.pump()
         return t
 
+    # ----- v1.55.0 佇列存檔 -----
+
+    def restore_queue(self):
+        """打開程式：把上次沒下載完的放回來（先暫停，按「▶ 繼續」才會連網）；回傳放回幾部"""
+        if not self.settings["keep_history"]:
+            self.qstore.save([])                        # 關掉「保留下載紀錄」的人：不留任何網址
+            return 0
+        tasks, bad = self.qstore.load((PAUSED, FAILED, NEEDS_ACTION))
+        for t in tasks:
+            self.queue.restore(t)
+        if tasks or bad:
+            log.info("上次沒下載完的：放回 %d 部，丟掉 %d 部（太舊或看不懂）", len(tasks), bad)
+        return sum(t["status"] == PAUSED for t in tasks)
+
+    def save_queue(self):
+        rows = []
+        if self.settings["keep_history"]:
+            for t in self.queue.tasks:
+                st = PAUSED if t["status"] in (WAITING, RUNNING, RETRY_WAIT, PAUSED) else t["status"]
+                if st in (PAUSED, FAILED, NEEDS_ACTION):
+                    live = (t.get("live") or {}) if t["status"] == RUNNING else {}
+                    rows.append(VQ.pack(dict(t, root=live.get("root") or t.get("root") or "",
+                                             sig=live.get("sig") or t.get("sig") or ""), st))
+        self.qstore.save(rows)
+
+    def drop_partials(self, t):
+        """這個任務不要了：半成品一起刪（只刪它自己的）"""
+        if t and t.get("root"):
+            VQ.drop_files(t["root"], t["out"])
+            t.update(root="", sig="", progress=0)
+
     def pump(self):
         """沒有東西在下載、又有人在排隊 → 開始下一個（按了暫停、或網路連續出錯在冷卻中就不開始）"""
         if self.queue.running() or self.queue_paused:
@@ -4299,7 +4463,8 @@ class App:
             self.status.config(text=f"🌐 網路連續出錯，暫緩 {int(hold)} 秒再繼續（成功一次就恢復正常）")
             self.set_buttons()
             return
-        t["status"] = RUNNING
+        t.update(status=RUNNING, renewing=False)
+        self._qsaved = 0                                # 一開始有進度就先存一次
         self.cancel_event = threading.Event()
         self.stop_mode = "cancel"
         self.prog["value"] = 0
@@ -4314,7 +4479,8 @@ class App:
         mode = self.settings["smart_segments"]
         site = site_of(task["url"])
         parts = self.segments.suggest(site) if mode == "auto" else PARALLEL_PARTS
-        measured = {"parts": parts}
+        measured = {"parts": parts, "resume": {"root": task.get("root") or "", "sig": task.get("sig") or ""}}
+        task["live"] = measured                         # 下載中就查得到檔名（當機前先存進 queue.json）
         task["seg"] = {"mode": "auto" if mode == "auto" else "fixed", "parts": parts}
         try:
             result = self.download_fn(task["url"], task["fmt"], task["out"],
@@ -4326,23 +4492,28 @@ class App:
             task["measured"] = measured
             self.q.put(("done", (tid, result)))
         except Paused:
-            task["partials"] = sorted(measured.get("touched") or [])
+            task.update(root=measured.get("root") or task.get("root") or "", sig=measured.get("sig") or "")
             self.q.put(("paused", tid))
         except Cancelled:
+            task.update(root="", sig="")
             self.q.put(("cancelled", tid))
         except Exception as e:
             task["measured"] = measured
+            task.update(root=measured.get("root") or task.get("root") or "", sig=measured.get("sig") or "")
             self.q.put(("download_error", (tid, f"{e}")))
 
     def refresh_queue(self):
+        self.save_queue()
         sel = self.qtree.selection()
         self.qtree.delete(*self.qtree.get_children())
         icon = {WAITING: "⏳ 等待中", DONE: "✅ 完成", FAILED: "❌ 失敗", CANCELLED: "■ 取消", PAUSED: "⏸ 暫停",
                 NEEDS_ACTION: "✋ 需要處理"}
         for t in self.queue.tasks:
             st = f"⬇ {t['progress']:.0f}%" if t["status"] == RUNNING else icon.get(t["status"], t["status"])
-            if t["status"] == RETRY_WAIT:
-                st = f"🔁 {max(0, int(t.get('retry_at', 0) - time.time()))} 秒後重試（{t.get('tries', 1)}/{RETRY_MAX}）"
+            if t["status"] == RETRY_WAIT and t.get("renewing"):
+                st = "🔁 重新取得位址"
+            elif t["status"] == RETRY_WAIT:
+                st = f"🔁 {max(0, int(t.get('retry_at', 0) - time.time()))} 秒後重試（{t.get('tries', 1)}/{t.get('tries_max', RETRY_MAX)}）"
             if t.get("note") and t["status"] == DONE:
                 st = "⚠ 完成（轉檔失敗）"
             tag = {FAILED: "bad", NEEDS_ACTION: "bad", RUNNING: "run", RETRY_WAIT: "warn"}.get(t["status"], "")
@@ -4377,8 +4548,7 @@ class App:
         if t and t["status"] == RUNNING:
             messagebox.showinfo("下載中", "這個正在下載，要停止請按「■ 取消目前下載」。")
             return
-        if t and t["status"] == PAUSED and t.get("partials"):
-            cleanup_partials(t["partials"], include_complete=True)      # 暫停留下的半成品一起刪
+        self.drop_partials(t)                                           # 暫停、失敗留下的半成品一起刪
         self.queue.remove(int(sel[0]))
         self.refresh_queue()
         self.set_buttons()
@@ -4414,8 +4584,15 @@ class App:
         if self.tray:
             self.tray.title = "Video Helper：已暫停"
 
-    def queue_clear(self):
+    def clear_done_tasks(self):
+        """清掉已結束的；失敗的如果有半成品，一起刪"""
+        for t in self.queue.tasks:
+            if t["status"] in (FAILED, NEEDS_ACTION):
+                self.drop_partials(t)
         self.queue.clear_finished()
+
+    def queue_clear(self):
+        self.clear_done_tasks()
         self.refresh_queue()
         self.set_buttons()
 
@@ -4429,6 +4606,11 @@ class App:
             self.prog["value"] = t["progress"]
         parts = [f"{fmt_size(done)} / {fmt_size(total)}" if total else fmt_size(done)]
         now = time.time()                               # 每秒量一次「這一秒」下載了多少（不是從頭平均）
+        if t["progress"] >= t.get("good", 0) + 1:       # 有往前走 → 重試、重拿位址的次數重新算
+            t.update(good=t["progress"], tries=0, renew=0)
+        if now - getattr(self, "_qsaved", 0) > 15:      # 當機、停電最多只少記 15 秒
+            self._qsaved = now
+            self.save_queue()
         lt, ld = t.get("_lt"), t.get("_ld")
         if lt is None or done < (ld or 0):
             t["_lt"], t["_ld"] = now, done
@@ -4462,9 +4644,10 @@ class App:
             if rec.get("task_id") == tid:
                 rec.update(status=status, progress=100 if status == DONE else rec.get("progress", 0), error=error or "")
         if t:
-            t["status"] = status
+            t.update(status=status, renewing=False)
+            t.pop("live", None)
             if status == DONE:
-                t["progress"] = 100
+                t.update(progress=100, root="", sig="")
             if self.settings["keep_history"]:
                 self.history.add(title=t["title"], url=t["url"], height=t["fmt"]["height"],
                                  status=history_status or status, file=file or "", size=t.get("size") or 0,
@@ -4512,7 +4695,7 @@ class App:
         if t and warning:
             t["note"] = warning
         m = (t or {}).get("measured") or {}
-        if t and self.settings["keep_stats"] and m.get("bytes") and m.get("seconds", 0) > 0.5:
+        if t and self.settings["keep_stats"] and not m.get("resumed") and m.get("bytes") and m.get("seconds", 0) > 0.5:
             self.stats.add(site=site_of(t["url"]), height=t["fmt"]["height"], exact=t.get("est_exact"),
                            est_bytes=t.get("est_bytes"), est_seconds=t.get("est_seconds"),
                            bytes=m["bytes"], seconds=m["seconds"])
@@ -4570,6 +4753,27 @@ class App:
             self.set_buttons()
             return
 
+        # v1.55.0 下載到一半（或瀏覽器給的位址放太久）被拒絕：影片位址過期了 → 重拿一次，從斷掉的地方接
+        media = (t["fmt"].get("media") if t else None)
+        stage = ((t or {}).get("measured") or {}).get("stage")
+        if t and info["kind"] in ("http_403", "http_404", "http_410") and (media or stage == "download"):
+            if t.get("renew", 0) < RENEW_MAX:
+                t["renew"] = t.get("renew", 0) + 1
+                decision_log(site=site, kind=info["kind"], action="renew_url", tries=t["renew"])
+                t.update(status=RETRY_WAIT, tries=t["renew"], tries_max=RENEW_MAX, retry_at=time.time() + (600 if media else 3),
+                         renewing=True, note="影片位址過期，重新取得中…")
+                self.status.config(text="🔁 影片位址過期，重新取得中…（已下載的部分會保留）")
+                if media:
+                    threading.Thread(target=self._renew_worker, args=(t["id"], t["url"], t["fmt"]), daemon=True).start()
+                self.cancel_event = None
+                self.worker = None
+                self.refresh_queue()
+                self.pump()
+                self.set_buttons()
+                return
+            self.need_resend(t)
+            return
+
         # 可自動重試：排進「等重試」，時間到自動繼續（指數退避＋抖動；429 照 Retry-After）
         tries = (t.get("tries", 0) if t else 0) + 1
         if t and info["retry"] and tries <= info["max"]:
@@ -4577,7 +4781,7 @@ class App:
             cool = HOSTS.bad(site, info["kind"], wait)     # 只冷卻這個網站，其他網站照常
             if cool:
                 decision_log(site=site, kind=info["kind"], action="host_cooldown", wait=round(cool))
-            t.update(status=RETRY_WAIT, tries=tries, retry_at=time.time() + wait,
+            t.update(status=RETRY_WAIT, tries=tries, tries_max=info["max"], retry_at=time.time() + wait,
                      note=f"{info['label']}，{int(wait)} 秒後自動重試（第 {tries}/{info['max']} 次）")
             decision_log(site=site, kind=info["kind"], action="retry", wait=round(wait), tries=tries,
                          net_hold=round(hold))
@@ -4601,6 +4805,44 @@ class App:
         decision_log(site=site, kind=info["kind"], action="give_up", tries=tries - 1)
         self.status.config(text=f"❌ {info['label']}：自動重試 {tries - 1} 次都失敗　→ 可以按「↻ 重試失敗的」")
         self.finish_task(tid, FAILED, error=f"{info['label']}（自動重試 {tries - 1} 次）：{msg[:300]}")
+
+    def _renew_worker(self, tid, url, fmt):
+        """瀏覽器給的位址過期：自己開網頁再拿一次同畫質的（Pornhub 這類會擋程式的網站拿不到，就請使用者重送）"""
+        new = None
+        try:
+            _title, _dur, fmts, _mbps = self.analyze_fn(url)
+            new = next((f for f in fmts if f["height"] == fmt["height"]), None)
+        except Exception as e:
+            log.info("重新取得影片位址失敗：%s（%s）", log_url(url), str(e)[:200])
+        self.q.put(("renewed", (tid, new)))
+
+    def on_renewed(self, data):
+        tid, fmt = data
+        t = self.queue.get(tid)
+        if not t or t["status"] != RETRY_WAIT:          # 等的時候被移除、或使用者已經從網頁重送
+            return
+        if not fmt:
+            self.need_resend(t, idle=True)
+            return
+        t.update(fmt=fmt, status=WAITING, note="")
+        self.refresh_queue()
+        self.pump()
+
+    def need_resend(self, t, idle=False):
+        """位址過期又拿不到新的：停下來，請使用者從網頁再送一次（半成品留著）"""
+        note = "影片位址過期了：打開影片網頁，再按一次「🖥 送到電腦版」"
+        if t.get("root") and t["progress"] >= 1:
+            note = f"影片位址過期了：打開影片網頁，再按一次「🖥 送到電腦版」，會從 {t['progress']:.0f}% 接著下載"
+        t["note"] = note
+        decision_log(site=site_of(t["url"]), kind="expired", action="needs_user")
+        self.status.config(text=f"✋ {note}")
+        if idle and self.queue.running():               # 別的影片正在下載：只改這一筆，不動目前的下載
+            ev, wk = self.cancel_event, self.worker
+            self.finish_task(t["id"], NEEDS_ACTION, error=note, history_status=FAILED)
+            self.cancel_event, self.worker = ev, wk
+            self.set_buttons()
+            return
+        self.finish_task(t["id"], NEEDS_ACTION, error=note, history_status=FAILED)
 
     # ----- 瀏覽器連動 -----
 
@@ -4714,6 +4956,14 @@ class App:
             return
         self.remember_speed(mbps)
         f = fmts[pick_default(fmts, str(h) if h else self.settings["default_quality"])]
+        same = self.queue.find_same(url, f["height"], WAITING, PAUSED, RETRY_WAIT, FAILED, NEEDS_ACTION)
+        if same and not self.queue.running() is same:   # v1.55.0 已經有這部：換上新的位址，從斷掉的地方接著下載
+            same.update(fmt=f, tries=0, renew=0, note="", status=WAITING)
+            rec.update(task_id=same["id"], title=title, status=WAITING)
+            self.status.config(text=f"🔗 接著下載：{title[:40]}（已經有 {same['progress']:.0f}%）")
+            self.refresh_queue()
+            self.pump()
+            return
         if self.queue.is_duplicate(url, f["height"]):
             rec.update(status=FAILED, error="已經在佇列裡了", title=title)
             return
@@ -4921,6 +5171,8 @@ class App:
         self.web.app = self
         self.web.thumb_dir = os.path.join(data_dir(), "thumbs")
         self._load_notices()
+        if self.restored:
+            self.add_notice("⏸", f"上次有 {self.restored} 部還沒下載完，按「繼續」就接著下載", "dl")
         self.root.withdraw()
         self.root.protocol("WM_DELETE_WINDOW", self.root.withdraw)   # 舊介面的 X 只是藏起來，主視窗是網頁
         self.web_publish()
@@ -5041,9 +5293,9 @@ class App:
             if st == "run" and live:
                 item["speed"] = f"{live * 8 / 1e6:.1f} Mbps"
             if st == "retry":
-                item["label"] = f"{max(0, int(t.get('retry_at', 0) - now))} 秒後重試"
+                item["label"] = "重新取得位址" if t.get("renewing") else f"{max(0, int(t.get('retry_at', 0) - now))} 秒後重試"
             if t.get("note") and st in ("fail", "need"):
-                item["note"] = str(t["note"])[:80]
+                item["note"] = str(t["note"])[:90]
             tasks.append(item)
         ver = getattr(self.history, "version", 0)
         if getattr(self, "_web_hver", None) != ver or self.web.hist is None:   # 紀錄有變才重做（最多 500 筆）
@@ -5178,8 +5430,7 @@ class App:
             return {"ok": False, "msg": "找不到這個任務"}
         if t["status"] == RUNNING:
             return {"ok": False, "msg": "正在下載，要停止請按 ✕"}
-        if t["status"] == PAUSED and t.get("partials"):
-            cleanup_partials(t["partials"], include_complete=True)
+        self.drop_partials(t)
         self.queue.remove(t["id"])
         self.refresh_queue()
         self.set_buttons()
@@ -5296,7 +5547,7 @@ class App:
 
     def web_clear_finished(self, _):
         n = len(self.queue.tasks)
-        self.queue.clear_finished()
+        self.clear_done_tasks()
         self.refresh_queue()
         n -= len(self.queue.tasks)
         return {"ok": True, "msg": f"清掉 {n} 筆已結束的" if n else "沒有已結束的任務"}
@@ -6327,13 +6578,14 @@ class App:
         if not self.downloads_active():
             self.quit_app()
             return
-        btns = (["縮到系統匣，繼續下載"] if pystray and action != "直接結束" else []) + ["取消下載並結束", "回到視窗"]
+        end = "結束，下次接著下載" if self.settings["keep_history"] else "取消下載並結束"
+        btns = (["縮到系統匣，繼續下載"] if pystray and action != "直接結束" else []) + [end, "回到視窗"]
 
         def done(i):
             b = btns[i] if 0 <= i < len(btns) else ""
             if b.startswith("縮到"):
                 self.hide_to_tray()
-            elif b.startswith("取消"):
+            elif b == end:
                 self.quit_app()
         self.web_ask("還在下載", self.quit_warning() if action == "直接結束" else
                      "還有影片在下載，要怎麼做？\n縮到右下角的系統匣會繼續下載，完成會通知你。", btns, done)
@@ -6364,7 +6616,7 @@ class App:
                 "還在下載",
                 "還有影片在下載，要怎麼做？\n\n"
                 "「是」：縮到右下角的系統匣，繼續下載（完成會通知你）\n"
-                "「否」：取消下載並結束程式\n"
+                + ("「否」：結束程式，下次打開可以接著下載\n" if self.settings["keep_history"] else "「否」：取消下載並結束程式\n") +
                 "「取消」：回到視窗")
             if ans is True:
                 self.hide_to_tray()
@@ -6375,22 +6627,29 @@ class App:
 
     def quit_warning(self):
         w = self.queue.count(WAITING)
+        if self.settings["keep_history"]:
+            return ("還在下載，確定要離開嗎？\n已下載的部分會保留，下次打開按「繼續」就從這裡接著下載。"
+                    + (f"\n排隊中的 {w} 部也會留著。" if w else ""))
         msg = "還在下載，確定要離開嗎？\n目前的下載會被取消，已下載的部分會被刪除。"
         return msg + (f"\n排隊中的 {w} 部也不會下載。" if w else "")
 
     def quit_app(self):
-        """真的結束：取消下載、清殘檔、收掉系統匣圖示"""
+        """真的結束：停下下載、存好佇列、收掉系統匣圖示（v1.55.0：半成品留著，下次接著下載）"""
         self.quitting = True
-        for t in self.queue.tasks:
-            if t["status"] == WAITING:
-                t["status"] = CANCELLED
-            if t["status"] == PAUSED and t.get("partials"):       # 結束程式：暫停的半成品刪掉（佇列不會保留）
-                cleanup_partials(t["partials"], include_complete=True)
-        self.stop_mode = "cancel"
+        keep = bool(self.settings["keep_history"])
+        if not keep:                            # 沒有保留紀錄的人：跟以前一樣不留半成品
+            for t in self.queue.tasks:
+                if t["status"] not in (RUNNING, DONE):
+                    self.drop_partials(t)
+        self.stop_mode = "pause" if keep else "cancel"
         if self.cancel_event:
             self.cancel_event.set()
         if self.worker:
-            self.worker.join(timeout=5)         # 等它清完殘檔
+            self.worker.join(timeout=5)         # 等它把手上的寫完
+        self.save_queue()
+        for t in self.queue.tasks:
+            if t["status"] == WAITING:
+                t["status"] = CANCELLED
         if self.tray:
             try:
                 self.tray.stop()

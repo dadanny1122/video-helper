@@ -1,6 +1,10 @@
 # Video Helper
 
-影片網站輔助腳本（使用者腳本 / userscript）。　*English: [see below](#english)*
+**看影片網站不被廣告煩、下載不會斷掉重來。** 瀏覽器腳本＋Windows 電腦版＋Android App，全部在你自己的裝置上跑，沒有伺服器、不追蹤、免費開源（MIT）。
+
+*Ad-free viewing and reliable downloads for video sites — browser userscript, Windows app and Android app. Everything runs on your own device: no server, no tracking, MIT licensed. [English ↓](#english)*
+
+![Video Helper 電腦版](docs/manual/img/ui-home.jpg)
 
 📖 **[說明書（第一次用請看這裡）](https://dadanny1122.github.io/video-helper/manual/)**　·　[English manual](https://dadanny1122.github.io/video-helper/manual/en/)
 
@@ -44,6 +48,7 @@
 - 分頁 ③「設定」：下載資料夾、預設畫質、配對瀏覽器；其他（檔名格式、關閉視窗的行為、備份、檢查更新、錯誤日誌、統計）在「⚙ 進階設定…」
 - 分頁 ④「安裝擋廣告」：照著按 3 個按鈕，就能在 Chrome 裝好暴力猴和腳本（第一次打開會自動帶你到這裡）
 - 系統匣：關閉視窗時可以縮到右下角繼續下載，完成會跳通知
+- 下載不白費（下一版 v1.55.0）：斷線、影片位址過期、當機、停電，都從斷掉的地方接著下載；同名的影片不會互相蓋掉
 - 瀏覽器連動：「③ 設定」→「🔗 配對瀏覽器…」，之後在影片網頁按「🖥 送到電腦版」即可（只聽本機，需配對）
 - 更新內容見 [CHANGELOG.md](CHANGELOG.md)
 
@@ -90,6 +95,7 @@ Two parts that work alone or together. Everything runs on your own computer — 
 
 **② Desktop app** (`VideoHelper.exe`, Windows) — [download](https://github.com/dadanny1122/video-helper/releases/latest)
 - Download queue with pause / resume, speed limit, duplicate detection and automatic retries; plain MP4 output
+- Interrupted downloads continue where they stopped — network drops, expired links, crashes, power cuts (coming in v1.55.0)
 - AI subtitles made on your own PC (whisper.cpp), optional translation
 - Nexus: let a second computer download in a sandbox and send files back, with SHA-256 checks
 - Security page: paired browsers, contacted sites, component fingerprints, one-click check that the EXE is an official GitHub build

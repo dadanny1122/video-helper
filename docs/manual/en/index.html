@@ -148,7 +148,7 @@
 <h3>Tray icon, pause, speed limit, duplicates</h3>
 <ul>
   <li><b>Tray icon</b>: while the app runs there's an icon in the tray (inside "^" on the taskbar). Right-click it for status, pause / resume all, download from clipboard, open download folder and quit. Drag it out of "^" onto the taskbar to keep it visible</li>
-  <li><b>Pause all / Resume all</b>: downloaded parts are kept and the download continues where it stopped (quitting the app deletes paused partial files)</li>
+  <li><b>Pause all / Resume all</b>: downloaded parts are kept and the download continues where it stopped. <b>From v1.55.0</b> unfinished downloads also survive quitting, crashes and power cuts — open the app and press Resume (not if "keep history" is off)</li>
   <li><b>Speed limit</b> (Settings, Mbps): applies immediately — handy so downloads don't slow down others at home</li>
   <li><b>Duplicates</b>: if you download a video again you're asked first; batches and browser sends skip it automatically (can be turned off)</li>
   <li><b>When closing the window</b>: ask only while downloading, always minimize to tray, or quit</li>
@@ -222,7 +222,7 @@
 <h2 id="faq">7. FAQ</h2>
 <p>Everything runs on your own computer; there's no server that can go down. Most problems are one of these, most common first:</p>
 <details><summary>1. Ads came back or downloading stopped working</summary>Sites change their pages every few months. Update both parts first. If it's still broken, press F12 → "Console", copy the log and report it with the site name.</details>
-<details><summary>2. Download failed (especially after the page was open a long time)</summary>Video links expire. <b>Reload the video page</b> and send it again. For network drops, press "🔁 Retry failed". HTTP 410 or 403 means the site blocks programs — send from the browser instead of pasting the link into the desktop app.</details>
+<details><summary>2. Download failed (especially after the page was open a long time)</summary>Video links expire. <b>Reload the video page</b> and send it again — from v1.55.0 it continues from where it stopped. For network drops, press "🔁 Retry failed". HTTP 410 or 403 means the site blocks programs — send from the browser instead of pasting the link into the desktop app.</details>
 <details><summary>3. The page says "Desktop app not found"</summary>The desktop app isn't running (minimized to the tray is fine). Check Settings → Browser link shows "Running".</details>
 <details><summary>4. A new ad domain shows up</summary>Shield → "🔍 Check whether these are ads", block the red ones, reload the page.</details>
 <details><summary>5. No shield appears (the script isn't running)</summary>Check the Violentmonkey icon is on and Video Helper is ticked. In newer Chrome turn on "Allow user scripts" for Violentmonkey in <code>chrome://extensions</code> (some versions need "Developer mode" first). Reload the page.</details>
