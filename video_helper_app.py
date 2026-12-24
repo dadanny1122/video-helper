@@ -4853,7 +4853,8 @@ class App:
             return None
         t = self.queue.get(rec.get("task_id")) if rec.get("task_id") else None
         if t:
-            return {"status": t["status"], "progress": round(t["progress"]), "title": t["title"]}
+            return {"status": t["status"], "progress": round(t["progress"]), "title": t["title"],
+                    "error": str(t.get("note") or "")[:200] if t["status"] in (NEEDS_ACTION, FAILED, RETRY_WAIT) else ""}
         return {k: rec.get(k) for k in ("status", "progress", "title", "error")}
 
     def classify_domains(self, site, domains, hosts=None):

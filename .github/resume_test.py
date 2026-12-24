@@ -385,6 +385,9 @@ t = add("要重送")
 ok(until(lambda: t["status"] == a.NEEDS_ACTION), "網站擋程式、拿不到新位址：停下來等使用者")
 kept, root0 = leftover(t["root"] + ".mp4"), t["root"]
 ok("送到電腦版" in t["note"] and abs(t["progress"] - kept / SIZE * 100) < 2 and kept > SIZE * .4, f"說清楚要怎麼做：{t['note']}")
+app.remote["tk0"] = {"task_id": t["id"]}
+st = app.remote_status("tk0")
+ok(st["status"] == a.NEEDS_ACTION and "送到電腦版" in st["error"], f"網頁上也看得到要怎麼做：{st['error']}")
 site.reset()
 app.on_remote_enqueue(("tk1", PAGE, 720, {"url": site.base + "v2.mp4", "referer": PAGE, "title": "要重送"}))
 app.analyze_media_fn = lambda m, h: (m["title"], 60, [dict(fmt_of("v2.mp4", m["title"]))], 0)
