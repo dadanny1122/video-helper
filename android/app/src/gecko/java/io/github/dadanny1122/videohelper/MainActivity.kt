@@ -92,7 +92,13 @@ class MainActivity : Activity() {
 
     override fun onStart() { super.onStart(); visible = true; current?.let { revive(it) } }
 
-    override fun onStop() { visible = false; super.onStop() }
+    override fun onStop() { visible = false; PcShelf.leave(); super.onStop() }
+
+    @Deprecated("系統的螢幕鎖確認畫面只能這樣拿結果")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PcShelf.REQ_LOCK) PcShelf.unlocked(this, resultCode == RESULT_OK)
+    }
 
     /** App 在背景被系統整個收走：下次回來打開同一個網頁（只有網址，由系統暫存，不寫進 App 的檔案） */
     override fun onSaveInstanceState(outState: Bundle) {

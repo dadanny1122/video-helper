@@ -73,6 +73,14 @@ object PcHome {
         return PcClient(http, k, i, { finder.find(it, targets()).firstOrNull() }, { save(c, it) }).also { client = it }
     }
 
+    /** 看電腦裡的影片用的連線（要幾條開幾條）。先問一次電腦：換了位址的話，這一步會找到新的 */
+    fun streams(c: Context): () -> PcSource {
+        client(c).call("GET", "/v1/info")
+        val k = KeystoreKey.load() ?: throw PcError("NOT_PAIRED")
+        val i = paired(c) ?: throw PcError("NOT_PAIRED")
+        return { PcStream(i, k) }
+    }
+
     /** 家裡網路的廣播位址 */
     private fun targets(): List<InetAddress> = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { it.interfaceAddresses }
@@ -120,6 +128,8 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
     private var shape: List<String> = emptyList()
     private var rows: List<Triple<TextView, TextView, ProgressBar>> = emptyList()     // 片名、狀態、進度條
     private var pairing: PcPairing? = null
+    private var watch: Button? = null                       // 電腦版夠新才顯示
+    private var asked = false
     private val main = android.os.Handler(a.mainLooper)
     private val tick = object : Runnable { override fun run() { refresh(); main.postDelayed(this, 2000) } }
 
@@ -140,7 +150,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
 
     private fun draw() {
         main.removeCallbacks(tick)
-        box.removeAllViews(); state = null; jobs = null; shape = emptyList(); rows = emptyList(); pairing = null
+        box.removeAllViews(); state = null; jobs = null; shape = emptyList(); rows = emptyList(); pairing = null; watch = null; asked = false
         val pc = PcHome.paired(a)
         if (pc == null) drawNew() else drawPaired(pc)
     }
@@ -220,6 +230,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
             button("把這一頁送到電腦") { PcHome.send(a, url, null, null, null) { if (open()) refresh() } }
             text("在影片頁按 ⬇ 選畫質，再按「送到電腦」會更準（有些網站不讓電腦自己讀網頁）。", 13f)
         } else text("在影片頁按 ⬇ 選畫質，再按「送到電腦」。", 13f)
+        watch = button("看電腦裡的影片") { PcShelf.show(a) }.apply { visibility = View.GONE }
         text("送過去的影片", 17f)
         jobs = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; box.addView(this) }
         button("取消配對") {
@@ -242,6 +253,12 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
         val box = jobs ?: return
         val list = r.getOrElse { state?.text = "⚠ ${PcText.error(it)}"; return }
         state?.text = "✅ 連得到"
+        if (!asked) {
+            asked = true
+            work({ PcHome.client(a).call("GET", "/v1/info").optJSONArray("features")?.let { f -> (0 until f.length()).any { f.optString(it) == "watch" } } == true }) { r ->
+                if (r.isFailure) asked = false else if (r.getOrDefault(false)) watch?.visibility = View.VISIBLE
+            }
+        }
         val ids = list.map { it.optString("ticket") }
         if (ids != shape || box.childCount == 0) {
             shape = ids
