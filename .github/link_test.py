@@ -125,16 +125,16 @@ def free_ports():
     return ports
 
 
-def make(settings=None, folder=None, limits=None, **k):
+def make(settings=None, folder=None, limits=None, ports=None, find_port=None, **k):
     got = []
     status = {}
 
     def on_job(ticket, url, h, media):
         got.append((ticket, url, h, media))
         status[ticket] = {"status": "讀取中", "progress": 0, "title": url, "error": ""}
-    ports = free_ports()
+    free = free_ports()
     s = L.LinkServer(settings if settings is not None else Settings(link_phones={}), folder or tempfile.mkdtemp(), "9.9.9", on_job, status.get,
-                     pc_name="測試電腦", addresses=lambda: ["127.0.0.1"], ports=ports[:2], find_port=ports[2],
+                     pc_name="測試電腦", addresses=lambda: ["127.0.0.1"], ports=ports or free[:2], find_port=find_port or free[2],
                      limits=limits or {**L.LIMITS, "any": (100000, 60), "pair": (100000, 60), "wait": (100000, 60), "send": (100000, 60), "find": (100000, 60)}, **k)
     s.got, s.status = got, status
     s.start()
@@ -199,6 +199,25 @@ def t_restart():
     s = make(st, d)
     p.port = s.port
     ok(p.call("GET", "/v1/info")[0] == 200, "電腦版重開：指紋不變，不用重新配對")
+    ports = []
+    for _ in range(3):
+        s.stop()
+        ports.append(s.start())
+    ok(len(set(ports)) == 1, "關掉馬上再打開：還是同一個埠")
+    p.port = s.port
+
+    def find():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            u.settimeout(0.5)
+            u.sendto(json.dumps({"q": "vhlink1", "n": "A" * 22, "t": L.find_tag(p.pin, "A" * 22)}).encode(), ("127.0.0.1", s.find_port))
+            try:
+                return json.loads(u.recv(500))["p"] == s.port
+            except OSError:
+                return False
+    end = time.time() + 12
+    while not find() and time.time() < end:
+        time.sleep(0.3)
+    ok(find(), "關掉馬上再打開：手機還是找得到電腦")
     s.stop()
     with open(os.path.join(d, "server.pw"), "wb") as f:
         f.write(b"x" * 32)
@@ -485,7 +504,37 @@ def t_http_strict():
     s.stop()
 
 
+def serve(folder):
+    """給模擬器測試用（android_emulator_test.py）：真的服務，用固定的埠；從 stdin 收一行一個 JSON 指令，回一行 JSON"""
+    st = Settings(link_phones={})
+    s = make(st, folder, ports=L.PORTS, find_port=L.FIND_PORT)
+    say = lambda **k: print(json.dumps(k, ensure_ascii=False), flush=True)  # noqa: E731
+    say(port=s.port)
+    for line in sys.stdin:
+        d = json.loads(line)
+        c = d.pop("cmd")
+        if c == "open":
+            s.open_pairing()
+            say(ok=True)
+        elif c == "confirm":
+            good, text = s.confirm(d["code"])
+            say(ok=good, text=text)
+        elif c == "status":
+            s.status[s.got[-1][0]] = d
+            say(ok=True)
+        elif c == "stop":
+            s.stop()
+            say(ok=True)
+        elif c == "start":
+            say(port=s.start())
+        else:
+            say(phones=[p["name"] for p in s.phones().values()], got=s.got, pairing=s.pairing())
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--serve"]:
+        serve(sys.argv[2])
+        sys.exit(0)
     for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict):
         print(fn.__name__)
         fn()

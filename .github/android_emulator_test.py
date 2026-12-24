@@ -14,6 +14,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
 R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
 G1～G8 只用加密連線、打不開的說明頁、網頁程序被收走後重開、全螢幕、清除瀏覽資料（P6-2；真的砍掉網頁程序）。
 U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）；K1 當機紀錄（P5-6，真的閃退一次）。
+P1～P7 家裡的電腦（P7-1b）：連真的 vh_link.py（這台主機的 127.0.0.1＝模擬器的 10.0.2.2），真的點畫面配對、送影片、看進度、取消配對。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）；S8 退回舊程式的資料庫（P5-5）。
@@ -1002,6 +1003,99 @@ def p62_case():
     adb('shell', 'wm', 'density', 'reset')
 
 
+def pc_case():
+    """P7-1b 家裡的電腦。電腦那邊是真的服務（.github/link_test.py --serve），金鑰用真的 Android Keystore"""
+    import tempfile
+    L = MODE['label']
+    py = os.environ.get('VH_PC_PYTHON') or sys.executable
+    pc = subprocess.Popen([py, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'link_test.py'), '--serve', tempfile.mkdtemp()],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8', env=dict(os.environ, PYTHONIOENCODING='utf-8'))
+
+    def ask(cmd, **k):
+        pc.stdin.write(json.dumps(dict(k, cmd=cmd), ensure_ascii=False) + '\n')
+        pc.stdin.flush()
+        return json.loads(pc.stdout.readline())
+
+    def ui():
+        adb('shell', 'uiautomator', 'dump', '/sdcard/vh-ui.xml', check=False)
+        return adb('shell', 'cat', '/sdcard/vh-ui.xml', check=False)
+
+    def see(*words, sec=30):
+        """畫面上同時出現這些字 → 回傳畫面，沒有回 None"""
+        return wait(lambda: (lambda x: x if all(w in x for w in words) else None)(ui()), sec)
+
+    def texts():
+        return '｜'.join(t for t in re.findall(r'text="([^"]+)"', ui()))[:700]
+
+    def screen(url=None, ready=None):
+        launch({'vh.test.builtin': 'off'}, url)
+        wait(ready, 60) if ready else time.sleep(4)
+        return tap_text('⋮', 30) and tap_text('家裡的電腦…', 30)
+
+    def dial():
+        if not tap_text('自己輸入電腦位址', 30):
+            return False
+        x = see('電腦的位址', 'android.widget.EditText') or ''
+        m = re.search(r'class="android\.widget\.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+        if not m:
+            return False
+        b = [int(v) for v in m.groups()]
+        adb('shell', 'input', 'tap', str((b[0] + b[2]) // 2), str((b[1] + b[3]) // 2))
+        time.sleep(1)
+        adb('shell', 'input', 'text', '10.0.2.2')
+        time.sleep(1)
+        return tap_text('連線', 30)
+    adb('shell', 'wm', 'size', '1080x2400')
+    adb('shell', 'wm', 'density', '400')
+    try:
+        port = json.loads(pc.stdout.readline())['port']
+        opened = screen()
+        miss = tap_text('配對', 30) and see('找不到電腦', sec=40)
+        ok(L + 'P1 還沒配對：打得開；找不到電腦時說怎麼辦', bool(opened) and port == 47341 and bool(miss), texts())
+        ok(L + 'P2 電腦沒在等配對：說得出原因', dial() and bool(see('電腦現在沒有在等配對')), texts())
+        ask('open')
+        shown = dial() and see('等你在電腦輸入')
+        m = re.search(r'content-desc="(\d{6})"', shown or '')
+        bad = ask('confirm', code='%06d' % ((int(m.group(1)) + 1) % 1000000)) if m else {}
+        good = ask('confirm', code=m.group(1)) if m else {}
+        asked = see('電腦有沒有顯示「配對完成」？', sec=40)
+        paired = bool(asked) and tap_text('有', 30) and see('電腦：測試電腦', '連得到', sec=40)
+        info = ask('info')
+        ok(L + 'P3 配對：輸錯不行、輸入手機上的 6 位數才行，確認後連得到', bool(m) and bad.get('ok') is False and good.get('ok') is True and bool(paired) and len(info['phones']) == 1,
+           json.dumps({'錯的': bad, '對的': good, '手機': info['phones'], '畫面': texts()}, ensure_ascii=False))
+        page = f"{MODE['scheme']}://www.pornhub.com/vh-test/p62?c=PC4"
+        opened = screen(page, lambda: P62.get('PC4'))                           # App 重開過：配對、金鑰都要還在
+        sent = opened and tap_text('把這一頁送到電腦', 40) and wait(lambda: ask('info')['got'], 30)
+        if sent:
+            ask('status', status='下載中', progress=42, title='測試片', error='')
+        prog = see('測試片', '下載中 42%', sec=30)
+        ok(L + 'P4 重開 App 後把這一頁送到電腦，看得到進度', bool(sent) and sent[-1][1] == page and sent[-1][3] is None and bool(prog),
+           json.dumps({'電腦收到': sent, '畫面': texts()}, ensure_ascii=False))
+        launch({'vh.test.builtin': 'off', 'vh.test.pcask': '1'})
+        asked = see('要下載這部影片嗎？', '送到電腦', sec=40)
+        time.sleep(1.5)                                 # 出現後 0.8 秒內按不下去
+        n = len(ask('info')['got'])
+        tap_text('送到電腦', 30)
+        got = wait(lambda: (lambda g: g if len(g) > n else None)(ask('info')['got']), 30) or [[None] * 4]
+        ok(L + 'P5 確認畫面按「送到電腦」：片名、畫質、影片位址都對', bool(asked) and got[-1][1:] == ['https://www.xvideos.com/video.abc123/x', 720, {
+            'url': 'https://cdn77-vid.xvideos-cdn.com/a/v.mp4', 'referer': 'https://www.xvideos.com/video.abc123/x', 'title': '測試片'}], json.dumps(got[-1], ensure_ascii=False))
+        ask('stop')
+        opened = screen()
+        off = see('連不到電腦', sec=40)
+        ask('start')
+        on = see('✅ 連得到', sec=40)
+        ok(L + 'P6 電腦關掉：說連不到；電腦回來：自己恢復', bool(opened) and bool(off) and bool(on), texts())
+        gone = tap_text('取消配對', 30) and see('取消和「測試電腦」的配對') and tap_text('取消配對', 30) and see('自己輸入電腦位址', sec=40)
+        info = ask('info')
+        ok(L + 'P7 手機取消配對：兩邊都忘掉', bool(gone) and info['phones'] == [], json.dumps({'電腦上的手機': info['phones'], '畫面': texts()}, ensure_ascii=False))
+    except (ValueError, OSError, KeyError) as e:
+        ok(L + 'P0 電腦服務要一直活著', False, f'{type(e).__name__}：{e}')
+    finally:
+        pc.kill()
+        adb('shell', 'wm', 'size', 'reset')
+        adb('shell', 'wm', 'density', 'reset')
+
+
 def button_case():
     """P3-5b 按了「下載」之後走新方式還是舊方式（假下載，不連網）"""
     launch({'vh.test.builtin': 'off', 'vh.test.btn': '1'})
@@ -1026,6 +1120,7 @@ def run_cases(ca_b64):
     save_case()
     list_case()
     button_case()
+    pc_case()
     page_case('1 內建版關', 'off', expect_ui=False)
     ad_case('A1 擋廣告：內建版關、沒有 uBO', 'off', 'base')
     page_case('2 內建版開', 'on', expect_ui=True)

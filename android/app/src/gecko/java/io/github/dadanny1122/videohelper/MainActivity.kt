@@ -454,6 +454,7 @@ class MainActivity : Activity() {
             menu.add("關閉這個分頁").setOnMenuItemClickListener { current?.let { closeTab(it) }; true }
             menu.add("Video Helper 內建版（測試中）：${if (vhOn()) "開" else "關"}").setOnMenuItemClickListener { toggleVh(); true }
             menu.add("下載清單…").setOnMenuItemClickListener { DownloadsScreen(this@MainActivity) { u -> current?.loadUri(u) }.show(); true }
+            menu.add("家裡的電腦…").setOnMenuItemClickListener { PcScreen(this@MainActivity) { current?.let { pageUrl[it] } }.show(); true }
             menu.add("腳本選單…").setOnMenuItemClickListener { scriptMenu(); true }
             menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
             menu.add("清除瀏覽資料…").setOnMenuItemClickListener { askClear(); true }
