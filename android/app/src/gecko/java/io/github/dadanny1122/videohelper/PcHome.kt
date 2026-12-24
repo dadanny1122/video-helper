@@ -79,6 +79,14 @@ object PcHome {
             .filter { a -> (a.address as? Inet4Address)?.hostAddress?.let(PcProto::isLan) == true }.mapNotNull { it.broadcast }
     }.getOrDefault(emptyList()).distinct()
 
+    /** P7-2a 驗證用 */
+    fun stream(c: Context, stats: PcStream.Stats): () -> PcStream {
+        val k = KeystoreKey.load() ?: throw PcError("NOT_PAIRED")
+        client(c).call("GET", "/v1/info")                    // 電腦換了位址的話，這一步會找到新的
+        val i = paired(c) ?: throw PcError("NOT_PAIRED")
+        return { PcStream(i, k, stats) }
+    }
+
     fun search(): List<PcFinder.Found> = finder.find(null, targets())
     fun pairing(host: String, port: Int) = PcPairing(http, KeystoreKey.fresh(), host, port)
     fun accept(c: Context, i: PcInfo) { client = null; save(c, i) }
@@ -220,6 +228,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
             button("把這一頁送到電腦") { PcHome.send(a, url, null, null, null) { if (open()) refresh() } }
             text("在影片頁按 ⬇ 選畫質，再按「送到電腦」會更準（有些網站不讓電腦自己讀網頁）。", 13f)
         } else text("在影片頁按 ⬇ 選畫質，再按「送到電腦」。", 13f)
+        button("🧪 播放測試") { PcSpike(a).pick() }
         text("送過去的影片", 17f)
         jobs = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; box.addView(this) }
         button("取消配對") {

@@ -50,7 +50,7 @@ REQUEST_SECONDS = 30                    # 從等請求到收完，最多這麼�
 HANDSHAKE_SECONDS = 10
 SKEW_MS = 5 * 60_000
 MAX_JOBS = 200
-LIMITS = {"any": (240, 60), "pair": (30, 60), "wait": (120, 60), "send": (30, 60), "find": (60, 60)}
+LIMITS = {"any": (240, 60), "pair": (30, 60), "wait": (120, 60), "send": (30, 60), "find": (60, 60), "media": (600, 60)}
 LAN = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 STATUS = {"讀取中": "reading", "等待中": "waiting", "下載中": "running", "暫停": "paused", "等重試": "retry",
           "需要處理": "action", "失敗": "failed", "完成": "done", "取消": "cancelled"}
@@ -450,6 +450,7 @@ class LinkServer:
         s = raw
         try:
             raw.settimeout(HANDSHAKE_SECONDS)
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)     # 不然標頭和內容分兩次送會卡 40 毫秒
             s = self.ctx.wrap_socket(raw, server_side=True, do_handshake_on_connect=False)
             with self.lock:
                 self.conns[key][0] = s
@@ -726,6 +727,24 @@ class LinkServer:
                         "error": str(st.get("error") or "")[:300]})
         return {"jobs": out}
 
+    # ---- P7-2a 驗證用（不合併）：只有設了環境變數 VH_SPIKE_DIR 才有，只給那個資料夾第一層的 .mp4 ----
+    def spike(self, path):
+        folder = os.environ.get("VH_SPIKE_DIR")
+        if not folder or not os.path.isdir(folder):
+            raise LinkError(404, "NOT_FOUND")
+        files = sorted(f for f in os.listdir(folder) if f.lower().endswith(".mp4") and os.path.isfile(os.path.join(folder, f)))[:50]
+        if path == "/v1/spike/videos":
+            return {"videos": [{"n": i, "name": f, "size": os.path.getsize(os.path.join(folder, f))} for i, f in enumerate(files)]}
+        m = re.fullmatch(r"/v1/spike/media/([0-9]{1,2})/([0-9]{1,14})/([0-9]{1,7})", path)
+        if not m:
+            raise LinkError(404, "NOT_FOUND")
+        n, at, size = (int(x) for x in m.groups())
+        if n >= len(files) or not 0 < size <= 1 << 20:
+            raise LinkError(400, "BAD_FIELDS")
+        with open(os.path.join(folder, files[n]), "rb") as f:
+            f.seek(at)
+            return f.read(size)
+
     PAIR = {"/v1/pair/start": ("pair", "_pair_start"), "/v1/pair/reveal": ("pair", "_pair_reveal"), "/v1/pair/wait": ("wait", "_pair_wait")}
 
     def handle(self, ip, key, method, path, headers, body):
@@ -734,7 +753,7 @@ class LinkServer:
             wait = self.limiter.check(ip, kind)
             if wait:
                 raise LinkError(429, "RATE_LIMITED", wait=wait)
-        limit("any")
+        limit("media" if path.startswith("/v1/spike/media/") else "any")
         if method == "POST":
             if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 raise LinkError(400, "BAD_FIELDS")
@@ -755,6 +774,8 @@ class LinkServer:
         with self.lock:
             if key in self.conns:
                 self.conns[key][3] = pid
+        if not route and method == "GET" and path.startswith("/v1/spike/"):
+            return self.spike(path)
         if not route:
             raise LinkError(404, "NOT_FOUND")
         if (method, path) == ("POST", "/v1/jobs"):
@@ -812,7 +833,7 @@ class _Handler(BaseHTTPRequestHandler):
             log.exception("手機連動：內部錯誤")
             status, out = 500, {"error": "INTERNAL"}
             self.close_connection = True
-        raw = json.dumps(out, ensure_ascii=False).encode("utf-8")
+        raw = out if isinstance(out, bytes) else json.dumps(out, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))

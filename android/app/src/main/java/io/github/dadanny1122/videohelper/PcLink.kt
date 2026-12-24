@@ -80,7 +80,7 @@ class PcHttp(private val connectMs: Int = 4000, private val readMs: Int = 10_000
     companion object { const val MAX_REPLY = 256 * 1024 }
 
     /** pin＝null 只用在配對的第一步：記下看到的指紋，之後都要一樣 */
-    private class Pin(val want: String?) : X509TrustManager {
+    internal class Pin(val want: String?) : X509TrustManager {
         var seen = ""
         override fun checkServerTrusted(chain: Array<X509Certificate>, type: String) {
             seen = PcProto.sha(chain[0].publicKey.encoded)

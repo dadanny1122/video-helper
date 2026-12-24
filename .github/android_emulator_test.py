@@ -1009,7 +1009,8 @@ def pc_case():
     L = MODE['label']
     py = os.environ.get('VH_PC_PYTHON') or sys.executable
     pc = subprocess.Popen([py, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'link_test.py'), '--serve', tempfile.mkdtemp()],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8', env=dict(os.environ, PYTHONIOENCODING='utf-8'))
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8', env=dict(os.environ, PYTHONIOENCODING='utf-8',
+                              VH_SPIKE_DIR=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'p72a')))
 
     def ask(cmd, **k):
         pc.stdin.write(json.dumps(dict(k, cmd=cmd), ensure_ascii=False) + '\n')
@@ -1080,6 +1081,19 @@ def pc_case():
         got = wait(lambda: (lambda g: g if len(g) > n else None)(ask('info')['got']), 30) or [[None] * 4]
         ok(L + 'P5 確認畫面按「送到電腦」：片名、畫質、影片位址都對', bool(asked) and got[-1][1:] == ['https://www.xvideos.com/video.abc123/x', 720, {
             'url': 'https://cdn77-vid.xvideos-cdn.com/a/v.mp4', 'referer': 'https://www.xvideos.com/video.abc123/x', 'title': '測試片'}], json.dumps(got[-1], ensure_ascii=False))
+        # P7-2a（不合併）：真的用 MediaPlayer 播電腦裡的影片、拖 20 次
+        def spike(kind, sec):
+            return wait(lambda: next((m for m in reversed(metrics()) if m.get('kind') == 'spike-' + kind), None), sec) or {}
+        opened = screen() and tap_text('🧪 播放測試', 40) and see('small.mp4', sec=40)
+        m = re.search(r'text="(small\.mp4[^"]*)"', opened or '')
+        ready = m and tap_text(m.group(1), 20) and spike('prepared', 60)
+        frame = spike('first-frame', 30)
+        ok(L + 'W1 播電腦裡的影片：打得開、看得到畫面', bool(ready) and ready.get('w') == 640 and bool(frame), json.dumps([ready, frame], ensure_ascii=False))
+        done = tap_text('自動拖 20 次', 30) and spike('seeks', 240)
+        ok(L + 'W2 自動拖 20 次都接得上', bool(done) and done.get('ok') == 20, json.dumps(done, ensure_ascii=False))
+        tap_text('關閉', 30)
+        shut = wait(lambda: next((m for m in metrics() if m.get('kind') == 'spike-play' and m.get('why') == 'closed'), None), 30) or {}
+        ok(L + 'W3 關掉播放：有紀錄、App 沒當', shut.get('why') == 'closed' and bool(see('家裡的電腦', sec=20)), json.dumps(shut, ensure_ascii=False))
         ask('stop')
         opened = screen()
         off = see('連不到電腦', sec=40)
