@@ -228,7 +228,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
             button("把這一頁送到電腦") { PcHome.send(a, url, null, null, null) { if (open()) refresh() } }
             text("在影片頁按 ⬇ 選畫質，再按「送到電腦」會更準（有些網站不讓電腦自己讀網頁）。", 13f)
         } else text("在影片頁按 ⬇ 選畫質，再按「送到電腦」。", 13f)
-        button("🧪 播放測試") { PcSpike(a).pick() }
+        button("播放測試") { PcSpike(a).pick() }
         text("送過去的影片", 17f)
         jobs = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; box.addView(this) }
         button("取消配對") {

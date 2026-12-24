@@ -1084,16 +1084,16 @@ def pc_case():
         # P7-2a（不合併）：真的用 MediaPlayer 播電腦裡的影片、拖 20 次
         def spike(kind, sec):
             return wait(lambda: next((m for m in reversed(metrics()) if m.get('kind') == 'spike-' + kind), None), sec) or {}
-        opened = screen() and tap_text('🧪 播放測試', 40) and see('small.mp4', sec=40)
+        opened = screen() and tap_text('播放測試', 40) and see('small.mp4', sec=40)
         m = re.search(r'text="(small\.mp4[^"]*)"', opened or '')
         ready = m and tap_text(m.group(1), 20) and spike('prepared', 60)
         frame = spike('first-frame', 30)
-        ok(L + 'W1 播電腦裡的影片：打得開、看得到畫面', bool(ready) and ready.get('w') == 640 and bool(frame), json.dumps([ready, frame], ensure_ascii=False))
+        ok(L + 'V1 播電腦裡的影片：打得開、看得到畫面', bool(ready) and ready.get('w') == 640 and bool(frame), json.dumps([ready, frame, [x for x in metrics() if x.get('kind', '').startswith('spike-')][:5], texts()], ensure_ascii=False))
         done = tap_text('自動拖 20 次', 30) and spike('seeks', 240)
-        ok(L + 'W2 自動拖 20 次都接得上', bool(done) and done.get('ok') == 20, json.dumps(done, ensure_ascii=False))
+        ok(L + 'V2 自動拖 20 次都接得上', bool(done) and done.get('ok') == 20, json.dumps(done, ensure_ascii=False))
         tap_text('關閉', 30)
         shut = wait(lambda: next((m for m in metrics() if m.get('kind') == 'spike-play' and m.get('why') == 'closed'), None), 30) or {}
-        ok(L + 'W3 關掉播放：有紀錄、App 沒當', shut.get('why') == 'closed' and bool(see('家裡的電腦', sec=20)), json.dumps(shut, ensure_ascii=False))
+        ok(L + 'V3 關掉播放：有紀錄、App 沒當', shut.get('why') == 'closed' and bool(see('家裡的電腦', sec=20)), json.dumps(shut, ensure_ascii=False))
         ask('stop')
         opened = screen()
         off = see('連不到電腦', sec=40)
