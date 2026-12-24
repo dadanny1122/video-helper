@@ -2,12 +2,18 @@
 # （yt-dlp 由 ytdlp-update.yml 每天檢查、準備好一鍵合併，這裡就不重複開）
 version: 2
 updates:
+  # cooldown：新版放 7 天再開 PR。被下毒的版本通常幾天內就會被發現下架；修漏洞的更新不受影響，照樣馬上開
   - package-ecosystem: pip
-    directory: /
+    directories:
+      - /
+      - /.github/ci        # CI 工具（掃描、截圖、畫圖），也是版本＋指紋鎖住
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "yt-dlp"
+      - dependency-name: "playwright"      # 節點測試固定 1.48.0；截圖用的偶爾手動更新就好
     groups:
       python:
         patterns: ["*"]
@@ -17,6 +23,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]

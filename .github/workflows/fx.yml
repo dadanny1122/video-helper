@@ -26,8 +26,9 @@ on:
         type: boolean
         default: false
 
+# P6-1：畫圖的工作會執行第三方套件（matplotlib），所以只能讀；要寫回 bot-data 的另外一個工作做
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fx
@@ -36,15 +37,22 @@ concurrency:
 jobs:
   fx:
     runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.st.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: main
-      - name: Install chart library
-        run: pip install -q matplotlib
+          persist-credentials: false
+      - name: Install chart library (pinned + hash-checked)
+        run: |
+          python3 -m venv /tmp/fx
+          /tmp/fx/bin/pip install -q --require-hashes -r .github/ci/fx.txt
       - name: Load state (bot-data branch)
-        run: bash .github/bot_data.sh load .github/fx_state.json docs/fx/rates.json
+        run: |
+          bash .github/bot_data.sh load .github/fx_state.json docs/fx/rates.json
+          mkdir -p /tmp/before && cp .github/fx_state.json docs/fx/rates.json /tmp/before/ 2>/dev/null || true
       - name: Update the rate table
+        id: feed
         env:
           DISCORD_FX_WEBHOOK: ${{ secrets.DISCORD_FX_WEBHOOK }}
           DISCORD_FX_ANALYSIS_WEBHOOK: ${{ secrets.DISCORD_FX_ANALYSIS_WEBHOOK }}
@@ -55,13 +63,50 @@ jobs:
           PROBE: ${{ inputs.probe }}
           SUMMARY: ${{ inputs.summary }}
           PYTHONIOENCODING: utf-8
-        run: python3 .github/fx_feed.py .github/fx_state.json
-      - name: Remember the rates
-        if: ${{ inputs.preview != true }}
-        run: |
-          bash .github/bot_data.sh save "記住最新匯率" .github/fx_state.json
-      # 換匯計算機網頁的牌價：預覽模式也存（只更新網站，不發 Discord）
-      - name: Save calculator rates
+        run: /tmp/fx/bin/python .github/fx_feed.py .github/fx_state.json
+      # 狀態：成功、而且不是預覽才存。換匯計算機網頁的牌價：預覽、失敗也存（只更新網站，不發 Discord）
+      - name: What needs saving?
+        id: st
         if: always()
+        env:
+          FEED: ${{ steps.feed.outcome }}
+          PREVIEW: ${{ inputs.preview }}
         run: |
-          bash .github/bot_data.sh save "更新換匯計算機的牌價" docs/fx/rates.json
+          mkdir -p state
+          if [ "$FEED" = success ] && [ "$PREVIEW" != true ] && [ -f .github/fx_state.json ] && ! cmp -s .github/fx_state.json /tmp/before/fx_state.json; then cp .github/fx_state.json state/; fi
+          if [ -f docs/fx/rates.json ] && ! cmp -s docs/fx/rates.json /tmp/before/rates.json; then cp docs/fx/rates.json state/; fi
+          if [ -n "$(ls state)" ]; then ls -l state; echo "changed=1" >> "$GITHUB_OUTPUT"; else echo "沒有要存的"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always() && steps.st.outputs.changed == '1'
+        with:
+          name: fx-state
+          path: state/
+          retention-days: 1
+
+  save:
+    needs: fx
+    if: ${{ !cancelled() && needs.fx.outputs.changed == '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write          # 只寫 bot-data 分支（main 有規則擋住）
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: true      # bot_data.sh 要推 bot-data
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: fx-state
+          path: state
+      - name: Remember the rates
+        run: |
+          set -e
+          for f in state/*.json; do python3 -c "import json,sys;json.load(open(sys.argv[1], encoding='utf-8'))" "$f"; done
+          if [ -f state/fx_state.json ]; then
+            cp state/fx_state.json .github/fx_state.json
+            bash .github/bot_data.sh save "記住最新匯率" .github/fx_state.json
+          fi
+          if [ -f state/rates.json ]; then
+            mkdir -p docs/fx && cp state/rates.json docs/fx/rates.json
+            bash .github/bot_data.sh save "更新換匯計算機的牌價" docs/fx/rates.json
+          fi

@@ -21,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: true      # 這個工作要推分支或 tag
           ref: main
       - name: Self-test
         run: python3 -I .github/ytdlp_update.py selftest
@@ -30,8 +31,10 @@ jobs:
       - name: Already prepared?
         id: br
         if: steps.chk.outputs.newer == '1'
+        env:
+          NEW: ${{ steps.chk.outputs.latest }}
         run: |
-          b="bot/ytdlp-${{ steps.chk.outputs.latest }}"
+          b="bot/ytdlp-$NEW"
           echo "branch=$b" >> "$GITHUB_OUTPUT"
           if git ls-remote --exit-code origin "refs/heads/$b" >/dev/null; then
             echo "exists=1" >> "$GITHUB_OUTPUT"; echo "::notice title=yt-dlp::$b 已經準備好了，等你合併"
@@ -39,37 +42,44 @@ jobs:
       - name: Prepare update branch
         id: prep
         if: steps.chk.outputs.newer == '1' && steps.br.outputs.exists != '1'
+        env:
+          NEW: ${{ steps.chk.outputs.latest }}
+          b: ${{ steps.br.outputs.branch }}
         run: |
           python3 -I .github/ytdlp_update.py apply
-          b="${{ steps.br.outputs.branch }}"
           git checkout -q -b "$b"
           git -c user.name="github-actions[bot]" -c user.email="41898+github-actions[bot]@users.noreply.github.com" \
-            commit -q -am "下載核心 yt-dlp 更新到 ${{ steps.chk.outputs.latest }}（網站改版的修正會跟著進來）"
+            commit -q -am "下載核心 yt-dlp 更新到 $NEW（網站改版的修正會跟著進來）"
           git push -q origin "HEAD:refs/heads/$b"
       - name: Open PR (or give a link)
         id: pr
         if: steps.prep.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.chk.outputs.current }}
+          NEW: ${{ steps.chk.outputs.latest }}
+          b: ${{ steps.br.outputs.branch }}
         run: |
-          b="${{ steps.br.outputs.branch }}"
-          body="yt-dlp ${{ steps.chk.outputs.current }} → ${{ steps.chk.outputs.latest }}（指紋已用 pip --require-hashes 核對）。合併後 build.yml 會跑全部測試，過了才發布新 EXE。"
-          if url=$(gh api repos/${{ github.repository }}/pulls -f title="下載核心 yt-dlp 更新到 ${{ steps.chk.outputs.latest }}" \
+          body="yt-dlp $OLD → $NEW（指紋已用 pip --require-hashes 核對）。合併後 build.yml 會跑全部測試，過了才發布新 EXE。"
+          if url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="下載核心 yt-dlp 更新到 $NEW" \
                 -f head="$b" -f base=main -f body="$body" -q .html_url 2>err.txt); then
             echo "url=$url" >> "$GITHUB_OUTPUT"
           else
             echo "::warning title=開不了 PR::$(head -c 200 err.txt)（改給建立 PR 的連結）"
-            echo "url=https://github.com/${{ github.repository }}/compare/main...$b?expand=1" >> "$GITHUB_OUTPUT"
+            echo "url=https://github.com/$GITHUB_REPOSITORY/compare/main...$b?expand=1" >> "$GITHUB_OUTPUT"
           fi
       - name: Tell Discord
         if: steps.pr.outcome == 'success'
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          OLD: ${{ steps.chk.outputs.current }}
+          NEW: ${{ steps.chk.outputs.latest }}
+          URL: ${{ steps.pr.outputs.url }}
         run: |
           {
-            echo "yt-dlp ${{ steps.chk.outputs.current }} → **${{ steps.chk.outputs.latest }}**"
+            echo "yt-dlp $OLD → **$NEW**"
             echo
             echo "網站改版後 yt-dlp 社群修好的下載問題，會跟著進到下一版電腦版。"
             echo "**按標題連結 →「Merge pull request」**（找不到就先按「Create pull request」）；合併後自動測試、過了才發布。"
           } > notes.md
-          python3 .github/discord_notify.py "⬇ yt-dlp 有新版，按一下就能更新電腦版" notes.md "${{ steps.pr.outputs.url }}"
+          python3 .github/discord_notify.py "⬇ yt-dlp 有新版，按一下就能更新電腦版" notes.md "$URL"

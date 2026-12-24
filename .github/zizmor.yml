@@ -1,0 +1,13 @@
+# zizmor（檢查 workflow 危險寫法）的例外。每一條都要寫原因；不要為了讓它變綠就加
+rules:
+  dangerous-triggers:
+    ignore:
+      # workflow_run 只聽自己 main 上的四個排程；不下載、不執行別人的程式，權限是唯讀（P6-1）
+      - dash.yml
+  superfluous-actions:
+    ignore:
+      # Android 發布還用這個 action（版本用 commit SHA 鎖住）；之後做「發布後鎖定」時換成 gh 指令
+      - android-release.yml
+  self-repository:
+    # 只是寫法建議（./ 改成 $/），不是漏洞
+    disable: true

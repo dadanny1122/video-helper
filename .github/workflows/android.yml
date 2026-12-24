@@ -5,7 +5,7 @@ name: Android PoC
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_release.py', '.github/android_update.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
+    paths: ['android/**', 'video-helper.user.js', '.github/workflows/android.yml', '.github/android_release_check.py', '.github/android_release.py', '.github/android_update.py', '.github/android_desktop_driver.py', '.github/android_ext_test.py', '.github/android_bundle_test.js', '.github/android_ext_desktop.py', '.github/android_native_stub.py', '.github/android_attack_test.js', '.github/android_emulator_test.py', '.github/emulator_streak.py', '.github/android_deps_check.py', '.github/package-lock.json', 'nexus/net/guard_cases.json', 'nexus/net/sites.json']
   # P2 收尾：PR 一律觸發（emulator 要設成 required check，沒觸發的 PR 會一直等不到）；
   # 有沒有改到 Android 相關檔案由下面的 changes job 判斷，沒改到就跳過（跳過的 required check 算通過）
   pull_request:
@@ -28,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
       - id: f
         env:
@@ -36,7 +37,7 @@ jobs:
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "android=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
-          if echo "$changed" | grep -qE '^(android/|video-helper\.user\.js$|\.github/workflows/android\.yml$|\.github/android_|\.github/emulator_streak\.py$|nexus/net/(guard_cases|sites)\.json$)'; then a=true; else a=false; fi
+          if echo "$changed" | grep -qE '^(android/|video-helper\.user\.js$|\.github/workflows/android\.yml$|\.github/android_|\.github/emulator_streak\.py$|\.github/package-lock\.json$|nexus/net/(guard_cases|sites)\.json$)'; then a=true; else a=false; fi
           echo "android=$a" >> "$GITHUB_OUTPUT"
           echo "::notice title=Android CI::這個 PR 有改到 Android 相關檔案：$a（false＝build、ext-tests、emulator 跳過）"
 
@@ -49,6 +50,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: '22'
@@ -69,8 +72,8 @@ jobs:
         run: python3 -I android/tools/bundle_ext.py build --mux /tmp/mux.min.js
       - name: Bundle test (Chromium)
         run: |
-          npm install --no-save playwright@1.48.2
-          npx playwright install --with-deps chromium
+          npm ci --prefix .github --ignore-scripts --no-audit --no-fund
+          node .github/node_modules/playwright/cli.js install --with-deps chromium
           node .github/android_bundle_test.js android/app/src/gecko/assets/videohelper
       # P2-6：攻擊測試（惡意網頁、別的擴充、別的分頁、重送、連發、轉址、內網 IP）
       - name: Attack tests
@@ -93,6 +96,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         with:
           distribution: temurin
@@ -141,7 +146,10 @@ jobs:
       # AGP 9 預設只幫 debug 建單元測試工作（testBuildType＝debug），所以跑 testGeckoDebugUnitTest
       - name: Unit tests (JUnit)
         working-directory: android
-        run: gradle --no-daemon testGeckoDebugUnitTest -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+        env:
+          GV_ARTIFACT: ${{ steps.gv.outputs.artifact }}
+          GV_VERSION: ${{ steps.gv.outputs.version }}
+        run: gradle --no-daemon testGeckoDebugUnitTest "-PgeckoviewArtifact=$GV_ARTIFACT" "-PgeckoviewVersion=$GV_VERSION"
       - name: Unit test counts (fail if none ran)
         if: always()
         run: |
@@ -159,7 +167,10 @@ jobs:
         run: python3 -I .github/android_deps_check.py
       - name: Build release APK
         working-directory: android
-        run: gradle --no-daemon assembleGeckoRelease -PgeckoviewArtifact=${{ steps.gv.outputs.artifact }} -PgeckoviewVersion=${{ steps.gv.outputs.version }}
+        env:
+          GV_ARTIFACT: ${{ steps.gv.outputs.artifact }}
+          GV_VERSION: ${{ steps.gv.outputs.version }}
+        run: gradle --no-daemon assembleGeckoRelease "-PgeckoviewArtifact=$GV_ARTIFACT" "-PgeckoviewVersion=$GV_VERSION"
 
       # P5-1：正式版不能有測試擴充、測試入口、遠端除錯
       - name: Release has no debug entry points
@@ -214,9 +225,11 @@ jobs:
 
       # 把 GeckoView 擴充相關 API 的真實簽名印出來（程式照這個寫，不靠猜；也記在評估報告）
       - name: Inspect GeckoView API
+        env:
+          GV_ARTIFACT: ${{ steps.gv.outputs.artifact }}
         run: |
           set -e
-          aar=$(find ~/.gradle/caches/modules-2 -name "${{ steps.gv.outputs.artifact }}-*.aar" | head -1)
+          aar=$(find ~/.gradle/caches/modules-2 -name "$GV_ARTIFACT-*.aar" | head -1)
           echo "AAR: $aar ($(du -h "$aar" | cut -f1))"
           mkdir -p gvx && unzip -q -o "$aar" classes.jar -d gvx
           {
@@ -254,6 +267,8 @@ jobs:
       UBO_SHA256: 5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
         with:
           distribution: temurin

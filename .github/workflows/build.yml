@@ -1,6 +1,13 @@
 name: Build Windows exe
 
 # 每次 video_helper_app.py 的 VERSION 改了並上傳，就自動打包並發布新版
+#
+# P6-1（docs/infra/07-打包流程加固.md）：每個工作只拿自己要的權限，中間用 artifact 交接、每一關重新核對指紋
+#   ffmpeg、audit、compat、build   會執行第三方程式 → 只能讀，沒有簽章身分
+#   sign                          只簽章，不執行打包出來的東西
+#   selfcheck                     執行 EXE 自我檢查 → 只能讀
+#   publish                       只有這裡能改發布頁；不裝套件、不執行 EXE
+# 不能在這裡用 actions/cache：快取大家共用，別的工作被入侵就能把東西塞進 EXE
 on:
   push:
     branches: [main]
@@ -23,11 +30,12 @@ on:
       - 'vh_feedback.py'
       - '.github/updater_test.py'
       - '.github/update_e2e.py'
-      - 'requirements.txt'
+      - '.github/ci/audit.txt'
+      - '.github/release_notes.py'
       - 'CHANGELOG.md'
   workflow_dispatch:
 
-# S0（2026-11-25 架構稽核）：預設唯讀，只有 build 那個 job 拿寫入（發布要用）
+# S0（2026-11-25 架構稽核）：預設唯讀；P6-1 起只有 sign（簽章）和 publish（發布頁）各拿一種寫入權限
 permissions:
   contents: read
 
@@ -38,27 +46,31 @@ concurrency:
 
 env:
   FFMPEG_TAG: n7.1
+  # tag 可以被改指到別的地方，所以認 commit；換版本時兩個一起改（git ls-remote https://github.com/FFmpeg/FFmpeg.git 'refs/tags/<tag>^{}'）
+  FFMPEG_COMMIT: b08d7969c550a804a59511c7b83f2dd8cc0499b8
 
 jobs:
-  # 1. 在 Linux 上編 Windows 版的迷你 ffmpeg（只會接檔、換包裝，約 2 MB）
-  #    編過一次就存起來；build.sh 或 FFmpeg 版本沒變就直接拿存好的
+  # 1. 在 Linux 上編 Windows 版的迷你 ffmpeg（只會接檔、換包裝，約 2 MB）。每次都從官方原始碼重編，不用快取
   ffmpeg:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - name: Reuse a previous build
-        id: cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
-          path: ffmpeg-win
-          key: ffmpeg-win-${{ env.FFMPEG_TAG }}-${{ hashFiles('.github/ffmpeg/build.sh') }}
-
+          persist-credentials: false
+      - name: FFmpeg source (pinned commit)
+        run: |
+          set -e
+          git init -q src
+          git -C src fetch -q --depth 1 https://github.com/FFmpeg/FFmpeg.git "$FFMPEG_COMMIT"
+          git -C src checkout -q --detach FETCH_HEAD
+          got=$(git -C src rev-parse HEAD)
+          [ "$got" = "$FFMPEG_COMMIT" ] || { echo "::error title=ffmpeg::原始碼不是指定的 commit：$got"; exit 1; }
+          echo "::notice title=ffmpeg::$FFMPEG_TAG，commit $got"
       - name: Build minimal ffmpeg for Windows
-        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q mingw-w64 nasm
-          git clone -q --depth 1 -b "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git src
           bash .github/ffmpeg/build.sh src "$PWD/ffmpeg-win" windows
 
       - name: Check it only needs DLLs every Windows has
@@ -67,47 +79,99 @@ jobs:
           x86_64-w64-mingw32-objdump -p ffmpeg-win/ffmpeg.exe | grep "DLL Name" | sort -u | tee dlls.txt
           ! grep -viE "KERNEL32|SHELL32|bcrypt|msvcrt|ADVAPI32|USER32|ole32" dlls.txt
           ls -la ffmpeg-win
+          sha256sum ffmpeg-win/*
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ffmpeg-win
           path: ffmpeg-win
 
-  # 2. 在 Windows 上測試、打包 EXE、發布
+  # 漏洞掃描和 SBOM：掃描工具自己也有幾十個相依套件，所以在另一台機器跑，碰不到打包環境。
+  # 工具的版本和指紋鎖在 .github/ci/audit.txt
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install scanners (pinned + hash-checked)
+        run: |
+          python3 -m venv /tmp/audit
+          /tmp/audit/bin/pip install -q --require-hashes -r .github/ci/audit.txt
+      # 已知漏洞（CVE）資料庫裡有我們用的版本就不發布
+      - name: Vulnerability scan (pip-audit)
+        run: |
+          # 例外（擁有者 2026-12-23 決定）：pillow CVE-2026-137940 還沒有修正版（預計 13.1.0，2027-01-02），
+          # 我們沒有用到出問題的 ImageMath。只放行這一個編號，2027-01-31 之後自動失效；其他漏洞照擋
+          IGNORE=()
+          if [[ "$(date -u +%F)" < "2027-02-01" ]]; then IGNORE=(--ignore-vuln CVE-2026-137940); fi
+          set +e
+          /tmp/audit/bin/pip-audit -r requirements.txt --require-hashes --disable-pip "${IGNORE[@]}" -f markdown > audit_raw.md 2> audit_err.txt
+          rc=$?
+          set -e
+          { echo "# 漏洞掃描（pip-audit）"; echo; echo "掃描時間：$(date -u +%Y-%m-%dT%H:%MZ)，套件清單：requirements.txt"; echo;
+            if [ -s audit_raw.md ]; then cat audit_raw.md; else echo "沒有其他已知漏洞（No other known vulnerabilities found）"; fi
+            if [ ${#IGNORE[@]} -gt 0 ]; then echo; echo "已知、暫時放行：pillow CVE-2026-137940（原因看 CHANGELOG.md 的 v1.54.1；2027-01-31 之後自動恢復擋下）"; fi; } > audit.md
+          cat audit.md audit_err.txt
+          if [ $rc -ne 0 ]; then echo "::error title=漏洞掃描::有套件有已知漏洞（或掃描失敗），先更新 requirements.txt"; exit 1; fi
+          if [ ${#IGNORE[@]} -gt 0 ]; then echo "::warning title=漏洞掃描::暫時放行 pillow CVE-2026-137940，沒有其他已知漏洞"; else echo "::notice title=漏洞掃描::沒有已知漏洞"; fi
+          # SBOM：這個版本用了哪些套件、哪個版本（CycloneDX 格式，附在發布裡）
+          /tmp/audit/bin/cyclonedx-py requirements requirements.txt -o sbom.cdx.json
+          echo "::notice title=SBOM::$(python3 -c "import json;print(len(json.load(open('sbom.cdx.json'))['components']))") 個套件"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: audit
+          path: |
+            audit.md
+            sbom.cdx.json
+
+  # 2. 在 Windows 上測試、打包 EXE（不發布）
   # S3：新電腦版×上一版腳本、上一版電腦版×新腳本、新 Master×上一版 Worker；沒過就不發布（測試照跑）
   compat:
     uses: ./.github/workflows/compat.yml
 
   build:
-    needs: [ffmpeg, compat]
-    if: ${{ !cancelled() && needs.ffmpeg.result == 'success' }}
+    needs: [ffmpeg, audit, compat]
+    if: ${{ !cancelled() && needs.ffmpeg.result == 'success' && needs.audit.result == 'success' }}
     runs-on: windows-latest
-    permissions:
-      contents: write
-      id-token: write          # 發布簽章（GitHub 用這個身分證明 EXE 是這個 repo 打包的）
-      attestations: write
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.ver.outputs.v }}
+      exists: ${{ steps.chk.outputs.exists }}      # 1＝這版發布過，0＝還沒
+      sums: ${{ steps.pack.outputs.sums }}         # 每個檔案的 SHA-256；不跟檔案放在一起，後面的工作才能核對
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - name: Read version
         id: ver
         shell: bash
         run: echo "v=$(python -c "import re;print(re.search(r'VERSION = .(.+?).$', open('video_helper_app.py',encoding='utf-8').read(), re.M).group(1))")" >> $GITHUB_OUTPUT
 
       # 這版已經發布過 → 測試和打包照樣跑（改了程式沒升版號也要測），只是不簽章、不發布
+      # 只有 404 才算「還沒發布」；網路錯誤、限流一律停下來，不能誤以為沒發布過而蓋掉舊的
       - name: Check if this version is already released
         id: chk
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.v }}
         run: |
-          if gh release view "v${{ steps.ver.outputs.v }}" >/dev/null 2>&1; then
-            echo "exists=1" >> $GITHUB_OUTPUT
-          fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/v$V")
+          case "$code" in
+            200) echo "exists=1" >> "$GITHUB_OUTPUT"; echo "::notice title=版本::v$V 已經發布過，這次只測試和打包" ;;
+            404) echo "exists=0" >> "$GITHUB_OUTPUT"; echo "::notice title=版本::v$V 還沒發布" ;;
+            *) echo "::error title=版本::查不到 v$V 有沒有發布過（HTTP $code），停下來"; exit 1 ;;
+          esac
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: ffmpeg-win
           path: ffmpeg_bin
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: audit
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
@@ -117,29 +181,6 @@ jobs:
       # 供應鏈安全：版本和指紋都寫死在 requirements.txt，被換掉就裝不起來
       - name: Install packages (pinned + hash-checked)
         run: pip install --require-hashes --no-deps -r requirements.txt
-
-      # 漏洞掃描：已知漏洞（CVE）資料庫裡有我們用的版本就不發布
-      - name: Vulnerability scan (pip-audit)
-        shell: bash
-        run: |
-          pip install -q pip-audit cyclonedx-bom
-                    # 例外（擁有者 2026-12-23 決定）：pillow CVE-2026-137940 還沒有修正版（預計 13.1.0，2027-01-02），
-          # 我們沒有用到出問題的 ImageMath。只放行這一個編號，2027-01-31 之後自動失效；其他漏洞照擋
-          IGNORE=""
-          if [[ "$(date -u +%F)" < "2027-02-01" ]]; then IGNORE="--ignore-vuln CVE-2026-137940"; fi
-          set +e
-          pip-audit -r requirements.txt --require-hashes --disable-pip $IGNORE -f markdown > audit_raw.md 2> audit_err.txt
-          rc=$?
-          set -e
-          { echo "# 漏洞掃描（pip-audit）"; echo; echo "掃描時間：$(date -u +%Y-%m-%dT%H:%MZ)，套件清單：requirements.txt"; echo;
-            if [ -s audit_raw.md ]; then cat audit_raw.md; else echo "沒有其他已知漏洞（No other known vulnerabilities found）"; fi
-            if [ -n "$IGNORE" ]; then echo; echo "已知、暫時放行：pillow CVE-2026-137940（原因看 CHANGELOG.md 的 v1.54.1；2027-01-31 之後自動恢復擋下）"; fi; } > audit.md
-          cat audit.md audit_err.txt
-          if [ $rc -ne 0 ]; then echo "::error title=漏洞掃描::有套件有已知漏洞（或掃描失敗），先更新 requirements.txt"; exit 1; fi
-          if [ -n "$IGNORE" ]; then echo "::warning title=漏洞掃描::暫時放行 pillow CVE-2026-137940，沒有其他已知漏洞"; else echo "::notice title=漏洞掃描::沒有已知漏洞"; fi
-          # SBOM：這個版本用了哪些套件、哪個版本（CycloneDX 格式，附在發布裡）
-          cyclonedx-py requirements requirements.txt -o sbom.cdx.json
-          echo "::notice title=SBOM::$(python -c "import json;print(len(json.load(open('sbom.cdx.json'))['components']))") 個套件"
 
       - name: Smoke test (window, tabs, history, bridge, mini ffmpeg on Windows)
         timeout-minutes: 5
@@ -255,99 +296,180 @@ jobs:
           python -I .github/components_lock.py make --exe dist/VideoHelper.exe --ffmpeg-dir ffmpeg_bin --sbom sbom.cdx.json -o components.lock.json
           python -I .github/components_lock.py verify components.lock.json --exe dist/VideoHelper.exe --ffmpeg-dir ffmpeg_bin --sbom sbom.cdx.json
 
+      # 每次都跑（這版發布過也跑），發布那天才不會第一次發現 CHANGELOG 寫錯
+      - name: Release notes from CHANGELOG.md
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+          V: ${{ steps.ver.outputs.v }}
+        run: |
+          python -I .github/release_notes.py --selftest
+          python -I .github/release_notes.py "$V" dist/VideoHelper.exe release_notes.md
+          cat release_notes.md
+
       - name: Compatibility gate (S3)
         if: steps.chk.outputs.exists != '1' && needs.compat.result != 'success'
+        shell: bash
+        env:
+          COMPAT: ${{ needs.compat.result }}
         run: |
-          echo "::error title=不發布::S3 相容性測試沒過（${{ needs.compat.result }}），看 compat 那個 job"
+          echo "::error title=不發布::S3 相容性測試沒過（$COMPAT），看 compat 那個 job"
           exit 1
 
-      # 發布簽章：GitHub 用 Sigstore 簽一張「這個 EXE 是 dadanny1122/video-helper 這次的程式碼在 GitHub Actions 打包的」證明
-      # 指紋和簽章不在同一個地方，攻擊者就算換了發布頁的 EXE，也偽造不了 GitHub 的簽章
+      - name: Collect the release files
+        id: pack
+        shell: bash
+        run: |
+          set -e
+          mkdir release
+          cp dist/VideoHelper.exe components.lock.json sbom.cdx.json audit.md release_notes.md release/
+          (cd release && sha256sum -- *) | tee sums.txt
+          { echo "sums<<VH_END"; cat sums.txt; echo "VH_END"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: release-files
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  # 3. 發布簽章：GitHub 用 Sigstore 簽一張「這個 EXE 是 dadanny1122/video-helper 這次的程式碼在 GitHub Actions 打包的」證明
+  # 指紋和簽章不在同一個地方，攻擊者就算換了發布頁的 EXE，也偽造不了 GitHub 的簽章
+  # 簽章身分是這個檔案（build.yml），電腦版一鍵更新會核對，所以不能搬到別的 workflow
+  sign:
+    needs: [build, compat]
+    if: needs.build.outputs.exists == '0' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write          # 簽章身分
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-files
+          path: release
+      - name: Files are exactly what the build job made
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          set -e
+          cd release
+          n=$(printf '%s\n' "$SUMS" | grep -c .); m=$(find . -mindepth 1 | wc -l)
+          if [ "$n" != 5 ] || [ "$m" != 5 ]; then echo "::error title=簽章::檔案數不對（清單 $n、實際 $m，應該都是 5）"; exit 1; fi
+          printf '%s\n' "$SUMS" | sha256sum -c --strict -
       - name: Sign build provenance
-        if: steps.chk.outputs.exists != '1'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
         with:
           subject-path: |
-            dist/VideoHelper.exe
-            components.lock.json
+            release/VideoHelper.exe
+            release/components.lock.json
       - name: Sign SBOM
-        if: steps.chk.outputs.exists != '1'
         uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b  # v2.4.0
         with:
-          subject-path: dist/VideoHelper.exe
-          sbom-path: sbom.cdx.json
+          subject-path: release/VideoHelper.exe
+          sbom-path: release/sbom.cdx.json
 
-      # v1.43.0：用剛打包、剛簽好的 EXE 跑一次「🔍 檢查這個 EXE」，GitHub 要查得到簽章紀錄（發布頁這時還沒有，所以只看簽章）
+  # 4. v1.43.0：用剛打包、剛簽好的 EXE 跑一次「🔍 檢查這個 EXE」，GitHub 要查得到簽章紀錄（發布頁這時還沒有，所以只看簽章）
+  selfcheck:
+    needs: [build, sign]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-files
+          path: release
       - name: Self-verify (attestation lookup)
-        if: steps.chk.outputs.exists != '1'
         shell: bash
         env:
           VH_GITHUB_TOKEN: ${{ github.token }}
+          SUMS: ${{ needs.build.outputs.sums }}
           PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
         run: |
+          (cd release && printf '%s\n' "$SUMS" | sha256sum -c --strict -)
           for i in 1 2 3 4 5 6; do
-            ./dist/VideoHelper.exe --verify-self verify.json && break
+            ./release/VideoHelper.exe --verify-self verify.json && break
             python -c "import json;r=json.load(open('verify.json',encoding='utf-8'));print(r.get('state'),r.get('attestations'),r.get('text'))"
             sleep 10
           done
           python -c "import json,sys;r=json.load(open('verify.json',encoding='utf-8'));print('::notice title=EXE 自我檢查::'+r['text']+' | 簽章紀錄 '+str(r.get('attestations')));sys.exit(0 if r.get('attestations') else 1)"
 
-      - name: Release notes from CHANGELOG.md
-        if: steps.chk.outputs.exists != '1'
-        shell: bash
-        env:
-          PYTHONIOENCODING: utf-8
-          PYTHONUTF8: "1"
-        run: |
-          python - <<'PY'
-          import re
-          v = "${{ steps.ver.outputs.v }}"
-          text = open("CHANGELOG.md", encoding="utf-8").read()
-          m = re.search(r"^## v" + re.escape(v) + r"\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
-          import hashlib
-          sha = hashlib.sha256(open("dist/VideoHelper.exe", "rb").read()).hexdigest()
-          body = ((m.group(1).strip() if m else "") + "\n\n下載 VideoHelper.exe 雙擊即可使用。"
-                  + "\n\n🔒 檔案指紋（SHA-256）：`" + sha + "`"
-                  + "\n確認沒被換掉（任選一種）：① `certutil -hashfile VideoHelper.exe SHA256` 結果一模一樣；"
-                  + "② 驗 GitHub 簽章（最可靠）：`gh attestation verify VideoHelper.exe -R dadanny1122/video-helper`"
-                  + "\n附件：`sbom.cdx.json`＝用了哪些套件和版本、`audit.md`＝漏洞掃描結果")
-          open("release_notes.md", "w", encoding="utf-8").write(body.strip())
-          PY
-          wc -c release_notes.md
-
-      - name: Publish release
-        if: steps.chk.outputs.exists != '1'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
+  # 5. 發布：唯一能改發布頁的工作。只用 GitHub 自己的 gh 指令，不裝套件、不用第三方 action、不執行 EXE
+  publish:
+    needs: [build, sign, selfcheck]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write          # 建 Release 和 tag
+      attestations: read       # 發布前再核對一次簽章
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.build.outputs.version }}
+      SUMS: ${{ needs.build.outputs.sums }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
-          tag_name: v${{ steps.ver.outputs.v }}
-          target_commitish: ${{ github.sha }}     # S0：tag 一定指向這次打包的 commit（機器人每幾分鐘就 commit 一次，不能用 main）
-          name: Video Helper v${{ steps.ver.outputs.v }}
-          body_path: release_notes.md
-          files: |
-            dist/VideoHelper.exe
-            components.lock.json
-            sbom.cdx.json
-            audit.md
-
-      - name: Check the tag points at the commit we built
-        if: steps.chk.outputs.exists != '1'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+          name: release-files
+          path: release
+      - name: Files are exactly what the build job made
         run: |
-          ref=$(gh api "repos/${{ github.repository }}/git/ref/tags/v${{ steps.ver.outputs.v }}" -q '.object.type + " " + .object.sha')
+          set -e
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error title=發布::版本格式不對：$V"; exit 1; }
+          cd release
+          printf '%s\n' "$SUMS" | sha256sum -c --strict -
+          for f in "VideoHelper.exe" "components.lock.json"; do
+            gh attestation verify "$f" -R "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml"
+          done
+      # gh 會先建草稿、把檔案都傳完才公開，中途失敗會刪掉草稿；同一版已經有 Release 就直接失敗，不會覆蓋
+      - name: Publish release
+        run: |
+          set -e
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/v$V")
+          [ "$code" = 404 ] || { echo "::error title=發布::v$V 已經發布過，或查不到（HTTP $code）"; exit 1; }
+          cd release
+          # S0：tag 一定指向這次打包的 commit（機器人每幾分鐘就 commit 一次，不能用 main）
+          gh release create "v$V" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Video Helper v$V" --notes-file release_notes.md --latest \
+            VideoHelper.exe components.lock.json sbom.cdx.json audit.md
+      - name: Check the tag and the published files
+        run: |
+          set -e
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$V" -q '.object.type + " " + .object.sha')
           sha=${ref#* }
-          if [ "${ref%% *}" = "tag" ]; then sha=$(gh api "repos/${{ github.repository }}/git/tags/$sha" -q .object.sha); fi
-          if [ "$sha" != "${{ github.sha }}" ]; then
-            echo "::error title=tag 指錯 commit::v${{ steps.ver.outputs.v }} 指向 $sha，但這次打包的是 ${{ github.sha }}"
+          if [ "${ref%% *}" = "tag" ]; then sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" -q .object.sha); fi
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error title=tag 指錯 commit::v$V 指向 $sha，但這次打包的是 $GITHUB_SHA"
             exit 1
           fi
-          echo "::notice title=tag::v${{ steps.ver.outputs.v }} → ${{ github.sha }}（就是這次打包的 commit）"
+          echo "::notice title=tag::v$V → $GITHUB_SHA（就是這次打包的 commit）"
+          mkdir back && gh release download "v$V" -R "$GITHUB_REPOSITORY" -D back
+          (cd back && printf '%s\n' "$SUMS" | grep -v 'release_notes.md$' | sha256sum -c --strict -)
+          for i in 1 2 3 4 5; do
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
+            [ "$latest" = "v$V" ] && break
+            sleep 5
+          done
+          [ "$latest" = "v$V" ] || { echo "::error title=發布::releases/latest 是 $latest，不是 v$V，電腦版一鍵更新會看不到這版"; exit 1; }
 
+  notify:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-files
+          path: release
       - name: Post the update to Discord
-        if: steps.chk.outputs.exists != '1'
-        shell: bash
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          V: ${{ needs.build.outputs.version }}
           PYTHONIOENCODING: utf-8
-        run: python .github/discord_notify.py "🖥 電腦版 v${{ steps.ver.outputs.v }} 更新了" release_notes.md "https://github.com/${{ github.repository }}/releases/tag/v${{ steps.ver.outputs.v }}"
+        run: python3 .github/discord_notify.py "🖥 電腦版 v$V 更新了" release/release_notes.md "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$V"

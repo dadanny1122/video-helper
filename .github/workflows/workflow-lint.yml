@@ -1,0 +1,39 @@
+name: Workflow security
+
+# P6-1（docs/infra/07-打包流程加固.md）：改了 .github 就檢查 workflow 有沒有危險寫法
+#   zizmor            通用檢查（注入、沒鎖版本、憑證外洩…），例外寫在 .github/zizmor.yml
+#   workflow_rules.py 這個專案自己的規則 R1～R6（有寫入權限的工作不能裝套件…）
+on:
+  pull_request:
+    paths: ['.github/**']
+  push:
+    branches: [main]
+    paths: ['.github/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install (pinned + hash-checked)
+        run: |
+          python3 -m venv /tmp/lint
+          /tmp/lint/bin/pip install -q --require-hashes -r .github/ci/lint.txt
+      - name: Project rules (R1-R6)
+        run: |
+          /tmp/lint/bin/python .github/workflow_rules.py --selftest
+          /tmp/lint/bin/python .github/workflow_rules.py
+      - name: Helper self-tests
+        run: |
+          python3 -I .github/ci/pick.py --selftest
+          python3 -I .github/ci/pick.py yt-dlp truststore cryptography cffi pycparser > /dev/null
+          python3 -I .github/release_notes.py --selftest
+      - name: zizmor
+        run: /tmp/lint/bin/zizmor --offline --no-progress .github

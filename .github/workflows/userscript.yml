@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: true      # 這個工作要推分支或 tag
           ref: ${{ github.sha }}
           fetch-depth: 0       # 要看歷史和所有 tag
 
@@ -61,9 +62,11 @@ jobs:
           subject-path: video-helper.user.js
 
       - name: Verify every version tag (and download old versions from raw)
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
         run: |
           git fetch -q --tags --force origin
-          python3 -I .github/userscript_tag.py verify "${{ steps.plan.outputs.tag }}" --download
+          python3 -I .github/userscript_tag.py verify "$TAG" --download
           python3 -I .github/userscript_tag.py verify-all --download
 
   notify:
@@ -72,6 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Did the version change?
@@ -101,4 +105,5 @@ jobs:
         if: steps.ver.outputs.changed == '1'
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: python3 .github/discord_notify.py "🧩 腳本 v${{ steps.ver.outputs.v }} 更新了" notes.md "https://greasyfork.org/zh-TW/scripts/601901-video-helper"
+          V: ${{ steps.ver.outputs.v }}
+        run: python3 .github/discord_notify.py "🧩 腳本 v$V 更新了" notes.md "https://greasyfork.org/zh-TW/scripts/601901-video-helper"

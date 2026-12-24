@@ -1,0 +1,4 @@
+# 電腦版發布前的漏洞掃描和 SBOM（build.yml 的 audit）
+# 改了之後，在 .github/ci 裡用 Python 3.12 跑：pip-compile --generate-hashes --allow-unsafe --strip-extras -o audit.txt audit.in（其他檔案同理）
+pip-audit
+cyclonedx-bom

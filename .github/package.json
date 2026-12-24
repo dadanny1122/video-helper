@@ -1,0 +1,8 @@
+{
+  "name": "video-helper-ci",
+  "private": true,
+  "description": "CI 測試用的 npm 套件。package-lock.json 有每個檔案的指紋，CI 一律用 npm ci --ignore-scripts",
+  "devDependencies": {
+    "playwright": "1.48.2"
+  }
+}

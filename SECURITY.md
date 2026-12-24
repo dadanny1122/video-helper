@@ -112,6 +112,10 @@
 | 做法 | 擋什麼 | 自己驗證 |
 |---|---|---|
 | 套件版本＋指紋寫死（`requirements.txt`，`pip install --require-hashes`） | 打包時裝到被換掉的套件 | 看 `requirements.txt` |
+| **打包、簽章、發布分開**（P6-1，2026-12-24） | 打包時用到的套件或工具被下毒，趁機改發布頁或拿到簽章身分：會執行第三方程式的工作只有唯讀權限；簽章和發布各在另一台機器，不裝套件、不執行打包出來的東西，而且每一關都重新核對檔案指紋 | 看 `build.yml`；細節在 `docs/infra/07-打包流程加固.md` |
+| **CI 工具也鎖版本和指紋**（P6-1） | 掃描、截圖、畫圖這些工具被換掉 | `.github/ci/*.txt`、`.github/package-lock.json` |
+| **打包用的 ffmpeg 認 commit、不用快取**（P6-1） | FFmpeg 的 tag 被改指到別的程式碼；別的工作把假檔案塞進共用快取 | `build.yml` 的 `FFMPEG_COMMIT` |
+| **workflow 自動檢查**（P6-1，zizmor＋自己的規則） | 以後改流程時不小心開了洞 | `.github/workflows/workflow-lint.yml`、`.github/workflow_rules.py` |
 | 每次發布先跑 `pip-audit` 掃已知漏洞（CVE），有就不發布。例外要擁有者同意、寫明編號和到期日，並寫進更新內容；目前只有 pillow CVE-2026-137940（沒用到出問題的 ImageMath、還沒有修正版，2027-01-31 之後自動失效） | 用到有已知漏洞的版本 | 發布頁附的 `audit.md` |
 | SBOM（`sbom.cdx.json`，CycloneDX 格式） | 不知道用了什麼 | 發布頁附件；v1.46.0 起也列出非 Python 元件（打包的 ffmpeg、執行時下載的 whisper.cpp 和模型、瀏覽器腳本和 mux.js） |
 | **元件清單 `components.lock.json`**（v1.46.0 起） | 不知道某一版 EXE 配的是哪一版腳本、Nexus 協定、資料檔 | 發布頁附件、跟 EXE 一起由 GitHub 簽章；CI 產生後立刻重算比對，對不上不發布；只放版本、大小、SHA-256、公開網址，產生時會掃描、出現金鑰或個人路徑就失敗（`.github/components_lock.py`） |
@@ -119,7 +123,7 @@
 | **發布 tag 對到打包的 commit**（S0，2026-11-25） | tag 指到後來的 commit，看不出 EXE 到底是哪份程式碼 | 發布用 `target_commitish: ${{ github.sha }}`，發布完核對 tag，對不上 workflow 失敗；Actions 一律用 commit SHA 鎖版本 |
 | **GitHub 發布簽章**（artifact attestation，Sigstore） | 有人換掉發布頁的 EXE 和指紋：簽章是 GitHub 用「這個 repo 的這次打包」身分簽的，不在發布頁上，偽造不了 | `gh attestation verify VideoHelper.exe -R dadanny1122/video-helper`，或看 https://github.com/dadanny1122/video-helper/attestations；v1.43.0 起電腦版「🔒 安全與統計」有「🔍 檢查這個 EXE」：算指紋 → 查 GitHub 的簽章紀錄 → 比對發布頁指紋（只送出指紋；是查紀錄，不是完整的密碼學驗證）。每次打包後 CI 也用真的 EXE 跑一次 |
 | **Android 版的簽章金鑰**（P5-2） | 有人拿到金鑰、發布假的更新 | 金鑰放在 GitHub 的 environment，只准 main 用，每次發布都要擁有者按核准才讀得到；編譯和簽章分開，執行第三方套件的工作碰不到金鑰；憑證指紋寫在 `android/gradle.properties` 和發布頁 |
-| Dependabot | 套件出新版或修漏洞時沒跟上 | 自動開 PR |
+| Dependabot | 套件出新版或修漏洞時沒跟上 | 自動開 PR；新版先放 7 天（修漏洞的更新不用等） |
 
 沒做的：Windows 程式碼簽章（Authenticode，讓 Windows 不跳「不明發行者」），要付費憑證。
 
