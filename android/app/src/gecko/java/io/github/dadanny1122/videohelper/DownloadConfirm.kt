@@ -20,7 +20,8 @@ object DownloadConfirm {
     @Volatile var busy = false
         private set
 
-    fun ask(a: Activity, title: String, lines: List<String>, onDone: (Boolean) -> Unit) {
+    /** other＝第三個按鈕（例如「送到電腦」）；按了它就不會呼叫 onDone */
+    fun ask(a: Activity, title: String, lines: List<String>, other: Pair<String, () -> Unit>? = null, onDone: (Boolean) -> Unit) {
         if (a.isFinishing || a.isDestroyed) { onDone(false); return }
         busy = true
         var done = false
@@ -30,15 +31,17 @@ object DownloadConfirm {
             .setMessage(lines.joinToString("\n"))
             .setPositiveButton("下載") { _, _ -> finish(true) }
             .setNegativeButton("取消") { _, _ -> finish(false) }
+            .apply { other?.let { (label, f) -> setNeutralButton(label) { _, _ -> if (!done) { done = true; busy = false; f() } } } }
             .setOnCancelListener { finish(false) }
             .setOnDismissListener { finish(false) }      // 被系統關掉（例如 Activity 結束）也算取消
             .create()
         d.setCanceledOnTouchOutside(false)
         d.setOnShowListener {
-            val ok = d.getButton(DialogInterface.BUTTON_POSITIVE)
-            ok.filterTouchesWhenObscured = true
-            ok.isEnabled = false
-            ok.postDelayed({ ok.isEnabled = true }, 800)
+            listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEUTRAL).mapNotNull { d.getButton(it) }.forEach { ok ->
+                ok.filterTouchesWhenObscured = true
+                ok.isEnabled = false
+                ok.postDelayed({ ok.isEnabled = true }, 800)
+            }
         }
         d.show()
     }

@@ -63,6 +63,26 @@ object NativeBridge {
         }.start()
     }
 
+    /** 原生確認畫面：下載到手機、取消，或（配對過電腦的話）交給電腦 */
+    fun askDownload(a: Activity, q: DownloadPolicy.Request, site: String, background: Boolean) = a.runOnUiThread {
+        val size = DownloadGate.sizeText(q.size).let { if (q.hls && q.size != null) "約 $it" else it }
+        val pc = PcHome.paired(a)?.let {
+            "送到電腦" to {
+                log.add(BuiltIns.VIDEO_HELPER.id, "download.confirm", true, "使用者按送到電腦", q.host)
+                decided(q.id, false)                          // 手機不下載：網頁上的面板顯示「已取消」，結果由 App 的提示說明
+                val (title, height) = PcProto.titleOf(q.name)
+                PcHome.send(a, q.pageUrl, q.url, height, title)
+            }
+        }
+        DownloadConfirm.ask(a, "要下載這部影片嗎？", listOf(
+            "網站：$site", "檔名：${q.name}", "大小：$size" + (if (q.hls) "（切片影片，下載完會合成 MP4）" else ""), "影片伺服器：${q.host}", "存到：下載/VideoHelper", "",
+            if (background) DownloadConfirm.BACKGROUND_NOTE else DownloadConfirm.KEEP_NOTE,
+        ), pc) { ok ->
+            log.add(BuiltIns.VIDEO_HELPER.id, "download.confirm", ok, if (ok) "使用者按下載" else "使用者取消", q.host)
+            if (ok) confirmed(a, q, site) else decided(q.id, false)
+        }
+    }
+
     fun progress(id: String, bytes: Long, total: Long) =
         VhPort.send(JSONObject().put("type", "download.progress").put("id", id).put("bytes", bytes).put("total", total))
 
@@ -124,16 +144,7 @@ object NativeBridge {
                 val site = sites?.siteOfPage(UrlGuard.hostOf(q.pageUrl))?.name ?: q.host
                 val background = Downloads.background(a, site, take = false, hls = q.hls)
                 if (q.hls && !background) return no(HLS_OLD, q.host)
-                val size = DownloadGate.sizeText(q.size).let { if (q.hls && q.size != null) "約 $it" else it }
-                a.runOnUiThread {
-                    DownloadConfirm.ask(a, "要下載這部影片嗎？", listOf(
-                        "網站：$site", "檔名：${q.name}", "大小：$size" + (if (q.hls) "（切片影片，下載完會合成 MP4）" else ""), "影片伺服器：${q.host}", "存到：下載/VideoHelper", "",
-                        if (background) DownloadConfirm.BACKGROUND_NOTE else DownloadConfirm.KEEP_NOTE,
-                    )) { ok ->
-                        log.add(BuiltIns.VIDEO_HELPER.id, "download.confirm", ok, if (ok) "使用者按下載" else "使用者取消", q.host)
-                        if (ok) confirmed(a, q, site) else decided(q.id, false)
-                    }
-                }
+                askDownload(a, q, site, background)
                 R(true, "等確認", JSONObject().put("ok", true).put("pending", true).put("id", q.id), q.host)
             }
             else -> no("沒有實作的動作")

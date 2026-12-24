@@ -249,7 +249,7 @@ class LinkServer:
             self._stop.set()
             self._close_listeners()
             if self.udp:
-                self.udp.close()
+                self._end(self.udp)
                 self.udp = None
             self.close_pairing()
             conns = list(self.conns.values())
@@ -278,7 +278,7 @@ class LinkServer:
 
     def _close_listeners(self):
         for s in self.listeners.values():
-            s.close()
+            self._end(s)
         self.listeners = {}
 
     def _watch(self, stop):
@@ -286,6 +286,10 @@ class LinkServer:
         n = 0
         while not stop.wait(5):
             n += 1
+            if self.udp is None:                              # 剛才被占用（例如關掉馬上再打開）→ 再試，不然手機一直找不到
+                with self.lock:
+                    if not stop.is_set():
+                        self._open_udp()
             now = time.monotonic()
             with self.lock:
                 late = [c[0] for c in self.conns.values() if c[2] < now]
@@ -301,7 +305,7 @@ class LinkServer:
                 if stop.is_set():
                     return
                 for a in set(self.listeners) - want:
-                    self.listeners.pop(a).close()
+                    self._end(self.listeners.pop(a))
                 for a in want - set(self.listeners):
                     try:
                         self.listeners[a] = self._listen(a, self.port)
@@ -361,14 +365,21 @@ class LinkServer:
         except OSError:
             pass
 
+    @classmethod
+    def _end(cls, s):
+        """關掉聽的 socket：先叫醒正在等的執行緒，埠才會馬上放開（不然最多要再等 1 秒，馬上重開就會換到別的埠）"""
+        cls._cut(s)
+        s.close()
+
     # ---- 找電腦（UDP）----
     def _open_udp(self):
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             u.bind(("0.0.0.0", self.find_port))              # 廣播只有這樣收得到；內容不對、不是家裡網路的一律不回
             u.settimeout(1)
         except OSError:
-            log.info("手機連動：自動尋找用的埠被占用，手機要自己輸入位址")
+            u.close()
+            log.debug("手機連動：自動尋找用的埠被占用，等一下再試")
             return
         self.udp = u
         self._spawn(self._find_loop, u, self._stop)

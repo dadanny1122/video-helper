@@ -75,6 +75,11 @@ object TestHooks {
             a.getSharedPreferences(BG, Context.MODE_PRIVATE).edit().putBoolean("fake", true).commit()
             Thread { testButton(a) }.start()
         }
+        // P7-1b：跳出真的確認畫面（假影片），CI 按「送到電腦」
+        if (a.intent?.getStringExtra("vh.test.pcask") != null) Thread {
+            Thread.sleep(2000)
+            NativeBridge.askDownload(a, DownloadPolicy.Request("d".repeat(32), 0, "https://www.xvideos.com/video.abc123/x", "https://cdn77-vid.xvideos-cdn.com/a/v.mp4", "測試片_720p.mp4", 9_000_000, "cdn77-vid.xvideos-cdn.com"), "XVideos", true)
+        }.start()
         a.intent?.getStringExtra("vh.test.save")?.let { mode -> Thread { testSave(a, mode) }.start() }
         a.intent?.getStringExtra("vh.test.net")?.let { mode ->
             val ca = a.intent?.getStringExtra("vh.test.netCa").orEmpty()
