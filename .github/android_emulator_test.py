@@ -1099,15 +1099,21 @@ def pc_case():
         began = tap_text('電腦裡的片', 30) and watch('start', 60)
         time.sleep(6)                                               # 播一下；控制列自己收起來
         hidden = '退 10 秒' not in ui()
-        adb('shell', 'input', 'keyevent', 'KEYCODE_SPACE')              # 暫停：控制列回來、畫面靜止
-        a = re.search(r'text="(\d+):(\d\d)／1:00"', see('播放', '／1:00', sec=30) or '')
+        # 暫停：控制列回來、畫面靜止。用觸控操作時，第一下空白鍵會被 Android 拿去「離開觸控模式」，App 收不到
+        # （2026-12-25 PR #100：影片一路播完），所以先用耳機的播放／暫停鍵，不行再按兩次空白鍵
+        a = used = None
+        for key in ('KEYCODE_MEDIA_PLAY_PAUSE', 'KEYCODE_SPACE', 'KEYCODE_SPACE'):
+            adb('shell', 'input', 'keyevent', key)
+            a, used = re.search(r'text="(0):(\d\d)／1:00"', see('播放', '／1:00', sec=10) or ''), key
+            if a:
+                break
         moved = a and tap_text('進 10 秒', 30) and wait(lambda: (lambda b: b if b and int(b.group(1)) * 60 + int(b.group(2)) >= int(a.group(2)) + 9 else None)(
             re.search(r'text="(\d+):(\d\d)／1:00"', ui())), 30)
         back = tap_text('關閉', 30) and see('電腦裡的片', '只能看', sec=30)
         end = watch('close', 20)
         ok(L + 'P10 真的播得出來、暫停、跳 10 秒、關掉回到清單', bool(began) and began.get('w') == 320 and began.get('sec') == 60 and hidden and bool(a) and int(a.group(2)) >= 2
            and bool(moved) and bool(back) and end.get('seeks') == 1 and end.get('why') == '',
-           json.dumps({'開始': began, '收起控制': hidden, '暫停在': a and a.group(0), '跳之後': moved and moved.group(0), '結束': end, '畫面': texts()}, ensure_ascii=False))
+           json.dumps({'開始': began, '收起控制': hidden, '暫停在': a and a.group(0), '按鍵': used, '跳之後': moved and moved.group(0), '結束': end, '畫面': texts()}, ensure_ascii=False))
         tap_text('電腦裡的片', 30)
         time.sleep(4)
         adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
