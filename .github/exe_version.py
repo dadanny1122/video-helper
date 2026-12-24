@@ -33,6 +33,8 @@ def check(v, exe):
 
 
 if __name__ == '__main__':
+    for st in (sys.stdout, sys.stderr):                # python -I 會忽略 PYTHONIOENCODING；Windows 預設 cp1252 印不出中文
+        st.reconfigure(encoding='utf-8')
     if sys.argv[1] == '--check':
         check(sys.argv[2], sys.argv[3])
     else:
