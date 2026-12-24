@@ -50,6 +50,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import ssl
 import struct
 import subprocess
@@ -490,7 +491,8 @@ def launch(extras, url=None, label=''):
     for k, v in extras.items():
         cmd += ['--es', k, v]
     if url:
-        cmd += ['-a', 'android.intent.action.VIEW', '-d', url]
+        # adb shell 會把參數交給手機上的 sh 再解讀一次：網址裡的 & 不加引號，後半段會被切掉（2026-12-24 PR #91：G1、G2 沒測到）
+        cmd += ['-a', 'android.intent.action.VIEW', '-d', shlex.quote(url)]
     adb(*cmd)
 
 
@@ -929,7 +931,7 @@ def p62_case():
         launch(off, url('G2', 'http://nohttps.example.org/vhsecret'))
         e = wait(lambda: got('load-error'), 60) or []
         leak = [u for u in PLAIN_URLS if 'vhsecret' in u]
-        ok(L + 'G2 網站沒有 https：擋下來並顯示說明頁，網址沒有外洩', bool(e) and not leak, j(error=e, leak=leak))
+        ok(L + 'G2 網站沒有 https：擋下來並顯示說明頁，網址沒有外洩', bool(e) and not leak and 'nohttps.example.org' in TLS['refused'], j(error=e, leak=leak, 試過連線='nohttps.example.org' in TLS['refused']))
 
     launch(off, url('G3'))
     first = seen('G3')
