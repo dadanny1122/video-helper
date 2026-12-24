@@ -1,5 +1,17 @@
 {
  "exact": {
+  "網站擋下載程式（410）": "The site blocks download programs (410)",
+  "請到影片網頁按「⬇ 下載」→「🖥 送到電腦版」，不要直接貼網址": "Open the video page and use \"⬇ Download\" → \"🖥 Send to Desktop\" instead of pasting the link",
+  "請到影片網頁按「🖥 送到電腦版」試試；還是不行可能是地區限制或要登入": "Try \"🖥 Send to Desktop\" on the video page; if that fails too, the video may be region-locked or need a login",
+  "影片位址過期，重新取得中…": "The video link expired — getting a new one…",
+  "🔁 影片位址過期，重新取得中…（已下載的部分會保留）": "🔁 The video link expired — getting a new one… (what was downloaded is kept)",
+  "重新取得位址": "Getting a new link",
+  "結束，下次接著下載": "Quit and resume next time",
+  "還在下載，確定要離開嗎？\n已下載的部分會保留，下次打開按「繼續」就從這裡接著下載。": "Still downloading — quit anyway?\nWhat was downloaded is kept; press Resume next time to continue from here.",
+  "還有影片在下載，要怎麼做？\n\n「是」：縮到右下角的系統匣，繼續下載（完成會通知你）\n「否」：結束程式，下次打開可以接著下載\n「取消」：回到視窗": "Videos are still downloading. What now?\n\nYes: keep downloading in the system tray (you'll be notified)\nNo: quit; you can resume next time\nCancel: go back to the window",
+  "「否」：結束程式，下次打開可以接著下載": "No: quit; you can resume next time",
+  "影片位址過期了：打開影片網頁，再按一次「🖥 送到電腦版」": "The video link expired: open the video page and press \"🖥 Send to Desktop\" again",
+  "✋ 影片位址過期了：打開影片網頁，再按一次「🖥 送到電腦版」": "✋ The video link expired: open the video page and press \"🖥 Send to Desktop\" again",
   "\n\n（目前有其他影片在下載，會排在後面）": "\n\n(Other videos are downloading; this one will wait its turn)",
   "\n兩種模式各有 10 個以上任務、在差不多的網路下比較，才看得出自動調整有沒有比較好。": "\nOnly with 10+ tasks in each mode on a similar network can you tell whether Auto is better.",
   "1 部": "1 video",
@@ -939,6 +951,16 @@
   "（用快取）": " (cached)"
  },
  "patterns": [
+  ["硬碟空間不足：至少要 {a}，只剩 {b}", "Not enough disk space: needs at least {a}, only {b} left"],
+  ["下載不完整（接起來是 {a}/{b}）", "Incomplete download (joined size {a}/{b})"],
+  ["🔗 接著下載：{a}（已經有 {b}%）", "🔗 Resuming: {a} ({b}% already there)"],
+  ["上次有 {a} 部還沒下載完，按「繼續」就接著下載", "{a} unfinished downloads from last time — press Resume to continue"],
+  ["還在下載，確定要離開嗎？\n已下載的部分會保留，下次打開按「繼續」就從這裡接著下載。\n排隊中的 {a} 部也會留著。", "Still downloading — quit anyway?\nWhat was downloaded is kept; press Resume next time to continue from here.\nThe {a} queued videos are kept too."],
+  ["還在下載，確定要離開嗎？\n已下載的部分會保留，下次打開按「繼續」就從這裡接著下載。{a}", "Still downloading — quit anyway?\nWhat was downloaded is kept; press Resume next time to continue from here.{a}"],
+  ["排隊中的 {a} 部也會留著。", "The {a} queued videos are kept too."],
+  ["\n排隊中的 {a} 部也會留著。", "\nThe {a} queued videos are kept too."],
+  ["影片位址過期了：打開影片網頁，再按一次「🖥 送到電腦版」，會從 {a}% 接著下載", "The video link expired: open the video page and press \"🖥 Send to Desktop\" again — it resumes from {a}%"],
+  ["✋ 影片位址過期了：打開影片網頁，再按一次「🖥 送到電腦版」，會從 {a}% 接著下載", "✋ The video link expired: open the video page and press \"🖥 Send to Desktop\" again — it resumes from {a}%"],
   [
    "{a}（{b}）",
    "{a} ({b})"

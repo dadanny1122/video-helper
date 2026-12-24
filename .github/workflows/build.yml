@@ -25,6 +25,8 @@ on:
       - '.github/discord_notify.py'
       - 'vh_updater.py'
       - 'vh_extras.py'
+      - 'vh_queue.py'
+      - '.github/resume_test.py'
       - '.github/extras_test.py'
       - '.github/extras_app_test.py'
       - 'vh_feedback.py'
@@ -217,6 +219,14 @@ jobs:
           path: webui-shots/
           if-no-files-found: ignore
 
+      # v1.55.0 下載不白費：假網站把斷線、位址過期、停電、同名、切片缺片、空間不足、強制關閉都演一次，內容要一個位元組都不差
+      - name: Interrupted download test (resume, expired links, crash)
+        timeout-minutes: 8
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+        run: python .github/resume_test.py
+
       # 網路流量測試：記錄電腦版所有對外連線，連到 SECURITY.md 清單以外的地方就失敗（擋發布）
       - name: Network allowlist test
         timeout-minutes: 15
@@ -255,7 +265,7 @@ jobs:
           --add-binary "ffmpeg_bin/ffmpeg.exe;ffmpeg" --add-binary "ffmpeg_bin/ffprobe.exe;ffmpeg"
           --add-data "nexus/net/sites.json;nexus/net"
           --add-data "webui;webui" --add-data "CHANGELOG.md;."
-          --hidden-import webui --hidden-import webui.i18n --hidden-import vh_updater --hidden-import vh_extras --hidden-import vh_feedback --hidden-import webview.platforms.winforms --hidden-import webview.platforms.edgechromium
+          --hidden-import webui --hidden-import webui.i18n --hidden-import vh_updater --hidden-import vh_extras --hidden-import vh_queue --hidden-import vh_feedback --hidden-import webview.platforms.winforms --hidden-import webview.platforms.edgechromium
           --exclude-module webview.platforms.gtk --exclude-module webview.platforms.qt --exclude-module webview.platforms.cocoa
           --exclude-module webview.platforms.android --exclude-module webview.platforms.cef --exclude-module webview.platforms.mshtml
           --exclude-module PIL._avif --exclude-module PIL.AvifImagePlugin

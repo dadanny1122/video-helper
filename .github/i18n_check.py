@@ -29,7 +29,7 @@ APP_FUNCS = re.compile(r"^(_?web_|on_web|_web|notify$|start_tray|update_tray|hid
                        r"clean_old_logs|clear_logs|reset_stats|unpair|stop_bridge|update_blocklist|test_ai|clear_ai_cache|reset_speed|"
                        r"smart_learn|due_retries|pump$|cancel$|has_subtitles|ai_classify|classify_domains|retry_wait|human_|describe_|"
                        r"site_of|bridge_status|_bridge|do_POST|do_GET|_reply|status_text|state_text|error_text|friendly|reason_text|"
-                       r"_later_start|on_later_added|on_notify_failed|_sched_hint|_classic_lock_prompt)")
+                       r"need_resend|_later_start|on_later_added|on_notify_failed|_sched_hint|_classic_lock_prompt)")
 APP_SKIP_CONST = {"TIPS", "HOME_CARDS", "NAV_ITEMS",             # 只有舊視窗用
                   "HALLU_PHRASES", "HALLU_EXACT"}                # AI 字幕要刪掉的雜訊字，不是畫面上的字
 NEXUS_ALL = ["nexus/tasks/scheduler.py", "nexus/tasks/states.py", "nexus/core/errors.py", "nexus/tasks/adapters.py",
