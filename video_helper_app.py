@@ -785,6 +785,7 @@ BRIDGE_API = 1        # 腳本和電腦版溝通的「語言版本」：改了�
 from nexus.net import sites as _sites  # noqa: E402, I001
 import vh_extras as VX  # noqa: E402, I001  v1.48.0 密碼鎖、稍後清單、定時、整理、通知手機
 import vh_queue as VQ  # noqa: E402, I001  v1.55.0 下載不白費：佇列存檔、檔名不撞、暫存檔
+import vh_watch as VW  # noqa: E402, I001  P7-2 手機看電腦裡的影片
 import vh_link as VL  # noqa: E402, I001  P7-1 手機連動：同一個 Wi-Fi 的手機把影片交給這台電腦
 BRIDGE_HOSTS = _sites.page_hosts()
 # 瀏覽器送來的「影片真正的位址」只接受這些網站自己的影片伺服器
@@ -3639,7 +3640,10 @@ class App:
                              on_node=self.node_enqueue,
                              on_later=self.later_add)
         self.link = VL.LinkServer(self.settings, os.path.join(data_dir(), "link"), VERSION,
-                                  on_job=self.phone_register, get_status=self.remote_status)
+                                  on_job=self.phone_register, get_status=self.remote_status,
+                                  shelf=VW.Shelf(os.path.join(data_dir(), "link"), self.phone_history,
+                                                 lambda: self.settings["download_dir"] or "", self.phone_thumb))
+        self._thumbs = None
         self.link_error = ""
         self.ai_fn = ai_classify
         self.blocklist = BlockList()
@@ -5190,6 +5194,21 @@ class App:
         self.refresh_phone_label()
         return not self.link_error
 
+    def phone_history(self):
+        """書架用（連線的執行緒呼叫，只讀）"""
+        return getattr(self.history, "version", 0), list(self.history.items), bool(self.settings["keep_history"])
+
+    def phone_thumb(self, path):
+        """縮圖（連線的執行緒呼叫）：跟新介面共用同一份，JPEG、None（還在做）、b""（做不出來）"""
+        import base64
+        if self._thumbs is None:
+            from webui.thumbs import ThumbMaker
+            self._thumbs = (self.web and self.web._thumbs) or ThumbMaker(os.path.join(data_dir(), "thumbs"))
+            if self.web:
+                self.web._thumbs = self._thumbs
+        r = self._thumbs.get(path)
+        return base64.b64decode(r.split(",", 1)[1]) if r else (None if r is None else b"")
+
     def phone_state(self):
         """一行狀態（新介面、原本的視窗、小視窗共用）"""
         n = len(self.settings["link_phones"] or {})
@@ -5216,7 +5235,7 @@ class App:
         f.pack(fill="both", expand=True)
         state = ttk.Label(f, wraplength=px(460), justify="left")
         state.pack(anchor="w")
-        ttk.Label(f, text="手機看到影片，按一下就讓這台電腦下載，手機上看得到進度。\n手機和電腦要連同一個 Wi-Fi；只能送支援網站的影片，看不到你的下載紀錄和檔案。",
+        ttk.Label(f, text="手機看到影片，按一下就讓這台電腦下載，手機上看得到進度。\n手機和電腦要連同一個 Wi-Fi；只能送支援網站的影片。你沒有在下面打勾的話，手機看不到你的下載紀錄和影片。",
                   foreground=C["muted"], wraplength=px(460), justify="left").pack(anchor="w", pady=(4, 10))
         body = ttk.Frame(f)
         body.pack(fill="x")
@@ -5274,6 +5293,25 @@ class App:
                 say(f"已取消「{name}」的配對")
                 draw(True)
 
+        def allow(pid, name, on):
+            """讓這支手機看影片：預設關閉，要在電腦上打開；有密碼鎖就要先輸入密碼"""
+            if on:
+                if VX.has_pin(self.settings["lock_pin"]):
+                    from tkinter import simpledialog
+                    pin = simpledialog.askstring("🔒 Video Helper", "請輸入密碼：", show="*", parent=w)
+                    r = self.web_unlock(pin.strip()) if pin else {"ok": False, "msg": "沒有打開"}
+                    if not r["ok"]:
+                        say(r["msg"], False)
+                        draw(True)
+                        return
+                if not messagebox.askyesno("讓手機看影片", f"「{name}」會看得到下載紀錄裡已經完成的影片（片名、網站、畫質、縮圖），也能直接播放。\n"
+                                           "看不到別的檔案，也不能刪除或改名。確定嗎？", parent=w):
+                    draw(True)
+                    return
+            self.link.set_watch(pid, on)
+            say(f"✅ 「{name}」可以看這台電腦的影片了" if on else f"「{name}」不能再看這台電腦的影片")
+            draw(True)
+
         def draw(force=False):
             now = (self.link.running, self.link.pairing(), tuple(sorted(self.link.phones())))
             if now == tuple(shown) and not force:
@@ -5311,6 +5349,10 @@ class App:
                 last = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["last"])) if m.get("last") else "—"
                 ttk.Label(row, text=f"• {m['name']}｜最後使用 {last}").pack(side="left")
                 ttk.Button(row, text="取消配對", command=lambda p=pid, n=m["name"]: drop(p, n)).pack(side="right")
+                seen = tk.BooleanVar(value=m.get("watch") is True)
+                c = ttk.Checkbutton(body, text="可以看這台電腦下載好的影片", variable=seen, command=lambda p=pid, n=m["name"], v=seen: allow(p, n, v.get()))
+                c.var = seen                                # 不留著的話會被回收，勾選就不見
+                c.pack(anchor="w", padx=(12, 0))
             if self.link.running:
                 ttk.Button(body, text="關閉手機連動", command=off).pack(anchor="w", pady=(14, 0))
             tk_translate(body)

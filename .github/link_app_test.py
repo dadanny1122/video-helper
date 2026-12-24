@@ -187,7 +187,56 @@ ok('"theme"' in open(back, encoding="utf-8").read() and "link_" not in open(back
 logp = os.path.join(HOME, "video_helper.log")
 txt = open(logp, encoding="utf-8").read()
 ok("手機送來：XVideos" in txt and "abc123" not in txt and code not in txt, "日誌沒有影片網址、沒有配對號碼")
+# ---- P7-2 手機看電腦裡的影片：電腦上打勾才行 ----
+from tkinter import simpledialog  # noqa: E402
+CHECK = "可以看這台電腦下載好的影片"
+
+
+def box_of():
+    return next(c for c in walk(app.phone_win) if isinstance(c, ttk.Checkbutton) and str(c.cget("text")) == CHECK)
+
+
+film = os.path.join(HOME, "片子.mp4")
+with open(film, "wb") as f:
+    f.write(b"\0\0\0\x20ftypisom" + os.urandom(5000))
+app.history.add(title="看得到的片", url=page, height=1080, status=a.DONE, file=film, size=5012, error="")
+app.history.add(title="失敗的片", url=page, height=1080, status=a.FAILED, file=film, size=0, error="x")
+asked = []
+a.messagebox.askyesno = lambda t, m, **k: asked.append(m) and False
+ok(not box_of().var.get() and bg(lambda: ph.call("GET", "/v1/videos/1"))[1]["error"] == "NOT_ALLOWED", "配對好的手機：預設不能看影片")
+box_of().invoke()
+drain(0.2)
+ok(asked and "Pixel 11 Pro" in asked[0] and not box_of().var.get() and bg(lambda: ph.call("GET", "/v1/videos/1"))[1]["error"] == "NOT_ALLOWED", "打勾會說明手機看得到什麼；按「否」就不打開")
 a.messagebox.askyesno = lambda *x, **k: True
+app.settings["lock_pin"] = a.VX.make_pin("2468", 1000)
+pins = ["1111", None, "2468"]
+simpledialog.askstring = lambda *x, **k: pins.pop(0)
+for _ in range(2):
+    box_of().invoke()
+    drain(0.2)
+    ok(not box_of().var.get() and bg(lambda: ph.call("GET", "/v1/videos/1"))[1]["error"] == "NOT_ALLOWED", "有密碼鎖：密碼錯、按取消都不能打開")
+box_of().invoke()
+drain(0.2)
+ok(not pins and box_of().var.get(), "密碼對了才打開")
+shot("phone-3b-watch")
+app.lock_now()
+vs = bg(lambda: ph.call("GET", "/v1/videos/1"))[1]["videos"]
+ok([v["title"] for v in vs] == ["看得到的片"] and vs[0]["height"] == 1080, "電腦鎖著時手機還是能看；只有完成的影片")
+b = bg(lambda: ph.call("GET", f"/v1/media/{vs[0]['id']}/{vs[0]['ver']}/0/1048576"))
+with open(film, "rb") as f:
+    ok(b == (200, f.read()), "手機讀到的跟電腦上的檔案一樣")
+code = bg(lambda: ph.call("GET", f"/v1/thumb/{vs[0]['id']}"))[1]
+ok(isinstance(code, bytes) or code["error"] in ("LATER", "NO_THUMB"), "縮圖：有、還在做、或做不出來")
+app.settings["lock_pin"] = None
+app.lock.locked = False
+app.web.locked = False
+drain(0.2)
+box_of().invoke()
+drain(0.2)
+ok(not box_of().var.get() and bg(lambda: ph.call("GET", "/v1/videos/1"))[1]["error"] == "NOT_ALLOWED", "取消打勾：馬上不能看")
+with open(os.path.join(HOME, "video_helper.log"), encoding="utf-8") as f:
+    t = f.read()
+ok("手機看了 1 部影片" in t and "看得到的片" not in t and "片子.mp4" not in t, "日誌只記看了 1 部，沒有片名和檔名")
 ok(press(app.phone_win, "取消配對") and not app.settings["link_phones"], "取消配對")
 ok(bg(lambda: ph.call("GET", "/v1/jobs"))[1]["error"] == "NOT_PAIRED", "取消後手機馬上不能用")
 port = app.link.port

@@ -97,7 +97,7 @@ class Collect(ast.NodeVisitor):
 
     def active(self):
         fn = [s for s in self.stack if not s.startswith("class:")]
-        return self.want(fn[-1] if fn else None)
+        return any(self.want(f) for f in fn) if fn else self.want(None)      # 包在裡面的小函式也算（小視窗的按鈕都這樣寫）
 
     def visit_Expr(self, n):
         if isinstance(n.value, ast.Constant):        # 說明文字（docstring）

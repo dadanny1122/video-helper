@@ -6,7 +6,8 @@
   3. 配對：手機先交出「承諾值」，兩邊再交換隨機數，各自算出 6 位數。中間有人冒充的話，兩邊的號碼會不一樣；
      承諾值讓他沒辦法先試再改，只能碰運氣（一百萬分之一）。號碼由使用者看著手機、在電腦上輸入
   4. 之後每個請求都由手機晶片裡的私鑰簽章（拿不出來、複製不走）；電腦只存公鑰，設定檔被偷走也冒充不了手機
-  5. 只能做三件事：加入支援網站的影片、看「這支手機自己送的」進度、取消自己的配對。不能看紀錄、不能碰檔案、不能改設定
+  5. 只能做三件事：加入支援網站的影片、看「這支手機自己送的」進度、取消自己的配對。不能改設定、不能刪檔
+     在電腦上另外允許的手機（P7-2，vh_watch.py），還能看「下載完成的影片」；只能讀，看不到檔案位置
   6. 每條連線自己一個執行緒握手、有時間上限：連上來不說話的人卡不住別人
 
 協定的固定答案在 docs/link/vectors.json，電腦版和 Android 的測試用同一份。
@@ -32,6 +33,7 @@ import uuid
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 
+import vh_watch
 from nexus.master.ratelimit import RateLimiter
 from nexus.net import guard, sites
 
@@ -50,7 +52,9 @@ REQUEST_SECONDS = 30                    # 從等請求到收完，最多這麼�
 HANDSHAKE_SECONDS = 10
 SKEW_MS = 5 * 60_000
 MAX_JOBS = 200
-LIMITS = {"any": (240, 60), "pair": (30, 60), "wait": (120, 60), "send": (30, 60), "find": (60, 60)}
+LIMITS = {"any": (240, 60), "pair": (30, 60), "wait": (120, 60), "send": (30, 60), "find": (60, 60),
+          "media": (600, 60)}                   # 看影片：一塊 1 MB，一分鐘 600 塊＝約 80 Mbps
+MAX_WATCHERS, WATCH_SECONDS = 2, 20     # 最多幾支手機同時看；多久沒來拿就算沒在看
 LAN = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 STATUS = {"讀取中": "reading", "等待中": "waiting", "下載中": "running", "暫停": "paused", "等重試": "retry",
           "需要處理": "action", "失敗": "failed", "完成": "done", "取消": "cancelled"}
@@ -300,7 +304,8 @@ class LinkServer:
     on_job(ticket, url, height, media)、get_status(ticket)：跟瀏覽器連動用的一樣，在連線的執行緒裡呼叫"""
 
     def __init__(self, settings, folder, version, on_job, get_status, pc_name=None, addresses=lan_addresses, ports=PORTS,
-                 find_port=FIND_PORT, limits=None):
+                 find_port=FIND_PORT, limits=None, shelf=None):
+        self.shelf, self.watching = shelf, {}               # 正在看的：手機編號 → (影片編號, 上次來拿的時間)
         self.settings, self.folder, self.version = settings, folder, version
         self.on_job, self.get_status = on_job, get_status
         self.pc_name = clean_name(pc_name or socket.gethostname(), "PC")
@@ -450,6 +455,7 @@ class LinkServer:
         s = raw
         try:
             raw.settimeout(HANDSHAKE_SECONDS)
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)       # 不然標頭和內容分兩次送，常常會卡 40 毫秒
             s = self.ctx.wrap_socket(raw, server_side=True, do_handshake_on_connect=False)
             with self.lock:
                 self.conns[key][0] = s
@@ -642,11 +648,58 @@ class LinkServer:
             if gone:
                 self._save_phones(phones)
             self.jobs.pop(pid, None)
+            self.watching.pop(pid, None)
             self.nonces.pop(pid, None)
             socks = [c[0] for k, c in self.conns.items() if c[3] == pid and k is not keep]
         for s in socks:
             self._cut(s)
         return gone is not None
+
+    def set_watch(self, pid, on):
+        """電腦上的開關：這支手機能不能看影片。關掉馬上生效，正在播的也切斷"""
+        with self.lock:
+            phones = self.phones()
+            if pid not in phones:
+                return False
+            phones[pid] = dict(phones[pid], watch=bool(on))
+            self._save_phones(phones)
+            self.watching.pop(pid, None)
+            socks = [] if on else [c[0] for c in self.conns.values() if c[3] == pid]
+        for s in socks:
+            self._cut(s)
+        log.info("手機連動：%s一支手機看影片", "允許" if on else "不再允許")
+        return True
+
+    def may_watch(self, pid):
+        return bool(self.shelf) and (self.phones().get(pid) or {}).get("watch") is True
+
+    def watch(self, pid, path):
+        """看影片的請求（已經驗過簽章）"""
+        if not self.shelf:
+            raise LinkError(404, "NOT_FOUND")
+        if not self.may_watch(pid):
+            raise LinkError(403, "NOT_ALLOWED")
+        r = vh_watch.route(path)
+        if not r:
+            raise LinkError(400, "BAD_FIELDS")
+        kind, args = r
+        if kind == "block":
+            now = time.monotonic()
+            with self.lock:
+                busy = [p for p, (_, t) in self.watching.items() if p != pid and now - t < WATCH_SECONDS]
+                if len(busy) >= MAX_WATCHERS:
+                    raise LinkError(429, "BUSY")
+                old = self.watching.get(pid)
+        try:
+            out = getattr(self.shelf, kind)(*args)
+        except vh_watch.WatchError as e:
+            raise LinkError({"BAD_FIELDS": 400, "CHANGED": 409}.get(e.code, 404), e.code) from None
+        if kind == "block":
+            with self.lock:
+                self.watching[pid] = (args[0], now)
+            if not old or old[0] != args[0] or now - old[1] > 600:
+                log.info("手機看了 1 部影片")                              # 不寫片名、不寫是哪支手機
+        return out
 
     def authenticate(self, headers, method, path, body):
         """→ 手機編號；不對就丟 LinkError。先驗簽章才記 nonce：沒配對的人塞不爆記憶體"""
@@ -688,9 +741,9 @@ class LinkServer:
         return pid
 
     # ---- 請求 ----
-    def info(self):
+    def info(self, pid):
         return {"app": "VideoHelper", "version": self.version, "protocol": PROTOCOL, "name": self.pc_name,
-                "features": ["jobs"], "sites": list(sites.page_hosts())}
+                "features": ["jobs"] + (["watch"] if self.shelf else []), "watch": self.may_watch(pid), "sites": list(sites.page_hosts())}
 
     def add_job(self, pid, d):
         jid, url, media, h = d.get("id"), d.get("url"), d.get("media"), d.get("height")
@@ -734,7 +787,8 @@ class LinkServer:
             wait = self.limiter.check(ip, kind)
             if wait:
                 raise LinkError(429, "RATE_LIMITED", wait=wait)
-        limit("any")
+        media = method == "GET" and path.startswith(("/v1/videos/", "/v1/thumb/", "/v1/media/"))
+        limit("media" if media else "any")
         if method == "POST":
             if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 raise LinkError(400, "BAD_FIELDS")
@@ -748,13 +802,15 @@ class LinkServer:
             kind, fn = self.PAIR[path]
             limit(kind)
             return getattr(self, fn)(data, ip)
-        route = {("GET", "/v1/info"): lambda p: self.info(), ("GET", "/v1/jobs"): self.list_jobs,
+        route = {("GET", "/v1/info"): self.info, ("GET", "/v1/jobs"): self.list_jobs,
                  ("POST", "/v1/jobs"): lambda p: self.add_job(p, data),
                  ("POST", "/v1/unpair"): lambda p: {"ok": self.unpair(p, key)}}.get((method, path))
         pid = self.authenticate(headers, method, path, body)  # 沒配對的人連「有沒有這個功能」都問不到
         with self.lock:
             if key in self.conns:
                 self.conns[key][3] = pid
+        if media:
+            return self.watch(pid, path)
         if not route:
             raise LinkError(404, "NOT_FOUND")
         if (method, path) == ("POST", "/v1/jobs"):
@@ -812,9 +868,9 @@ class _Handler(BaseHTTPRequestHandler):
             log.exception("手機連動：內部錯誤")
             status, out = 500, {"error": "INTERNAL"}
             self.close_connection = True
-        raw = json.dumps(out, ensure_ascii=False).encode("utf-8")
+        raw = out if isinstance(out, bytes) else json.dumps(out, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", "application/octet-stream" if isinstance(out, bytes) else "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         if self.close_connection:
