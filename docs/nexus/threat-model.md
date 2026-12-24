@@ -31,6 +31,7 @@
 | T3 | A1 猜配對碼 | 6 位數、5 分鐘、一次、錯 5 次作廢；註冊 5 次/分/IP | AT-001、AT-023 |
 | T4 | A1 排進 Pending 等人手滑 | 畫面上要先核對 Master 指紋，核准要確認＋理由；Pending 不給任何憑證 | AT-022 |
 | T5 | A1 重放抓到的請求 | 每則訊息 `nonce` 存 10 分鐘、`sent_at` 偏移 > 5 分鐘拒絕 | N-03、N-04 |
+| T6b | A1 連上來卻不握手，占住接線的執行緒 | 握手在每條連線自己的執行緒做、最多 10 秒（2026-12-24 修；原本一個人就能讓 Master 停住） | `test_silent_client_does_not_block_others` |
 | T6 | A1 洪水攻擊 | 每端點每 IP token bucket；payload 上限 64KB；連線上限 64 | AT-023 |
 | T7 | A2 用舊憑證連 | 撤銷＝憑證指紋進 `revoked_fingerprints`（永久）＋ 裝置 REVOKED；請求層每次都查 DB，不只看 TLS 有沒有過 | AT-003、N-05 |
 | T8 | A2 撤銷後既有連線繼續用 | `ConnectionRegistry`：撤銷／暫停／停用 Master 時主動關閉該裝置（或全部）的 socket | AT-003、N-06 |

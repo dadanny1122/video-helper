@@ -38,6 +38,8 @@ ACTIONS = {
     "sched_now": None, "dup_scan": None, "dup_delete": "keys", "notify_set": 300, "notify_test": None,
     # v1.49.0 意見回饋
     "feedback_send": "dict", "feedback_code": 400, "feedback_clear": None,
+    # P7-1 手機連動（小視窗裡操作）
+    "phone": None,
 }
 LOCKED_OK = ("unlock",)      # 鎖住時只收這些（電腦版那邊也會再擋一次）
 SETTING_KEYS = ("default_quality", "rate_limit", "skip_downloaded", "tray_always", "keep_history", "keep_stats",

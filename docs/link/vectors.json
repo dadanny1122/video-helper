@@ -1,0 +1,15 @@
+{
+ "server_fp": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+ "phone_fp": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2",
+ "phone_nonce": "0123456789abcdef0123456789abcdef",
+ "server_nonce": "fedcba9876543210fedcba9876543210",
+ "find_nonce": "AAECAwQFBgcICQoLDA0ODw",
+ "method": "POST",
+ "path": "/v1/jobs",
+ "time": 1798000000000,
+ "body": "{\"title\":\"中文\"}",
+ "commit": "6f9e1dd9fa1d5374f979c5f6262253c6a26991cf74e5ac7df32d8b651bab05aa",
+ "code": "276552",
+ "find_tag": "3ee5bf7f875aebac152e3df85597861b",
+ "signed_text": "vhlink1\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\nPOST\n/v1/jobs\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nbaa267cde846c6e27646e79bb62b83223703af62f98a506073d641144946eabe"
+}

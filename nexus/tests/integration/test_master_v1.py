@@ -408,3 +408,18 @@ def test_same_public_key_cannot_register_twice(master, worker_factory):
         w.register(master.registry.pair.new())
     assert e.value.code == "DEVICE_ALREADY_REGISTERED"
     assert "device.register_rejected" in master.audit_actions()
+
+
+def test_silent_client_does_not_block_others(master, worker_factory):
+    """連上來不說話（不握手）的人，不能讓別人連不進來：原本握手在 accept 裡做，一個人就能卡死整個 Master"""
+    import socket
+    w = worker_factory().onboard()
+    silent = [socket.create_connection(("127.0.0.1", int(master.cfg["port"]))) for _ in range(5)]
+    try:
+        time.sleep(0.3)
+        t = time.time()
+        w.beat(w.client())
+        assert time.time() - t < 3
+    finally:
+        for s in silent:
+            s.close()

@@ -1,0 +1,197 @@
+"""手機連動接到電腦版之後的測試（真的視窗、真的連線；Linux 用 xvfb-run）：python .github/link_app_test.py [截圖資料夾]"""
+# ruff: noqa: E501
+import gc
+import json
+import os
+import secrets
+import sys
+import tempfile
+import threading
+import time
+
+HOME = os.environ["VIDEO_HELPER_HOME"] = tempfile.mkdtemp()
+os.environ["VH_NEXUS_ROOT"] = os.path.join(HOME, "nexus")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, ".github"))
+import tkinter as tk  # noqa: E402
+from tkinter import ttk  # noqa: E402
+
+import link_test as P  # noqa: E402  手機的演員
+import video_helper_app as a  # noqa: E402
+import webui  # noqa: E402
+
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
+N = [0]
+
+
+def ok(cond, what):
+    if not cond:
+        raise SystemExit(f"::error title=手機連動（視窗）::失敗：{what}")
+    N[0] += 1
+    print("  ✓", what, flush=True)
+
+
+class FakeWindow:
+    def show(self): pass
+    def hide(self): pass
+    def restore(self): pass
+    def destroy(self): pass
+
+
+host = webui.Host()
+host.window = FakeWindow()
+root = tk.Tk()
+app = a.App(root, web=host)
+if a.I18N:
+    a.I18N.set_lang("zh")                                  # 測試機可能是英文系統
+
+
+def drain(sec=0.3, until=None):
+    end = time.time() + sec
+    while time.time() < end and not (until and until()):
+        root.update()
+        time.sleep(0.02)
+
+
+def bg(fn):
+    """手機在另一條執行緒，視窗要繼續動"""
+    box = {}
+
+    def run():
+        try:
+            box["r"] = fn()
+        except Exception as e:
+            box["e"] = e
+    th = threading.Thread(target=run)
+    th.start()
+    while th.is_alive():
+        root.update()
+        time.sleep(0.01)
+    if "e" in box:
+        raise box["e"]
+    return box["r"]
+
+
+def texts(w):
+    out = []
+    for c in w.winfo_children():
+        if isinstance(c, (ttk.Label, ttk.Button)):
+            out.append(str(c.cget("text")))
+        out += texts(c)
+    return out
+
+
+def press(w, label):
+    for c in w.winfo_children():
+        if isinstance(c, ttk.Button) and str(c.cget("text")) == label:
+            c.invoke()
+            return True
+        if press(c, label):
+            return True
+    return False
+
+
+def shot(name):
+    if SHOTS:
+        from PIL import ImageGrab
+        drain(0.8)
+        w = app.phone_win
+        x, y = w.winfo_rootx(), w.winfo_rooty()
+        ImageGrab.grab((x, y, x + w.winfo_width(), y + w.winfo_height()), xdisplay=os.environ.get("DISPLAY")).save(os.path.join(SHOTS, name + ".png"))
+
+
+drain()
+ok(not app.link.running and app.phone_state().startswith("關閉中"), "預設關閉，不開任何埠")
+ports = P.free_ports()
+app.link.addresses, app.link.ports, app.link.find_port = (lambda: ["127.0.0.1"]), ports[:2], ports[2]
+page = "https://www.xvideos.com/video.abc123/x"
+fmt = {"height": 720, "size": 1000, "url": "https://x", "ext": "mp4", "label": "720p"}
+app.analyze_fn = lambda url: ("測試影片", 60, [dict(fmt)], 50.0)
+gate = threading.Event()
+
+
+def fake_download(*args, **kw):
+    gate.wait(20)
+    raise a.Cancelled() if hasattr(a, "Cancelled") else RuntimeError("測試結束")
+
+
+app.download_fn = fake_download
+box = bg(lambda: host.act("phone", None))
+drain(0.5)
+ok(box["ok"] and app.phone_win.winfo_exists(), "新介面的按鈕打得開小視窗")
+shot("phone-1-off")
+pressed = press(app.phone_win, "配對手機")
+ok(pressed and app.link.pairing() and app.settings["link_enabled"], f"按「配對手機」：打開服務、開始收手機 {app.link_error}")
+drain(0.6)
+ph = P.Phone(app.link.port, "Pixel 11 Pro")
+st, code = bg(ph.begin)
+app.phone_code_var.set("000000" if code != "000000" else "000001")
+app.phone_confirm()
+drain(0.2)
+ok(any("號碼不對" in t for t in texts(app.phone_win)), "輸入錯的號碼：說明原因")
+app.phone_code_var.set(f"{code[:3]} {code[3:]}")
+shot("phone-2-pairing")
+app.phone_confirm()
+drain(0.7)
+ok(len(app.settings["link_phones"]) == 1 and any("Pixel 11 Pro" in t for t in texts(app.phone_win)), "輸入手機上的號碼：配對完成，清單看得到")
+shot("phone-3-paired")
+ph.pin = ph.candidate
+r = bg(lambda: ph.call("POST", "/v1/jobs", {"id": secrets.token_hex(16), "url": page, "height": 720, "title": "測試影片"}))
+ok(r[0] == 200, "手機送影片")
+drain(5, lambda: any(t["status"] == a.RUNNING for t in app.queue.tasks))
+ok(len(app.queue.tasks) == 1 and app.queue.tasks[0]["url"] == page, "電腦的下載清單出現這一部")
+app.queue.tasks[0]["progress"] = 37.4
+row = bg(lambda: ph.call("GET", "/v1/jobs"))[1]["jobs"][0]
+ok(row["status"] == "running" and row["progress"] == 37 and row["title"] == "測試影片", "手機看得到「下載中 37%」")
+for _ in range(2):
+    r = bg(lambda: ph.call("POST", "/v1/jobs", {"id": secrets.token_hex(16), "url": page, "height": 720}))
+drain(1)
+ok(len(app.queue.tasks) == 1, "同一部送兩次：不會重複下載")
+saved = json.load(open(os.path.join(HOME, "settings.json"), encoding="utf-8"))
+ok(saved["link_enabled"] is True and len(saved["link_phones"]) == 1, "設定有存，下次打開自動開")
+back = os.path.join(HOME, "b.json")
+a.export_backup(back, app.settings)
+ok('"theme"' in open(back, encoding="utf-8").read() and "link_" not in open(back, encoding="utf-8").read(), "匯出設定不含配對資料")
+logp = os.path.join(HOME, "video_helper.log")
+txt = open(logp, encoding="utf-8").read()
+ok("手機送來：XVideos" in txt and "abc123" not in txt and code not in txt, "日誌沒有影片網址、沒有配對號碼")
+a.messagebox.askyesno = lambda *x, **k: True
+ok(press(app.phone_win, "取消配對") and not app.settings["link_phones"], "取消配對")
+ok(bg(lambda: ph.call("GET", "/v1/jobs"))[1]["error"] == "NOT_PAIRED", "取消後手機馬上不能用")
+port = app.link.port
+ok(press(app.phone_win, "關閉手機連動") and not app.link.running and app.settings["link_enabled"] is False, "關閉服務")
+app.phone_win.destroy()
+# 英文版：小視窗裡不能有中文
+if a.I18N:
+    a.I18N.set_lang("en")
+    app.phone_dialog()
+    press(app.phone_win, "Pair a phone") or drain(0.5)
+    press(app.phone_win, "Pair a phone")
+    drain(0.8)
+    left = [t for t in texts(app.phone_win) if a.I18N.CJK.search(t)]
+    ok(not left and any("Phone link" in t or "phone" in t for t in texts(app.phone_win)), f"英文版沒有漏翻 {left[:3]}")
+    shot("phone-4-en")
+# 視窗的東西只能由視窗這條執行緒回收（不然會卡死）：自動回收要關著，由 poll 負責，而且真的有在收
+
+
+class Junk:
+    who = []
+
+    def __del__(self):
+        Junk.who.append(threading.get_ident())
+
+
+j = Junk()
+j.me = j
+del j
+x = [[i] for i in range(200000)]                 # 平常這樣就會觸發自動回收
+del x
+ok(not gc.isenabled() and not Junk.who, "自動回收關著")
+drain(4, lambda: Junk.who)
+ok(Junk.who == [threading.get_ident()], "視窗自己每 2 秒回收一次，記憶體不會一直長")
+gate.set()
+app.quit_app()
+ok(not app.link.running, "關程式：服務一起關")
+print(f"::notice title=手機連動（視窗）::{N[0]} 項全部通過", flush=True)      # 下一行直接離開，不 flush 就印不出來
+os._exit(0)

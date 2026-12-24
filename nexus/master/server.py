@@ -11,6 +11,7 @@ import logging
 import re
 import socket
 import ssl
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +30,7 @@ from nexus.protocol.messages import check_envelope, reply
 log = logging.getLogger("nexus.master")
 API = "/api/v1"
 MASTER_ID = "master"
+HANDSHAKE_SECONDS = 10
 
 # 各端點的內容 schema（外框另外驗）
 S_REGISTER = {"pair_code": (str, True, 8), "name": (str, True, 64), "platform": (str, True, 32),
@@ -96,6 +98,12 @@ class BindPolicy:
         return sorted(a for a in out if BindPolicy.classify(a) in ("loopback", "lan", "vpn"))
 
 
+class _Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """握手失敗、對方斷線：記在 debug 就好（預設會把整串錯誤印到 stderr，別人亂連就洗版）"""
+        log.debug("%s 連線結束：%s", client_address[0], type(sys.exc_info()[1]).__name__)
+
+
 class MasterServer:
     def __init__(self, registry, config, repo, rules=None, dispatcher=None):
         self.registry, self.cfg, self.repo = registry, config, repo
@@ -137,6 +145,9 @@ class MasterServer:
                 log.debug("%s %s", self.client_address[0], mask(fmt % args))
 
             def setup(self):
+                # 握手在這條連線自己的執行緒做、最多 10 秒。原本在 accept 裡做：一個連上來不說話的人就讓整個 Master 停住
+                self.request.settimeout(HANDSHAKE_SECONDS)
+                self.request.do_handshake()
                 super().setup()
                 self.peer_fp, self.peer_device = None, None
                 try:
@@ -200,10 +211,10 @@ class MasterServer:
                     log.exception("內部錯誤 %s", mask(str(e)))
                     self._fail(NexusError("INTERNAL_ERROR"), corr, close=method == "PUT")
 
-        self.httpd = ThreadingHTTPServer((host, port), Handler)
+        self.httpd = _Server((host, port), Handler)
         self.httpd.daemon_threads = True
         self.httpd.request_queue_size = int(self.cfg["max_connections"])
-        self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+        self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True, do_handshake_on_connect=False)
         self.max_payload = max_payload
         self.thread = threading.Thread(target=self.httpd.serve_forever, name="nexus-master", daemon=True)
         self.thread.start()
