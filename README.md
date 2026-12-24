@@ -112,5 +112,7 @@ Downloads are deliberately not offered on pirated re-upload sites or paid platfo
 
 The changelog and commit messages are written in Chinese.
 
+[Code signing policy](docs/code-signing-policy.md) · [Security and privacy](SECURITY.md)
+
 Questions or bugs: [GitHub Issues](https://github.com/dadanny1122/video-helper/issues) (English is fine).
 
