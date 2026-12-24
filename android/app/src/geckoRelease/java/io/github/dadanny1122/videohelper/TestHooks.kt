@@ -11,6 +11,7 @@ object TestHooks {
     const val ENABLED = false
     /** 空字串＝GeckoView 完全不讀設定檔 */
     const val CONFIG_FILE = ""
+    fun allowHttp(a: Activity) = false
     fun beforeStart(a: Activity, prefs: SharedPreferences, key: String) {}
     fun readyWaitMs(a: Activity): Long = 1000L
     fun runner(c: Context): JobRunner? = null

@@ -23,6 +23,8 @@ class Shell(val activity: Activity, onGo: (String) -> Unit, onMenu: (View) -> Un
     }
     private val menu = Button(activity).apply { text = "⋮"; setOnClickListener { onMenu(it) } }
 
+    private val bar = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+
     init {
         // Android 15 起 App 畫面預設延伸到狀態列底下 → ⋮ 被狀態列蓋住點不到（P2-1／P2-3 實機發現）：留出系統列的空間
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -35,7 +37,6 @@ class Shell(val activity: Activity, onGo: (String) -> Unit, onMenu: (View) -> Un
             }
             insets
         }
-        val bar = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         bar.addView(url, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(menu, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -44,6 +45,19 @@ class Shell(val activity: Activity, onGo: (String) -> Unit, onMenu: (View) -> Un
     fun setContent(v: View) {
         if (root.childCount > 1) root.removeViewAt(1)
         root.addView(v, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    /** 全螢幕（P6-2）：收起網址列、狀態列、導覽列；從邊緣滑一下會暫時出現 */
+    fun full(on: Boolean) {
+        bar.visibility = if (on) View.GONE else View.VISIBLE
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val c = activity.window.insetsController ?: return
+            val t = android.view.WindowInsets.Type.systemBars()
+            if (on) { c.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; c.hide(t) } else c.show(t)
+        } else {
+            @Suppress("DEPRECATION")
+            activity.window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+        }
     }
 
     companion object {

@@ -9,13 +9,16 @@ import android.widget.PopupMenu
 import android.widget.Toast
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
+import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import java.util.concurrent.Executors
 
@@ -33,6 +36,12 @@ class MainActivity : Activity() {
     private val pageUrl = mutableMapOf<GeckoSession, String>()      // 每個分頁真正載入的網址（不是網址列打的字）
     private val canBack = mutableMapOf<GeckoSession, Boolean>()
     private var current: GeckoSession? = null
+    // P6-2：網頁程序被系統收走或當掉 → 記著狀態，回到那個分頁時重開
+    private val states = mutableMapOf<GeckoSession, GeckoSession.SessionState>()
+    private val dead = mutableSetOf<GeckoSession>()
+    private val loops = mutableMapOf<GeckoSession, CrashLoop>()
+    private var visible = false
+    private var full = false
     private val io = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,8 +83,27 @@ class MainActivity : Activity() {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBackOrExit() }
         }
         // P5-1：別的 App 可以指名打開這個畫面並帶網址 → 正式版只收 https（模擬器的 http 備案只有 debug 版用得到）
-        openFirst(intent?.dataString?.takeIf { TestHooks.ENABLED || it.startsWith("https://") } ?: Shell.HOME)
+        val asked = intent?.dataString?.takeIf { TestHooks.ENABLED || it.startsWith("https://") }
+        // 重新打開（不是畫面重建、也不是從背景恢復）而且有設定 → 先清掉上次的
+        if (savedInstanceState == null && saving.get() == 0 && prefs.getBoolean(PREF_CLEAR_START, false)) clearThen { openFirst(asked ?: Shell.HOME) }
+        else openFirst(savedInstanceState?.getString(KEY_URL) ?: asked ?: Shell.HOME)
         appUpdate.auto()                                // P5-3：有新版就提示（一天最多問一次 GitHub）
+    }
+
+    override fun onStart() { super.onStart(); visible = true; current?.let { revive(it) } }
+
+    override fun onStop() { visible = false; super.onStop() }
+
+    /** App 在背景被系統整個收走：下次回來打開同一個網頁（只有網址，由系統暫存，不寫進 App 的檔案） */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        current?.let { pageUrl[it] }?.takeIf { it.startsWith("https://") }?.let { outState.putString(KEY_URL, it) }
+    }
+
+    /** 畫面重建或離開：分頁關掉，不然舊的分頁會留在背景佔記憶體。舊方式的下載靠分頁收資料，還在存就先不關 */
+    override fun onDestroy() {
+        if (saving.get() == 0) tabs.toList().forEach { runCatching { it.close() } }
+        super.onDestroy()
     }
 
     // ---------- 內建版 Video Helper（P2：預設關，避免跟暴力猴同時跑兩份）----------
@@ -150,22 +178,85 @@ class MainActivity : Activity() {
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             // 下載用的導覽（已確認、要交給 onExternalResponse 的影片網址）不要顯示在網址列：網址含使用者 IP 參數（P2-5-0 §2-1）
             override fun onPageStart(session: GeckoSession, url: String) {
-                if (session === current && NativeBridge.gateOrNull()?.isDownloadNavigation(url) != true) shell.url.setText(url)
+                if (session === current && !url.startsWith("data:") && NativeBridge.gateOrNull()?.isDownloadNavigation(url) != true) shell.url.setText(url)
             }
+            override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) { states[session] = sessionState }
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-                if (url == null || NativeBridge.gateOrNull()?.isDownloadNavigation(url) == true) return
+                if (url == null || url.startsWith("data:") || NativeBridge.gateOrNull()?.isDownloadNavigation(url) == true) return
                 pageUrl[session] = url
                 if (session === current) shell.url.setText(url)
             }
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { canBack[session] = canGoBack }
+            override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+                if (uri == null || NativeBridge.gateOrNull()?.isDownloadNavigation(uri) == true) return null
+                val why = whyFailed(error)
+                Metrics.log("load-error", JSONObject().put("why", why.name).put("code", error.code))
+                return GeckoResult.fromValue(PageError.page(why, uri, error.code))
+            }
         }
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) = saveDownload(response)
             override fun onCloseRequest(session: GeckoSession) = closeTab(session)
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) { if (session === current) setFull(fullScreen) }
+            override fun onKill(session: GeckoSession) = lost(session, false)
+            override fun onCrash(session: GeckoSession) = lost(session, true)
         }
         s.promptDelegate = Prompts(this)
+    }
+
+    // ---------- 網頁程序不見了、打不開、全螢幕（P6-2）----------
+    /** 記憶體不夠時，系統會收走背景的網頁程序（kill），網頁自己也可能當掉（crash）。GeckoView 會把分頁關掉，不重開就是一片空白 */
+    private fun lost(s: GeckoSession, crashed: Boolean) {
+        if (s !in tabs) return
+        dead += s
+        val stop = crashed && loops.getOrPut(s) { CrashLoop() }.hit(System.currentTimeMillis())
+        Metrics.log("tab-lost", JSONObject().put("crashed", crashed).put("current", s === current).put("visible", visible).put("stop", stop))
+        if (s === current) { setFull(false); if (visible) revive(s, stop) }        // 在背景時先不開，回來再開（不然會一直被收走）
+    }
+
+    private fun revive(s: GeckoSession, stop: Boolean = false) {
+        if (!dead.remove(s)) return
+        runCatching {
+            if (!s.isOpen) s.open(runtime(this))
+            val url = pageUrl[s] ?: Shell.HOME
+            val st = states[s]
+            when {
+                stop -> { loops[s]?.reset(); s.loadUri(PageError.page(PageError.Why.CRASH, url)) }
+                st != null -> s.restoreState(st)
+                else -> s.loadUri(url)
+            }
+            runCatching { runtime(this).webExtensionController.setTabActive(s, s === current) }
+            Metrics.log("tab-revived", JSONObject().put("state", st != null && !stop).put("stop", stop))
+        }.onFailure { NativeBridge.note("分頁重開失敗：${it.javaClass.simpleName}") }
+    }
+
+    private fun whyFailed(e: WebRequestError): PageError.Why = when {
+        e.category == WebRequestError.ERROR_CATEGORY_SAFEBROWSING -> PageError.Why.HARMFUL
+        e.code == WebRequestError.ERROR_HTTPS_ONLY -> PageError.Why.HTTPS_ONLY
+        e.category == WebRequestError.ERROR_CATEGORY_SECURITY || e.code == WebRequestError.ERROR_BAD_HSTS_CERT -> PageError.Why.CERT
+        e.code == WebRequestError.ERROR_UNKNOWN_HOST -> PageError.Why.HOST
+        e.code == WebRequestError.ERROR_OFFLINE -> PageError.Why.OFFLINE
+        e.code == WebRequestError.ERROR_NET_TIMEOUT -> PageError.Why.TIMEOUT
+        e.category == WebRequestError.ERROR_CATEGORY_NETWORK || e.category == WebRequestError.ERROR_CATEGORY_PROXY -> PageError.Why.NETWORK
+        else -> PageError.Why.OTHER
+    }
+
+    /** 影片全螢幕：收起網址列和系統列、螢幕保持亮著、照手機方向轉 */
+    private fun setFull(on: Boolean) {
+        if (full == on) return
+        full = on
+        shell.full(on)
+        requestedOrientation = if (on) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        keepScreen()
+        Metrics.log("full", JSONObject().put("on", on))
+    }
+
+    /** 螢幕保持亮著：全螢幕看影片，或舊方式正在下載 */
+    private fun keepScreen() {
+        val f = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (full || saving.get() > 0) window.addFlags(f) else window.clearFlags(f)
     }
 
     private fun newTab(url: String?): GeckoSession {
@@ -198,16 +289,19 @@ class MainActivity : Activity() {
     }
 
     private fun show(s: GeckoSession) {
+        if (s !== current && full) { runCatching { current?.exitFullScreen() }; setFull(false) }
         // 告訴擴充哪個分頁是「目前的」（tabs.query({active:true})；腳本選單靠它找分頁）
         runCatching { current?.let { runtime(this).webExtensionController.setTabActive(it, false) } }
         runCatching { runtime(this).webExtensionController.setTabActive(s, true) }
         current = s
         view.releaseSession()
         view.setSession(s)
+        revive(s)                                       // 在背景時被系統收走的分頁：切過來才重開
     }
 
     private fun closeTab(s: GeckoSession) {
-        tabs.remove(s); pageUrl.remove(s); canBack.remove(s); s.close()
+        if (s === current) setFull(false)
+        tabs.remove(s); pageUrl.remove(s); canBack.remove(s); states.remove(s); dead.remove(s); loops.remove(s); s.close()
         if (current === s) { if (tabs.isEmpty()) newTab(Shell.HOME) else show(tabs.last()) }
     }
 
@@ -280,7 +374,7 @@ class MainActivity : Activity() {
         // GeckoView 預設 30 秒收不到資料就算失敗；影片網站有時會停一下（P2-5d 實機：停了 30 秒就失敗）→ 放寬到 120 秒
         runCatching { r.setReadTimeoutMillis(120_000) }
         // P2 收尾 F2：下載中讓螢幕保持亮著（只在 App 畫面上有效、只在下載期間；全部下載結束就恢復）
-        if (saving.incrementAndGet() == 1) runOnUiThread { window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        if (saving.incrementAndGet() == 1) runOnUiThread { keepScreen() }
         id?.let { active[it] = body }
         io.execute {
             val t0 = System.currentTimeMillis()
@@ -325,7 +419,7 @@ class MainActivity : Activity() {
                 id?.let { NativeBridge.saved(it, false, "SAVE_FAILED", n) }
                 toast("❌ 下載中斷，已刪掉沒寫完的檔案。常見原因：關了螢幕、切到別的 App 或網路斷了；請把 App 留在畫面上再試一次")
             } finally {
-                if (saving.decrementAndGet() == 0) runOnUiThread { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+                if (saving.decrementAndGet() == 0) runOnUiThread { keepScreen() }
                 id?.let { active.remove(it) }
             }
         }
@@ -362,6 +456,7 @@ class MainActivity : Activity() {
             menu.add("下載清單…").setOnMenuItemClickListener { DownloadsScreen(this@MainActivity) { u -> current?.loadUri(u) }.show(); true }
             menu.add("腳本選單…").setOnMenuItemClickListener { scriptMenu(); true }
             menu.add("擴充功能…").setOnMenuItemClickListener { extensions(); true }
+            menu.add("清除瀏覽資料…").setOnMenuItemClickListener { askClear(); true }
             // 測試、除錯用的放到「進階」裡（P2-7：一般使用不會看到）
             menu.add("進階…").setOnMenuItemClickListener { advanced(); true }
             menu.add("關於、更新與隱私…").setOnMenuItemClickListener { appUpdate.about(); true }
@@ -372,7 +467,8 @@ class MainActivity : Activity() {
     /** 進階（P2-7）：原生紀錄、給暴力猴的腳本、下載方式（P5-1 拿掉隔離測試頁和 P2 驗證） */
     private fun advanced() {
         val items = arrayOf("原生紀錄", "安裝 Video Helper 腳本（給暴力猴）",
-            "下載方式：" + (if (android.os.Build.VERSION.SDK_INT < 34) "舊方式（背景下載要 Android 14 以上）" else if (Downloads.alwaysOld(this)) "舊方式（點一下改成背景下載）" else "背景下載（點一下改成舊方式）"), "當機紀錄")
+            "下載方式：" + (if (android.os.Build.VERSION.SDK_INT < 34) "舊方式（背景下載要 Android 14 以上）" else if (Downloads.alwaysOld(this)) "舊方式（點一下改成背景下載）" else "背景下載（點一下改成舊方式）"), "當機紀錄",
+            "只用加密連線：" + if (httpsOnly()) "開（建議）" else "關")
         AlertDialog.Builder(this).setTitle("進階").setItems(items) { _, i ->
             when (i) {
                 0 -> showLog()
@@ -383,6 +479,7 @@ class MainActivity : Activity() {
                     toast(if (old) "改成舊方式：下載時要把 App 留在畫面上" else "改成背景下載：可以關螢幕")
                 }
                 3 -> showCrash()
+                4 -> toggleHttps()
             }
         }.setNegativeButton("關閉", null).show()
     }
@@ -402,6 +499,60 @@ class MainActivity : Activity() {
             }
             .setNeutralButton("清除") { _, _ -> log.clear(); prefs.edit().putLong(PREF_CRASH_CLEAR, System.currentTimeMillis()).apply(); toast("已清除當機紀錄") }
             .setNegativeButton("關閉", null).show()
+    }
+
+    // ---------- 清除瀏覽資料、只用加密連線（P6-2）----------
+    private fun askClear() {
+        val auto = prefs.getBoolean(PREF_CLEAR_START, false)
+        AlertDialog.Builder(this).setTitle("清除瀏覽資料")
+            .setMessage("會清掉：登入狀態、Cookie、網站存的資料、快取，並關掉所有分頁。\n\n不會動到：已下載的影片、下載清單、擴充功能和它們的設定。" +
+                if (auto) "\n\n目前每次打開 App 都會先自動清除。" else "")
+            .setPositiveButton("清除") { _, _ ->
+                if (saving.get() > 0) toast("有影片正在下載，等它完成再清除") else clearNow()
+            }
+            .setNeutralButton(if (auto) "關閉自動清除" else "每次開 App 都清") { _, _ ->
+                prefs.edit().putBoolean(PREF_CLEAR_START, !auto).apply()
+                toast(if (auto) "已關閉自動清除" else "以後每次打開 App 都會先清除（下次打開開始）")
+            }
+            .setNegativeButton("取消", null).show()
+    }
+
+    /** 官方說明：開著的分頁會把資料再存回去 → 先全部關掉再清 */
+    private fun clearNow() {
+        setFull(false)
+        val old = tabs.toList()
+        tabs.clear(); pageUrl.clear(); canBack.clear(); states.clear(); dead.clear(); loops.clear(); current = null
+        view.releaseSession()
+        old.forEach { runCatching { it.close() } }
+        clearThen { good -> newTab(Shell.HOME); toast(if (good) "✅ 已清除瀏覽資料" else "❌ 沒有清除成功，請再試一次") }
+    }
+
+    /** 清完（或失敗、或 15 秒沒回應）才繼續；next 只會叫一次 */
+    private fun clearThen(next: (Boolean) -> Unit) {
+        var called = false
+        fun go(good: Boolean, how: String) {
+            if (called) return
+            called = true
+            Metrics.log("clear-data", JSONObject().put("ok", good).put("how", how))
+            if (!isDestroyed) next(good)
+        }
+        android.os.Handler(mainLooper).postDelayed({ go(false, "timeout") }, 15_000)
+        runtime(this).storageController.clearData(StorageController.ClearFlags.ALL)
+            .accept({ runOnUiThread { go(true, "done") } }, { e -> runOnUiThread { go(false, e?.javaClass?.simpleName ?: "error") } })
+    }
+
+    private fun httpsOnly() = !prefs.getBoolean(PREF_HTTP, false)
+
+    private fun toggleHttps() {
+        fun set(on: Boolean) {
+            prefs.edit().putBoolean(PREF_HTTP, !on).apply()
+            runtime(this).settings.setAllowInsecureConnections(if (on) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL)
+            toast(if (on) "已開啟：只連加密的網站" else "已關閉：沒有加密的網站也連得上")
+        }
+        if (!httpsOnly()) { set(true); return }
+        AlertDialog.Builder(this).setTitle("要關掉「只用加密連線」嗎？")
+            .setMessage("關掉後，沒有加密的網站也打得開，但同一個網路上的人看得到、也改得了你看的內容。\n支援的影片網站都有加密，平常不需要關。")
+            .setPositiveButton("關掉") { _, _ -> set(false) }.setNegativeButton("不要", null).show()
     }
 
     private fun pickTab() {
@@ -549,6 +700,7 @@ class MainActivity : Activity() {
     private fun goBackOrExit() {
         val s = current
         when {
+            full && s != null -> s.exitFullScreen()
             s != null && canBack[s] == true -> s.goBack()
             s != null && tabs.size > 1 -> closeTab(s)
             else -> finish()
@@ -571,6 +723,9 @@ class MainActivity : Activity() {
         const val PREF_VH = "builtin_vh"
         const val PREF_UPDATE_AT = "ext_update_at"
         const val PREF_CRASH_CLEAR = "crash_clear_at"
+        const val PREF_CLEAR_START = "clear_on_start"
+        const val PREF_HTTP = "allow_http"
+        private const val KEY_URL = "url"
         const val USERSCRIPT = "https://raw.githubusercontent.com/dadanny1122/video-helper/main/video-helper.user.js"
         private var rt: GeckoRuntime? = null
         fun runtime(a: Activity): GeckoRuntime = rt ?: GeckoRuntime.create(
@@ -580,6 +735,12 @@ class MainActivity : Activity() {
                 .consoleOutput(TestHooks.ENABLED)            // 網頁的 console 寫到 logcat
                 .remoteDebuggingEnabled(TestHooks.ENABLED)   // 電腦版 Firefox 的 about:debugging
                 .aboutConfigEnabled(TestHooks.ENABLED)       // about:config
+                // P6-2：沒有加密的網站先試 https，不行就擋下（說明頁 PageError）；App 自己的下載本來就只准 https
+                .allowInsecureConnections(if (TestHooks.allowHttp(a) || a.getSharedPreferences("vh", MODE_PRIVATE).getBoolean(PREF_HTTP, false))
+                    GeckoRuntimeSettings.ALLOW_ALL else GeckoRuntimeSettings.HTTPS_ONLY)
+                // 每個網站的 Cookie 分開放，別的網站（廣告商）拿不到同一份來追蹤（Firefox 桌面版的預設）；並告訴網站「不要出售我的資料」
+                .contentBlocking(ContentBlocking.Settings.Builder().cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS).build())
+                .globalPrivacyControlEnabled(true)
                 .configFilePath(TestHooks.CONFIG_FILE)       // 正式版是空字串＝完全不讀；不設的話，用 adb 設成偵錯 App 就會讀 /data/local/tmp 的設定檔
                 .build()
         ).also { rt = it }

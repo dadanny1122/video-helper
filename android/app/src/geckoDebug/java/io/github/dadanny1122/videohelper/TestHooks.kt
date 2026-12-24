@@ -21,6 +21,9 @@ object TestHooks {
     /** GeckoView 讀 /data/local/tmp 的設定檔（CI 用它設代理，把網路導到假網站） */
     const val CONFIG_FILE = "/data/local/tmp/${BuildConfig.APPLICATION_ID}-geckoview-config.yaml"
 
+    /** P6-2：http 備案（網址是 http）和從假網站裝 uBO 要用 http；其他測試跟正式版一樣只用加密連線 */
+    fun allowHttp(a: Activity) = a.intent?.dataString?.startsWith("http://") == true || a.intent?.getStringExtra("vh.test.install") != null
+
     /** onCreate 一開始：vh.test.builtin=on/off → 內建版開關（之後 ensureBuiltIn 照這個值套用） */
     fun beforeStart(a: Activity, prefs: SharedPreferences, key: String) {
         when (a.intent?.getStringExtra("vh.test.builtin")) {
