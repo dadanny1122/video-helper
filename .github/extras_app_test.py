@@ -190,6 +190,34 @@ drain(0.5)
 ok(r["ok"] and got and got[0][0] == "suggest", "意見回饋：網頁送出收得下、有交給 send")
 ok(call("feedback_send", {"kind": "x" * 30, "text": "a"})["ok"] is False, "意見回饋：壞參數拒絕")
 
+# ---- 別人給的備份檔：紀錄裡的「影片」其實是程式，匯入後不能被打開 ----
+home = os.environ["VIDEO_HELPER_HOME"]
+evil, good = os.path.join(home, "evil.bat"), os.path.join(home, "good.mp4")
+for p in (evil, good):
+    open(p, "wb").close()
+opened, shown, real = [], [], (a.start_file, a.open_path)
+a.start_file = opened.append
+a.open_path = lambda p, select=False: shown.append(p)
+rec = {"url": "https://www.pornhub.com/x", "height": 720, "status": a.DONE, "size": 1, "error": ""}
+bk = os.path.join(home, "from-someone.json")
+old_dir = app.settings["download_dir"]
+with open(bk, "w", encoding="utf-8") as f:
+    json.dump({"kind": a.BACKUP_KIND, "settings": {"download_dir": "\\\\evil\\share"}, "history": [
+        dict(rec, title="程式", time="2026-01-01 00:01", file=evil), dict(rec, title="好的", time="2026-01-01 00:02", file=good),
+        dict(rec, title="網路", time="2026-01-01 00:03", file="\\\\evil\\share\\a.mp4")]}, f)
+said = []
+a.messagebox.showinfo = lambda t, m, **k: said.append(m)
+app.import_settings(bk)
+by = {r.get("title"): r for r in app.history.items}
+ok(by["程式"]["file"] == "" and by["網路"]["file"] == "" and by["好的"]["file"] == good, "匯入：不是本機影片的路徑拿掉，紀錄留著")
+ok(app.settings["download_dir"] == old_dir and any("2 筆紀錄" in m and "在網路上" in m for m in said), "匯入：網路資料夾不套用，而且有說明")
+by["程式"]["file"] = evil                                   # 以前的版本已經匯入的
+app.web_play(app._hist_key(by["程式"]))
+ok(not opened and shown == [evil], "按播放：不是影片就不打開，只在資料夾裡選起來")
+app.web_play(app._hist_key(by["好的"]))
+ok(opened == [good], "按播放：影片照常打開")
+a.start_file, a.open_path = real
+
 app.quitting = True
 try:
     app.quit_app()

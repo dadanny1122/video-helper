@@ -153,4 +153,14 @@ try:
     ok(False, "壞網址不送")
 except ValueError:
     ok(True, "")
+# ---- 匯入的紀錄：檔案路徑不能照單全收 ----
+for p in ("C:\\v\\a.mp4", "D:/影片/b.MKV", "/home/x/c.webm"):
+    ok(VX.is_media_name(p) and not VX.is_network_path(p), p)
+for p in ("C:\\x\\a.exe", "a.mp4.bat", "a.mp4:b.exe", "a.lnk", "a", "", None, 5, ["a.mp4"], "a.mp4 .cmd", "a.mp4."):
+    ok(not VX.is_media_name(p), repr(p))
+for p in ("\\\\evil\\s\\a.mp4", "//evil/s/a.mp4", "\\/evil/s/a.mp4", "\\\\?\\UNC\\evil\\a.mp4", "\\\\.\\pipe\\a.mp4"):
+    ok(VX.is_network_path(p), p)
+rows, n = VX.clean_history([{"title": "好", "file": "C:\\v\\a.mp4"}, {"title": "壞", "file": "C:\\x\\a.exe"},
+                            {"title": "網路", "file": "\\\\evil\\s\\a.mp4"}, {"title": "失敗的", "file": ""}, "亂的"])
+ok(n == 2 and [r["file"] for r in rows[:4]] == ["C:\\v\\a.mp4", "", "", ""] and rows[2]["title"] == "網路" and rows[4] == "亂的", "只清路徑，紀錄留著")
 print(f"✅ 五個新功能：{N} 項都通過")
