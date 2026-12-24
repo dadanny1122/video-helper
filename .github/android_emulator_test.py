@@ -1066,9 +1066,10 @@ def pc_case():
         page = f"{MODE['scheme']}://www.pornhub.com/vh-test/p62?c=PC4"
         opened = screen(page, lambda: P62.get('PC4'))                           # App 重開過：配對、金鑰都要還在
         sent = opened and tap_text('把這一頁送到電腦', 40) and wait(lambda: ask('info')['got'], 30)
+        reading = bool(sent) and bool(see('（讀取中的影片）', sec=30))               # 先看到「讀取中」才給片名：片名沒跟著換就一定抓得到
         if sent:
             ask('status', status='下載中', progress=42, title='測試片', error='')
-        prog = see('測試片', '下載中 42%', sec=30)
+        prog = reading and see('測試片', '下載中 42%', sec=30)
         ok(L + 'P4 重開 App 後把這一頁送到電腦，看得到進度', bool(sent) and sent[-1][1] == page and sent[-1][3] is None and bool(prog),
            json.dumps({'電腦收到': sent, '畫面': texts()}, ensure_ascii=False))
         launch({'vh.test.builtin': 'off', 'vh.test.pcask': '1'})

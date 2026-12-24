@@ -278,6 +278,9 @@ object PcText {
         else -> "電腦的回覆有問題（$c），請確認電腦版是最新版"
     }
 
+    /** 電腦還沒讀到片名時，給的是網址 */
+    fun title(t: String): String = PcFinder.cleanName(t).let { if (it.startsWith("https://")) "（讀取中的影片）" else it }
+
     /** 電腦回的一列 → (狀態文字, 進度條 0～1000，沒有就 null) */
     fun row(status: String, progress: Double, error: String): Pair<String, Int?> {
         val bar = (progress.coerceIn(0.0, 100.0) * 10).toInt()
