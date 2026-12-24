@@ -553,6 +553,9 @@ def import_backup(path):
             continue
         if k == "close_action" and v not in CLOSE_CHOICES:
             continue
+        if k == "download_dir" and v and (not isinstance(v, str) or VX.is_network_path(v)):
+            warns.append("備份裡的下載資料夾在網路上，沒有套用；要用的話請自己在設定裡選")
+            continue
         if k == "download_dir" and v and not os.path.isdir(v):
             warns.append(f"下載資料夾「{v}」在這台電腦上不存在，改用預設的「下載」資料夾")
             v = ""
@@ -563,6 +566,10 @@ def import_backup(path):
     if hist is not None and not isinstance(hist, list):
         warns.append("紀錄格式不對，略過")
         hist = None
+    if hist:
+        hist, n = VX.clean_history(hist)
+        if n:
+            warns.append(f"{n} 筆紀錄的檔案不是這台電腦上的影片，已拿掉檔案位置（紀錄還在）")
     return s, hist, warns
 
 
@@ -2318,8 +2325,8 @@ def open_path(path, select=False):
         log.exception("打開檔案位置失敗：%s", path)
 
 
-def play_file(f):
-    """用電腦預設的播放器打開影片（open_path 給檔案只會打開它所在的資料夾）"""
+def start_file(f):
+    """叫系統用預設的程式打開。只能給程式自己產生的檔案或檢查過的影片，紀錄裡的檔案要走 play_file"""
     try:
         if sys.platform.startswith("win"):
             os.startfile(f)
@@ -2328,7 +2335,16 @@ def play_file(f):
         else:
             subprocess.Popen(["xdg-open", f])
     except Exception:
-        log.exception("播放失敗：%s", f)
+        log.exception("打不開：%s", f)
+
+
+def play_file(f):
+    """用電腦預設的播放器打開影片（open_path 給檔案只會打開它所在的資料夾）"""
+    if not VX.is_media_name(f):                 # 紀錄可能是從別人的備份匯入的：不是影片就不能「打開」，只在資料夾裡選起來
+        log.warning("不是影片檔，沒有打開：%s", os.path.splitext(str(f))[1][:10])
+        open_path(f, select=True)
+        return
+    start_file(f)
 
 
 # ======================================================================
@@ -6263,7 +6279,7 @@ class App:
         p = getattr(log, "log_path", None)
         if not (p and os.path.exists(p)):
             return {"ok": False, "msg": "目前還沒有日誌"}
-        play_file(p) if sys.platform.startswith("win") else open_path(p, select=True)
+        start_file(p) if sys.platform.startswith("win") else open_path(p, select=True)
 
     def web_open_data(self, _):
         open_path(data_dir())

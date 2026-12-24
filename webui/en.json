@@ -547,6 +547,7 @@
   "系統匣": "tray",
   "系統匣小圖示一直顯示": "Always show tray icon",
   "紀錄格式不對，略過": "History format is wrong, skipped",
+  "備份裡的下載資料夾在網路上，沒有套用；要用的話請自己在設定裡選": "The download folder in this backup is on the network, so it was not applied. Pick it yourself in Settings if you want it",
   "約 ": "about ",
   "累積 3 次以上就會開始校正預估": "Estimates start being corrected after 3+ downloads",
   "結束": "Quit",
@@ -1205,6 +1206,10 @@
   [
    "⚠ 名單裡已經有 {a} 筆也叫「{b}」、還沒撤銷的節點（通常是同一台重新配對留下的舊身分）。核准這筆之後，記得把舊的撤銷。",
    "⚠ The list already has {a} unrevoked nodes also named \"{b}\" (usually an old identity left from re-pairing the same computer). After approving this one, remember to revoke the old ones."
+  ],
+  [
+   "{a} 筆紀錄的檔案不是這台電腦上的影片，已拿掉檔案位置（紀錄還在）",
+   "{a} history record(s) pointed to something that is not a video on this PC; the file location was removed (the record is kept)"
   ],
   [
    "預設畫質「{a}」不認得，略過",

@@ -57,6 +57,31 @@ def has_pin(rec):
     return isinstance(rec, dict) and bool(rec.get("hash")) and bool(rec.get("salt"))
 
 
+# ---------- 紀錄裡的檔案路徑（備份檔可能是別人給的，不能照單全收）----------
+
+VIDEO_EXT = (".mp4", ".mkv", ".webm", ".m4v", ".mov", ".ts", ".m4a", ".flv", ".avi", ".3gp")
+
+
+def is_media_name(path) -> bool:
+    """副檔名是影片或聲音。只有這些才能交給 Windows「打開」：.exe、.bat、.lnk 一打開就會執行"""
+    return isinstance(path, str) and os.path.splitext(path)[1].lower() in VIDEO_EXT
+
+
+def is_network_path(path) -> bool:
+    r"""\\電腦\資料夾、\\?\、//…：光是看檔案在不在，Windows 就會連過去，還可能送出登入資訊"""
+    return isinstance(path, str) and path[:2].replace("/", "\\") == "\\\\"
+
+
+def clean_history(items):
+    """匯入的下載紀錄 → (紀錄, 拿掉幾個檔案路徑)。紀錄留著，只有不是本機影片的路徑清空"""
+    out, n = [], 0
+    for r in items:
+        if isinstance(r, dict) and r.get("file") and (not is_media_name(r["file"]) or is_network_path(r["file"])):
+            r, n = dict(r, file=""), n + 1
+        out.append(r)
+    return out, n
+
+
 class Lock:
     """鎖住／解鎖的狀態（只放記憶體）。打錯 5 次以後要等 30 秒，之後每次加倍，最多 15 分鐘"""
 
