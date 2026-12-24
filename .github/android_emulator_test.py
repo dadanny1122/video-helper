@@ -12,6 +12,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    A1 內建版關、沒有 uBO（基準：8 種都要連得出去，證明量法有效）／A2 內建版開／A3 內建版開＋uBO／A4 內建版關＋uBO：擋下 ≥ 1 種。
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
+G1～G8 只用加密連線、打不開的說明頁、網頁程序被收走後重開、全螢幕、清除瀏覽資料（P6-2；真的砍掉網頁程序）。
 U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）；K1 當機紀錄（P5-6，真的閃退一次）。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
@@ -78,6 +79,19 @@ var flashvars_1 = { video_title: 'test video', mediaDefinitions: [] };
   tick();
 })();
 </script></body></html>"""
+# P6-2：c＝案例代號；回報「打開時有沒有上次留下的 Cookie 和網站資料」，再各寫一份；go＝1 秒後前往的網址；點一下畫面＝全螢幕
+P62_PAGE = b"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>p62</title></head>
+<body style="background:#246;color:#fff;height:100vh"><h1>P62</h1><script>
+(function () {
+  var q = new URLSearchParams(location.search), ck = /vhp62=1/.test(document.cookie) ? 1 : 0, ls = localStorage.getItem('vhp62') ? 1 : 0;
+  document.cookie = 'vhp62=1; max-age=86400; path=/'; localStorage.setItem('vhp62', '1');
+  new Image().src = '/vh-test/p62r?c=' + q.get('c') + '&ck=' + ck + '&ls=' + ls + '&t=' + Date.now();
+  document.addEventListener('click', function () { document.documentElement.requestFullscreen(); });
+  if (q.get('go')) setTimeout(function () { location.href = q.get('go'); }, 1000);
+})();
+</script></body></html>"""
+P62 = {}                                     # c → [{'ck':…, 'ls':…}, …]：每載入一次多一筆
+PLAIN_URLS = []                              # 沒加密送出來的完整請求（只有測試網址）
 REPORTS = {}
 # P5-3：App 和瀏覽器核心自己會連的地方，要跟 docs/android/privacy.html 一致（android_release.py selftest 會核對）。多連了別的主機就不通過
 KNOWN_HOSTS = {
@@ -166,6 +180,14 @@ class Site(http.server.BaseHTTPRequestHandler):
         path = re.sub(r'^https?://[^/]+', '', self.path)
         if host not in TEST_HOSTS:
             PLAIN.append(host)
+        if self.path.startswith('http://'):
+            PLAIN_URLS.append(self.path)
+        if path.startswith('/vh-test/p62r'):
+            q = dict(x.split('=', 1) for x in path.split('?', 1)[1].split('&') if '=' in x)
+            P62.setdefault(q.get('c'), []).append({k: int(q.get(k, -1)) for k in ('ck', 'ls')})
+            return self.reply(204)
+        if path.startswith('/vh-test/p62'):
+            return self.reply(200, P62_PAGE, 'text/html; charset=utf-8')
         if path.startswith('/vh-test/report'):
             q = dict(x.split('=', 1) for x in path.split('?', 1)[1].split('&') if '=' in x)
             rec = {'ui': int(q.get('ui', -1)), 'ms': int(q.get('ms', -1)), 'host': host, 't': time.time()}
@@ -867,6 +889,117 @@ def list_case():
     wait(lambda: [x for x in metrics() if x.get('kind') == 'test-bg' and x.get('ev') == 'off'], 60)
 
 
+def p62_case():
+    """P6-2：加密連線、說明頁、網頁程序被收走、全螢幕、清除瀏覽資料。用真的畫面操作，不走捷徑"""
+    import urllib.parse
+    L = MODE['label']
+    off = {'vh.test.builtin': 'off'}
+
+    def url(c, go=''):
+        return f"{MODE['scheme']}://www.pornhub.com/vh-test/p62?c={c}" + ('&go=' + urllib.parse.quote(go, safe='') if go else '')
+
+    def seen(c, n=1, sec=60):
+        return wait(lambda: len(P62.get(c, [])) >= n, sec)
+
+    def got(kind, **kv):
+        return [x for x in metrics() if x.get('kind') == kind and all(x.get(k) == v for k, v in kv.items())]
+
+    def ui():
+        adb('shell', 'uiautomator', 'dump', '/sdcard/vh-ui.xml', check=False)
+        return adb('shell', 'cat', '/sdcard/vh-ui.xml', check=False)
+
+    def kill_tabs():
+        """砍掉這個 App 的網頁程序（App 自己的程序不動），跟系統記憶體不夠時一樣"""
+        ps = [l.split() for l in adb('shell', 'ps', '-A', '-o', 'PID,NAME', check=False).splitlines()]
+        pids = [p[0] for p in ps if len(p) == 2 and p[1].startswith(PKG + ':') and 'tab' in p[1].lower()]
+        if pids:
+            adb('shell', 'kill', '-9', *pids, check=False)
+        return len(pids)
+
+    def j(**kv):
+        return json.dumps(kv, ensure_ascii=False)
+    adb('shell', 'wm', 'size', '1080x2400')
+    adb('shell', 'wm', 'density', '400')
+
+    if MODE['scheme'] == 'https':
+        launch(off, url('G1', 'http://example.com/vh-test/p62?c=G1h'))
+        hit = seen('G1h')
+        leak = [u for u in PLAIN_URLS if 'G1h' in u]
+        ok(L + 'G1 點到 http 的網址：自動改走 https，沒有送出沒加密的請求', bool(hit) and not leak, j(到達=P62.get('G1h'), 沒加密=leak))
+        launch(off, url('G2', 'http://nohttps.example.org/vhsecret'))
+        e = wait(lambda: got('load-error'), 60) or []
+        leak = [u for u in PLAIN_URLS if 'vhsecret' in u]
+        ok(L + 'G2 網站沒有 https：擋下來並顯示說明頁，網址沒有外洩', bool(e) and not leak, j(error=e, leak=leak))
+
+    launch(off, url('G3'))
+    first = seen('G3')
+    n = kill_tabs()
+    back = seen('G3', 2)
+    ok(L + 'G3 正在看的網頁程序被砍：自己重新打開同一頁', bool(first) and n > 0 and bool(back) and bool(got('tab-revived')),
+       j(砍掉=n, load=P62.get('G3'), lost=got('tab-lost'), revived=got('tab-revived')))
+
+    launch(off, url('G4'))
+    first = seen('G4')
+    adb('shell', 'input', 'keyevent', '223')     # 關螢幕＝App 到背景
+    time.sleep(5)
+    n = kill_tabs()
+    time.sleep(6)
+    early = got('tab-revived')
+    adb('shell', 'input', 'keyevent', '224')
+    adb('shell', 'wm', 'dismiss-keyguard', check=False)
+    back = seen('G4', 2)
+    ok(L + 'G4 在背景時網頁程序被收走：背景不重開，回到畫面才重開同一頁', bool(first) and n > 0 and not early and bool(back),
+       j(砍掉=n, 太早重開=early, load=P62.get('G4'), lost=got('tab-lost'), revived=got('tab-revived')))
+
+    launch(off, url('G5'))
+    seen('G5')
+    time.sleep(2)
+    adb('shell', 'input', 'tap', '540', '1300')
+    on = wait(lambda: got('full', on=True), 30)
+    time.sleep(2)
+    x = ui()
+    adb('shell', 'input', 'keyevent', '4')
+    gone = wait(lambda: got('full', on=False), 30)
+    time.sleep(2)
+    y = ui()
+    ok(L + 'G5 全螢幕：網址列收起來；按返回先離開全螢幕，網頁還在',
+       bool(on) and 'text="⋮"' not in x and bool(gone) and 'text="⋮"' in y and len(P62.get('G5', [])) == 1,
+       j(full=got('full'), 全螢幕時有選單鈕='text="⋮"' in x, 離開後有選單鈕='text="⋮"' in y, load=P62.get('G5')))
+
+    def ext_files():
+        """擴充功能自己的資料檔（內建版的設定存在這裡）"""
+        t = adb('shell', f"run-as {PKG} sh -c 'ls -d files/mozilla/*/storage/default/moz-extension*/idb/*.sqlite 2>/dev/null'", check=False)
+        return sorted(re.findall(r'moz-extension\S+\.sqlite', t))
+
+    def visit(c):
+        launch(off, url(c))
+        seen(c)
+        return (P62.get(c) or [{}])[-1]
+    visit('G6a')
+    kept = visit('G6b')
+    ext0 = ext_files()
+    asked = tap_text('⋮', 30) and tap_text('清除瀏覽資料…', 30) and tap_text('清除', 30)
+    done = wait(lambda: got('clear-data'), 60) or [{}]
+    ext1 = ext_files()
+    after = visit('G6c')
+    ok(L + 'G6 清除瀏覽資料：清之前留得住，清完 Cookie 和網站資料都沒了',
+       kept == {'ck': 1, 'ls': 1} and bool(asked) and done[-1].get('ok') is True and after == {'ck': 0, 'ls': 0},
+       j(清之前=kept, 清除=done[-1], 清之後=after))
+    ok(L + 'G7 清除瀏覽資料：擴充功能自己的資料還在', bool(ext0) and set(ext0) <= set(ext1), j(前=ext0, 後=ext1))
+    asked = tap_text('⋮', 30) and tap_text('清除瀏覽資料…', 30) and tap_text('每次開 App 都清', 30)
+    time.sleep(2)                                # 讓設定寫進檔案，再強制停止
+    auto = visit('G8')
+    d = got('clear-data')
+    undo = tap_text('⋮', 30) and tap_text('清除瀏覽資料…', 30) and tap_text('關閉自動清除', 30)
+    time.sleep(2)
+    again = visit('G8b')
+    ok(L + 'G8 每次開 App 都清：重開就清掉；關閉之後會留住',
+       bool(asked) and auto == {'ck': 0, 'ls': 0} and bool(d and d[-1].get('ok')) and bool(undo) and again == {'ck': 1, 'ls': 1},
+       j(自動清除後=auto, clear=d, 關閉後=again))
+    adb('shell', 'wm', 'size', 'reset')
+    adb('shell', 'wm', 'density', 'reset')
+
+
 def button_case():
     """P3-5b 按了「下載」之後走新方式還是舊方式（假下載，不連網）"""
     launch({'vh.test.builtin': 'off', 'vh.test.btn': '1'})
@@ -896,6 +1029,7 @@ def run_cases(ca_b64):
     page_case('2 內建版開', 'on', expect_ui=True)
     a2 = ad_case('A2 擋廣告：內建版開', 'on', 'r1')
     hosts_case()
+    p62_case()                         # 在 W1 之後：這裡會故意去連沒有 https 的網站
     # 3 裝 uBO：從假網站下載固定版本的 xpi（CI 已核對 sha256）；權限確認框照樣跳，按「安裝」
     TRACE['on'] = True                 # 從這裡開始，每次重開 App 前記下擴充紀錄（找 uBO 在哪一步不見）
     DIAG['on'] = True                  # 方案 B：從裝 uBO 開始的項目只記錄、不算通過條件

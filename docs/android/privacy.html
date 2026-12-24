@@ -54,6 +54,7 @@
 <ul>
   <li><b>網站資料</b>：Cookie、快取、登入狀態，跟一般瀏覽器一樣，只存在手機裡。</li>
   <li><b>下載清單</b>：檔名、來源網站、進度。完成或停下來的紀錄保留 7 天；下載完成或取消後，影片網址會馬上刪掉。</li>
+  <li><b>目前的網址</b>（v0.1.4 起）：App 在背景被系統關掉時，手機系統會暫時記住你正在看的網址，回來才打得開同一頁；App 不會寫進自己的檔案。</li>
   <li><b>影片</b>：存在手機的「下載／VideoHelper」。別的 App（例如相簿、檔案管理）看得到，移除 Video Helper 也不會刪掉。</li>
   <li><b>原生紀錄</b>（⋮ → 進階）：只記動作、結果和網站名稱，不記完整網址和檔名；App 關掉就沒了。只有你按「複製」才會離開 App。</li>
 </ul>
@@ -65,6 +66,7 @@
 <h2>怎麼清掉</h2>
 <ul>
   <li><b>下載清單</b>：⋮ →「下載清單」，可以清一筆，或按「清除已完成」全部清掉。</li>
+  <li><b>瀏覽資料</b>（v0.1.4 起）：⋮ →「清除瀏覽資料」，會清掉 Cookie、登入狀態、網站存的資料、快取，並關掉所有分頁；影片、下載清單、擴充功能不會動。也可以設定成每次開 App 都先清掉。</li>
   <li><b>全部清掉</b>：手機「設定 → 應用程式 → Video Helper → 儲存空間 → 清除資料」。設定、Cookie、下載清單和擴充功能都會一起清掉，影片要自己到「下載／VideoHelper」刪。</li>
 </ul>
 
@@ -87,6 +89,7 @@
   <li>The app itself contacts: GitHub (home page; a version check at most once a day, which you can turn off), DuckDuckGo (when you type words instead of an address), Google Safe Browsing (lists are checked on your phone; only a partial hash is sent on a possible match), and Mozilla (certificate, blocklist and add-on updates; add-on IDs and versions are sent; plus an unencrypted connectivity check to a fixed address). Feedback goes to the author only when you press send.</li>
   <li>Cookies and the download list stay on your phone and are not backed up to the cloud. Finished downloads stay in the list for 7 days; the video address is deleted as soon as a download completes or is cancelled.</li>
   <li>Crash records (time, version, error type, code location) stay on the phone and leave it only if you copy them.</li>
+  <li>From v0.1.4: menu ⋮ → "清除瀏覽資料" clears cookies, logins, site data and cache (saved videos, the download list and extensions are kept). Only encrypted (https) sites are opened by default.</li>
   <li>To erase everything: Android Settings → Apps → Video Helper → Storage → Clear data. Saved videos stay in Download/VideoHelper until you delete them.</li>
 </ul>
 </section>
