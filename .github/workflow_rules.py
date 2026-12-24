@@ -7,6 +7,8 @@
   R4  發布用的 workflow（RELEASE）不能用快取：快取大家共用，別的工作能放東西進去
   R5  每個 workflow 都要寫 permissions，不能用 write-all
   R6  一律不准 pull_request_target
+  R7  Windows 的步驟用 pwsh（沒寫 shell 就是它）連跑好幾個指令時，只看得到最後一個的成敗，前面失敗照樣綠燈
+      → 寫 shell: bash，或下一行檢查 $LASTEXITCODE（2026-12-24 發現有測試因此假綠燈了一個多月）
 
 用法：python3 .github/workflow_rules.py [資料夾]
       python3 .github/workflow_rules.py --selftest
@@ -24,12 +26,20 @@ RELEASE = ('build.yml', 'android-release.yml')
 ALLOW_ACTIONS = {('android-release.yml', 'softprops/action-gh-release')}
 INSTALL = re.compile(r'\b(?:pip3?|pipx|uv|npm|npx|yarn|pnpm|gem|cargo|go)\s+(?:-\S+\s+)*(?:install|i|ci|add|get|download|exec|run|pip)\b|\bnpx\s|\bpyinstaller\s|\bgradlew?\s')
 PIP = re.compile(r'\bpip3?\s+(?:-\S+\s+)*(?:install|download)\b[^\n;|&]*')
+# 會回傳成敗代碼的外部程式（PowerShell 自己的指令出錯會直接停，不算）
+NATIVE = re.compile(r'^(?:&\s*)?(?:python3?|pip3?|node|npm|npx|git|gh|pyinstaller|ruff|pytest|curl|\./\S+|\S+\.exe)\b')
 NPM = re.compile(r'\bnpm\s+(?:-\S+\s+)*(?:install|i|ci|add|exec)\b[^\n;|&]*')
 
 
 def steps_text(run):
     """拿掉註解和行尾的反斜線，指令才會完整"""
     return re.sub(r'\\\n\s*', ' ', '\n'.join(x for x in run.splitlines() if not x.lstrip().startswith('#')))
+
+
+def hidden_failures(run):
+    """pwsh 裡，後面還有別的指令、又沒檢查 $LASTEXITCODE 的外部程式"""
+    lines = [x.strip() for x in run.replace('`\n', ' ').splitlines() if x.strip()]
+    return [a for a, b in zip(lines, lines[1:]) if NATIVE.match(a) and 'LASTEXITCODE' not in a + b]
 
 
 def writes(perm):
@@ -51,10 +61,15 @@ def check(name, wf):
         w = writes(b.get('permissions', wf.get('permissions')))
         if 'write-all' in w:
             bad.append(f'{where}：R5 write-all')
+        windows = 'windows' in str(b.get('runs-on', '')) + str(b.get('strategy', ''))
+        shell = next((x['run']['shell'] for x in (b.get('defaults') or {}, wf.get('defaults') or {}) if (x.get('run') or {}).get('shell')), None)
         for s in b.get('steps') or []:
             uses, run = s.get('uses', '').split('@')[0], steps_text(s.get('run') or '')
             if w and uses and not uses.startswith(('actions/', './')) and (name, uses) not in ALLOW_ACTIONS:
                 bad.append(f'{where}：R3 有寫入權限（{"、".join(w)}）卻用了第三方 action {uses}')
+            if re.match(r'pwsh|powershell', s.get('shell') or shell or ('pwsh' if windows else 'bash')):
+                for cmd in hidden_failures(run):
+                    bad.append(f'{where}：R7 pwsh 會蓋掉這行的失敗，改用 shell: bash：{cmd[:80]}')
             if w and INSTALL.search(run):
                 bad.append(f'{where}：R1 有寫入權限（{"、".join(w)}）卻安裝套件或打包：{INSTALL.search(run).group(0).strip()}')
             for cmd in PIP.findall(run):
@@ -96,6 +111,13 @@ def selftest():
     assert one(name='build.yml', uses='actions/setup-python@1', **{'with': {'cache': 'pip'}}) == ['R4']
     assert one(top=False, run='true') == ['R5'] and one(on='pull_request_target', run='true') == ['R6']
     assert [re.search(r'R\d', x).group(0) for x in check('x', {'on': 'push', 'permissions': 'write-all', 'jobs': {'j': {'steps': [{'run': ok}]}}})] == ['R5', 'R1']
+    # R7：pwsh 連跑兩個，第一個失敗看不到
+    def win(run, on='windows-latest', **step):
+        return [re.search(r'R\d', x).group(0) for x in check('x', {'on': 'push', 'permissions': {}, 'jobs': {'j': {'runs-on': on, 'steps': [{'run': run, **step}]}}})]
+    two = 'python a.py\npython b.py\n'
+    assert win(two) == ['R7'] and win(two, shell='pwsh') == ['R7'] and win(two, shell='bash') == [] and win(two, on='ubuntu-24.04') == []
+    assert win(two, on='ubuntu-24.04', shell='pwsh') == ['R7'] and win('python a.py') == [] and win('$x = 1\npython a.py') == []
+    assert win('python a.py\nif ($LASTEXITCODE -ne 0) { exit 1 }\nWrite-Output ok') == [] and win('./a.exe | Tee-Object x\nWrite-Output ok') == ['R7']
     # 上層的權限會傳給沒寫 permissions 的工作
     assert len(check('x', {True: 'push', 'permissions': {'contents': 'write'}, 'jobs': {'j': {'steps': [{'run': ok}]}}})) == 1
     print('selftest OK')
@@ -114,7 +136,7 @@ def main():
         print(f'::error title=workflow 規則::{x}')
     if bad or not files:
         raise SystemExit(1)
-    print(f'::notice title=workflow 規則::{len(files)} 個 workflow 都符合 R1～R6')
+    print(f'::notice title=workflow 規則::{len(files)} 個 workflow 都符合 R1～R7')
 
 
 if __name__ == '__main__':

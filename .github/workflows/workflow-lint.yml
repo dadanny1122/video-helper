@@ -2,7 +2,7 @@ name: Workflow security
 
 # P6-1（docs/infra/07-打包流程加固.md）：改了 .github 就檢查 workflow 有沒有危險寫法
 #   zizmor            通用檢查（注入、沒鎖版本、憑證外洩…），例外寫在 .github/zizmor.yml
-#   workflow_rules.py 這個專案自己的規則 R1～R6（有寫入權限的工作不能裝套件…）
+#   workflow_rules.py 這個專案自己的規則 R1～R7（有寫入權限的工作不能裝套件…）
 on:
   pull_request:
     paths: ['.github/**']

@@ -193,5 +193,5 @@ ok(Junk.who == [threading.get_ident()], "視窗自己每 2 秒回收一次，記
 gate.set()
 app.quit_app()
 ok(not app.link.running, "關程式：服務一起關")
-print(f"::notice title=手機連動（視窗）::{N[0]} 項全部通過")
+print(f"::notice title=手機連動（視窗）::{N[0]} 項全部通過", flush=True)      # 下一行直接離開，不 flush 就印不出來
 os._exit(0)

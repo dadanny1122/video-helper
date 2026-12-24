@@ -73,7 +73,7 @@
 | Workflow | 什麼時候 | 做什麼 | Secret |
 |---|---|---|---|
 | `build.yml` | 改了電腦版 | ffmpeg／audit／compat／build（唯讀）→ sign（簽章）→ selfcheck（唯讀，跑 EXE）→ publish（只有這裡能改發布頁）→ notify（#進度）；P6-1 `docs/infra/07` | `DISCORD_WEBHOOK` |
-| `workflow-lint.yml` | 改了 `.github/**` | zizmor（例外 `.github/zizmor.yml`）＋`.github/workflow_rules.py`（R1～R6） | — |
+| `workflow-lint.yml` | 改了 `.github/**` | zizmor（例外 `.github/zizmor.yml`）＋`.github/workflow_rules.py`（R1～R7） | — |
 | `userscript.yml` | 腳本 `@version` 改了 | 通知 #進度 | `DISCORD_WEBHOOK` |
 | `manual.yml` | 說明書改了 | 更新 #使用手冊（修改原本的訊息） | `DISCORD_MANUAL_WEBHOOK` |
 | `site-check.yml` | 每天 9:17 | 檢查網站改版，狀態變了才通知 #進度 | `DISCORD_WEBHOOK` |
