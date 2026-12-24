@@ -126,7 +126,7 @@
 | **Android 版的簽章金鑰**（P5-2） | 有人拿到金鑰、發布假的更新 | 金鑰放在 GitHub 的 environment，只准 main 用，每次發布都要擁有者按核准才讀得到；編譯和簽章分開，執行第三方套件的工作碰不到金鑰；憑證指紋寫在 `android/gradle.properties` 和發布頁 |
 | Dependabot | 套件出新版或修漏洞時沒跟上 | 自動開 PR；新版先放 7 天（修漏洞的更新不用等） |
 
-沒做的：Windows 程式碼簽章（Authenticode，讓 Windows 不跳「不明發行者」），要付費憑證。
+還沒做的：Windows 程式碼簽章（Authenticode，讓 Windows 不跳「不明發行者」），準備申請免費的開源簽章，見 [Code signing policy](docs/code-signing-policy.md)。
 
 EXE 裡的密碼學元件：`cryptography`（v1.28.4 起，給之後的「節點連線」功能建立與簽發憑證用；版本與指紋同樣寫死在 `requirements.txt`、同樣過 pip-audit 與 SBOM）。TLS 連線本身一律用 Python 標準庫 `ssl`。這個版本還沒有任何節點連線功能，只是把元件先打包進去並在發布前自檢「能不能簽憑證」。
 

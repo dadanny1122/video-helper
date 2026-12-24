@@ -29,6 +29,14 @@ import video_helper_app as a  # noqa: E402
 fails, passed = 0, 0
 PAGE = "https://www.xvideos.com/video.abc123/test"
 
+WINDOWS = []                      # 開過的視窗都留著：舊的如果被下載的執行緒回收，Tcl 會讓整個程式中止（Tcl_AsyncDelete）
+
+
+def new_app():
+    import tkinter as tk
+    WINDOWS.append(a.App(tk.Tk()))
+    return WINDOWS[-1]
+
 
 def ok(cond, msg):
     global fails, passed
@@ -128,8 +136,7 @@ class Site:
 
 def child():
     """分身：開程式、加一部影片開始下載，等著被強制關掉"""
-    import tkinter as tk
-    app = a.App(tk.Tk())
+    app = new_app()
     base, out = sys.argv[3], sys.argv[4]
     fmt = {"id": sys.argv[5], "height": 720, "size": SIZE, "exact": True, "audio": True, "direct": True, "url": base + "v.mp4",
            "headers": {}, "media": {"url": base + "v.mp4", "referer": PAGE, "title": "被強制關掉"}}
@@ -338,9 +345,7 @@ ok(VQ.TEMP_RE.match(".mp4.part-Frag12") and VQ.TEMP_RE.match(".fhls-720.mp4.part
    and not VQ.TEMP_RE.match(".mp4.txt") and not VQ.TEMP_RE.match(" (2).mp4"), "只認自己的暫存檔")
 
 # ---------- 5. 真的程式：重拿位址、從網頁重送、關掉再打開、被強制關掉 ----------
-import tkinter as tk  # noqa: E402
-
-app = a.App(tk.Tk())
+app = new_app()
 app.settings["download_dir"] = out
 
 
@@ -411,7 +416,7 @@ t9 = add("還在排隊", url=PAGE.replace("abc123", "zzz999"))
 app.quit_app()
 saved = json.load(open(os.path.join(HOME, "queue.json"), encoding="utf-8"))["tasks"]
 ok([x["title"] for x in saved] == ["關掉再開", "還在排隊"] and saved[0]["root"], "下載到一半關掉程式：兩部都記得")
-app = a.App(tk.Tk())
+app = new_app()
 app.analyze_fn = page_blocked
 ok(app.restored == 2 and [x["status"] for x in app.queue.tasks] == [a.PAUSED] * 2 and app.queue.tasks[0]["progress"] >= 25, "重新打開：都在，先暫停，不會自己連網")
 site.reset()
@@ -442,7 +447,7 @@ ok(len(rows) == 1 and rows[0]["root"], "程式被強制關掉：佇列裡還有�
 for f in ("queue.json",):
     if rows:
         shutil.copy(qf, os.path.join(HOME, f))
-app = a.App(tk.Tk())
+app = new_app()
 t = app.queue.tasks[0] if app.queue.tasks else {"status": "沒有", "root": ""}
 kept = leftover(t["root"] + ".mp4") if t["root"] else 0
 app.toggle_pause()

@@ -26,6 +26,7 @@ on:
       - 'vh_updater.py'
       - 'vh_extras.py'
       - 'vh_queue.py'
+      - '.github/exe_version.py'
       - '.github/resume_test.py'
       - '.github/extras_test.py'
       - '.github/extras_app_test.py'
@@ -257,10 +258,16 @@ jobs:
           $s.SetOutputToWaveFile("$PWD\speech.wav"); $s.Speak("Hello world. This is a subtitle test."); $s.Dispose()
           python -c "import video_helper_app as v; r = v.make_subtitles('speech.wav', 'en', 'tiny'); t = open(r['orig'], encoding='utf-8-sig').read(); print('::notice title=AI subtitle::' + t.replace(chr(10), ' | ')); assert 'hello' in t.lower(), t; assert v.WHISPER_FALLBACKS[0] == 0, '防幻聽選項（VAD）沒生效'; print('::notice title=防幻聽::人聲偵測＋防重複選項有生效')"
 
+      - name: EXE version info (product name, version)
+        shell: bash
+        env:
+          V: ${{ steps.ver.outputs.v }}
+        run: python -I .github/exe_version.py "$V" version_info.txt
+
       # Pillow 只用來畫系統匣圖示，用不到的圖片格式（AVIF、WebP…）不包進去
       - name: Build exe
         run: >
-          pyinstaller --onefile --windowed --name VideoHelper
+          pyinstaller --onefile --windowed --name VideoHelper --version-file version_info.txt
           --collect-all yt_dlp --collect-submodules pystray --collect-data sv_ttk
           --add-binary "ffmpeg_bin/ffmpeg.exe;ffmpeg" --add-binary "ffmpeg_bin/ffprobe.exe;ffmpeg"
           --add-data "nexus/net/sites.json;nexus/net"
@@ -273,6 +280,13 @@ jobs:
           --exclude-module PIL.ImageQt --exclude-module PIL.ImageTk
           --exclude-module imageio_ffmpeg --exclude-module numpy
           video_helper_app.py
+
+      - name: EXE version info matches the program
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+          V: ${{ steps.ver.outputs.v }}
+        run: python -I .github/exe_version.py --check "$V" dist/VideoHelper.exe
 
       - name: Run the finished exe once (self-test, no window)
         shell: bash
