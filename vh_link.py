@@ -13,6 +13,7 @@
 """
 import base64
 import binascii
+import ctypes
 import hashlib
 import hmac
 import ipaddress
@@ -27,6 +28,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import uuid
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 
@@ -103,6 +105,112 @@ def lan_addresses() -> list:
     except OSError:
         pass
     return sorted((a for a in out if is_lan(a)), key=lambda a: (not a.startswith("192.168."), a))
+
+
+# ---- Windows 把目前的網路當成「公用」還是「私人」（防火牆預設只放行私人網路）----
+
+class _IpString(ctypes.Structure):
+    pass
+
+
+_IpString._fields_ = [("next", ctypes.POINTER(_IpString)), ("ip", ctypes.c_char * 16), ("mask", ctypes.c_char * 16),
+                      ("context", ctypes.c_uint32)]
+
+
+class _Adapter(ctypes.Structure):       # IP_ADAPTER_INFO，只寫到用得到的欄位
+    pass
+
+
+_Adapter._fields_ = [("next", ctypes.POINTER(_Adapter)), ("combo", ctypes.c_uint32), ("name", ctypes.c_char * 260),
+                     ("desc", ctypes.c_char * 132), ("alen", ctypes.c_uint32), ("addr", ctypes.c_ubyte * 8),
+                     ("index", ctypes.c_uint32), ("type", ctypes.c_uint32), ("dhcp", ctypes.c_uint32),
+                     ("current", ctypes.c_void_p), ("ips", _IpString), ("gateways", _IpString)]
+
+
+def _chain(node):
+    while True:
+        yield node.ip.decode("ascii", "replace")
+        if not node.next:
+            return
+        node = node.next.contents
+
+
+def _adapters() -> dict:
+    """網卡編號 → 位址；只算有閘道的（真的接到路由器）。VMware 這類虛擬網卡沒有閘道，常被當成公用，不能算"""
+    fn = ctypes.WinDLL("iphlpapi").GetAdaptersInfo
+    size = ctypes.c_ulong(0)
+    fn(None, ctypes.byref(size))
+    if not size.value:
+        return {}
+    buf = ctypes.create_string_buffer(size.value)
+    if fn(buf, ctypes.byref(size)):
+        return {}
+    out, a = {}, ctypes.cast(buf, ctypes.POINTER(_Adapter)).contents
+    while True:
+        if any(g not in ("", "0.0.0.0") for g in _chain(a.gateways)):
+            out[uuid.UUID(a.name.decode("ascii"))] = [ip for ip in _chain(a.ips) if ip not in ("", "0.0.0.0")]
+        if not a.next:
+            return out
+        a = a.next.contents
+
+
+def _com(ptr, slot, *args):
+    """叫 COM 介面的第 slot 個函式；回傳 HRESULT"""
+    table = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *(type(a) for a in args))(table[slot])(ptr, *args)
+
+
+def _categories() -> dict:
+    """網卡編號 → 0 公用／1 私人／2 網域（Windows 的 INetworkListManager，不用系統管理員、不開別的程式）"""
+    ole = ctypes.WinDLL("ole32")
+    ole.CoCreateInstance.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_void_p]
+    out, held = {}, []
+
+    def take(ptr, slot):
+        """叫一個「把結果放在最後一個參數」的函式，拿到的介面記下來，最後一起放掉"""
+        p = ctypes.c_void_p()
+        if _com(ptr, slot, ctypes.cast(ctypes.byref(p), ctypes.c_void_p)) != 0 or not p.value:
+            return None
+        held.append(p)
+        return p
+
+    started = ole.CoInitializeEx(None, 0) in (0, 1)
+    try:
+        m = ctypes.c_void_p()
+        if ole.CoCreateInstance(uuid.UUID("DCB00C01-570F-4A9B-8D69-199FDBA5723B").bytes_le, None, 0x17,
+                                uuid.UUID("DCB00000-570F-4A9B-8D69-199FDBA5723B").bytes_le, ctypes.byref(m)) or not m.value:
+            return {}
+        held.append(m)
+        conns = take(m, 9)                                    # GetNetworkConnections
+        while conns:
+            conn, n = ctypes.c_void_p(), ctypes.c_uint32(0)
+            if _com(conns, 8, ctypes.c_uint32(1), ctypes.cast(ctypes.byref(conn), ctypes.c_void_p),       # Next
+                    ctypes.cast(ctypes.byref(n), ctypes.c_void_p)) != 0 or not conn.value:
+                break
+            held.append(conn)
+            guid, cat = ctypes.create_string_buffer(16), ctypes.c_int(-1)
+            net = take(conn, 7)                               # GetNetwork
+            if (net and _com(conn, 12, ctypes.cast(guid, ctypes.c_void_p)) == 0               # GetAdapterId
+                    and _com(net, 18, ctypes.cast(ctypes.byref(cat), ctypes.c_void_p)) == 0):   # GetCategory
+                out[uuid.UUID(bytes_le=guid.raw)] = cat.value
+        return out
+    finally:
+        for p in reversed(held):
+            _com(p, 2)                                        # Release
+        if started:
+            ole.CoUninitialize()
+
+
+def public_addresses() -> set:
+    """這台電腦的位址裡，Windows 當成「公用網路」的；問不到就當作沒有（只是用來提醒，不能擋住配對）"""
+    if sys.platform != "win32":
+        return set()
+    try:
+        cats = _categories()
+        return {ip for g, ips in _adapters().items() if cats.get(g) == 0 for ip in ips if is_lan(ip)}
+    except Exception as e:
+        log.info("手機連動：問不到網路類型（%s）", type(e).__name__)
+        return set()
 
 
 def clean_name(s, fallback):

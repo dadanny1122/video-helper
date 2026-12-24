@@ -82,6 +82,21 @@ def texts(w):
     return out
 
 
+def shown_texts(w):
+    """只算真的放在畫面上的"""
+    return [str(c.cget("text")) for c in walk(w) if isinstance(c, ttk.Label) and c.winfo_manager()]
+
+
+def entries(w):
+    return [c for c in walk(w) if isinstance(c, ttk.Entry)]
+
+
+def walk(w):
+    for c in w.winfo_children():
+        yield c
+        yield from walk(c)
+
+
 def press(w, label):
     for c in w.winfo_children():
         if isinstance(c, ttk.Button) and str(c.cget("text")) == label:
@@ -124,6 +139,22 @@ shot("phone-1-off")
 pressed = press(app.phone_win, "配對手機")
 ok(pressed and app.link.pairing() and app.settings["link_enabled"], f"按「配對手機」：打開服務、開始收手機 {app.link_error}")
 drain(0.6)
+HINT = "公用網路"
+ok(not any(HINT in t for t in shown_texts(app.phone_win)), "私人網路：不顯示提醒")
+app.phone_code_var.set("12")                               # 號碼打到一半
+a.VL.public_addresses = lambda: {"127.0.0.1"}
+drain(6, lambda: any(HINT in t for t in shown_texts(app.phone_win)))
+ok(any(HINT in t for t in shown_texts(app.phone_win)), "Windows 當成公用網路：配對時提醒")
+ok(app.phone_code_var.get() == "12" and "12" in [e.get() for e in entries(app.phone_win)], "提醒出現時，打到一半的號碼還在")
+drain(0.3)
+hint = next(c for c in walk(app.phone_win) if isinstance(c, ttk.Label) and HINT in str(c.cget("text")))
+ok(hint.winfo_height() >= hint.winfo_reqheight()
+   and hint.winfo_rooty() + hint.winfo_height() <= app.phone_win.winfo_rooty() + app.phone_win.winfo_height(), "提醒整段都看得到，沒有被視窗切掉")
+shot("phone-1b-public")
+a.VL.public_addresses = lambda: {"192.168.99.99"}          # 別張網卡是公用的，跟我們沒關係
+drain(6, lambda: not any(HINT in t for t in shown_texts(app.phone_win)))
+ok(not any(HINT in t for t in shown_texts(app.phone_win)), "改好了（或是別張網卡）：提醒自己消失")
+app.phone_code_var.set("")
 ph = P.Phone(app.link.port, "Pixel 11 Pro")
 st, code = bg(ph.begin)
 app.phone_code_var.set("000000" if code != "000000" else "000001")
@@ -191,7 +222,16 @@ ok(not gc.isenabled() and not Junk.who, "自動回收關著")
 drain(4, lambda: Junk.who)
 ok(Junk.who == [threading.get_ident()], "視窗自己每 2 秒回收一次，記憶體不會一直長")
 gate.set()
-app.quit_app()
+# 從系統匣結束：視窗關掉之後，同一輪 poll 不能再去更新畫面（以前日誌會多一個 TclError）
+errors = []
+root.report_callback_exception = lambda t, e, tb: errors.append(f"{t.__name__}: {e}")
+app._tick = 9                                              # 下一輪剛好要更新標題列
+app.q.put(("tray_quit", None))
+try:
+    drain(10, lambda: app.quitting)
+except tk.TclError:
+    pass                                                   # 視窗已經關了，測試自己的 update() 會丟這個
+ok(app.quitting and not errors, f"從系統匣結束：沒有留下錯誤 {errors[:1]}")
 ok(not app.link.running, "關程式：服務一起關")
 print(f"::notice title=手機連動（視窗）::{N[0]} 項全部通過", flush=True)      # 下一行直接離開，不 flush 就印不出來
 os._exit(0)

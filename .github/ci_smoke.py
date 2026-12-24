@@ -1,5 +1,5 @@
 """GitHub Actions 打包前的檢查：在 Windows 上打開視窗、走過各分頁，並確認內建 ffmpeg 能用"""
-import os, sys, subprocess, tempfile, traceback
+import os, sys, subprocess, tempfile, time, traceback
 
 
 def _report(exc_type, exc, tb):
@@ -74,7 +74,14 @@ if sys.platform == "win32":
     assert _img is not None, "拖動快照拍不到畫面（PrintWindow 失敗或全黑）"
     assert abs(_img.width() - r.winfo_width()) <= 2 and abs(_img.height() - r.winfo_height()) <= 2, \
         f"快照大小不對：{_img.width()}x{_img.height()} vs {r.winfo_width()}x{r.winfo_height()}"
-    app._drag = {"freeze": "", "size": (r.winfo_width(), r.winfo_height())}
+    # 剛才換大小可能真的觸發了一次「拖動中」：等它自己結束，不然它的心跳會動到下面這份假資料
+    _t = time.time()
+    while getattr(app, "_drag", None) and time.time() - _t < 5:
+        r.update()
+    assert not getattr(app, "_drag", None), "拖動狀態沒有自己結束"
+    _now = time.time()
+    app._drag = {"t0": _now, "last": _now, "beats": 0, "maxgap": 0.0, "expose": {}, "page": "測試", "win": "主視窗",
+                 "size": (r.winfo_width(), r.winfo_height()), "freeze": ""}
     app._drag_freeze(); r.update()
     assert app._frozen is not None and app._frozen.winfo_ismapped()
     app._drag_unfreeze(); app._drag = None; r.update()
