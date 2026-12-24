@@ -30,6 +30,10 @@ on:
       - '.github/extras_test.py'
       - '.github/extras_app_test.py'
       - 'vh_feedback.py'
+      - 'vh_link.py'
+      - '.github/link_test.py'
+      - '.github/link_app_test.py'
+      - 'docs/link/vectors.json'
       - '.github/updater_test.py'
       - '.github/update_e2e.py'
       - '.github/ci/audit.txt'
@@ -227,6 +231,16 @@ jobs:
           PYTHONUTF8: "1"
         run: python .github/resume_test.py
 
+      # P7-1 手機連動：真的開服務，演一支手機和各種壞人（中間人、重送、偽造、占著不說話、內網位址…），再走一次真的視窗
+      - name: Phone link test (pairing, forgery, replay, flood)
+        timeout-minutes: 8
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+        run: |
+          python .github/link_test.py
+          python .github/link_app_test.py
+
       # 網路流量測試：記錄電腦版所有對外連線，連到 SECURITY.md 清單以外的地方就失敗（擋發布）
       - name: Network allowlist test
         timeout-minutes: 15
@@ -265,7 +279,7 @@ jobs:
           --add-binary "ffmpeg_bin/ffmpeg.exe;ffmpeg" --add-binary "ffmpeg_bin/ffprobe.exe;ffmpeg"
           --add-data "nexus/net/sites.json;nexus/net"
           --add-data "webui;webui" --add-data "CHANGELOG.md;."
-          --hidden-import webui --hidden-import webui.i18n --hidden-import vh_updater --hidden-import vh_extras --hidden-import vh_queue --hidden-import vh_feedback --hidden-import webview.platforms.winforms --hidden-import webview.platforms.edgechromium
+          --hidden-import webui --hidden-import webui.i18n --hidden-import vh_updater --hidden-import vh_extras --hidden-import vh_queue --hidden-import vh_link --hidden-import vh_feedback --hidden-import webview.platforms.winforms --hidden-import webview.platforms.edgechromium
           --exclude-module webview.platforms.gtk --exclude-module webview.platforms.qt --exclude-module webview.platforms.cocoa
           --exclude-module webview.platforms.android --exclude-module webview.platforms.cef --exclude-module webview.platforms.mshtml
           --exclude-module PIL._avif --exclude-module PIL.AvifImagePlugin

@@ -19,6 +19,7 @@ Video Helper 電腦版
     下半部是視窗介面（class App），只負責顯示和按鈕
 """
 
+import gc
 import sys
 
 # Nexus 沙箱子程序（V3）：VideoHelper.exe --nexus-run <工作資料夾>。
@@ -193,6 +194,8 @@ DEFAULT_SETTINGS = {
     "bridge_enabled": False,          # 瀏覽器連動（配對後才會打開）
     "bridge_tokens": [],              # 已配對的瀏覽器（只存雜湊值，不存原本的密碼）
     "bridge_meta": {},                # 雜湊值 → {"paired", "last", "uses", "ua"}（給「🔒 安全」分頁看）
+    "link_enabled": False,            # 📱 手機連動（vh_link.py；配對後才會打開）
+    "link_phones": {},                # 已配對的手機：編號 → {"name", "pub"（公鑰）, "paired", "last", "uses"}
     "ai_usage": {},                   # 月份 → {"classify"/"translate": {"calls", "in", "out"}}（只記次數和字數，不記內容）
     "log_keep_days": 14,              # 錯誤日誌超過幾天自動刪掉（0＝不刪）
     "drag_snapshot": True,
@@ -504,7 +507,7 @@ class Stats:
 
 BACKUP_KIND = "VideoHelper-backup"
 # 不放進備份檔的：自動產生的值，以及配對密碼（不能跟著備份檔到處跑）
-NOT_EXPORTED = ("mbps", "last_version", "bridge_enabled", "bridge_tokens", "bridge_meta", "ai_key", "ai_cache", "ai_usage",
+NOT_EXPORTED = ("mbps", "last_version", "bridge_enabled", "bridge_tokens", "bridge_meta", "link_enabled", "link_phones", "ai_key", "ai_cache", "ai_usage",
                 "lock_pin", "notify_webhook")
 CLOSE_CHOICES = ["下載中才詢問", "一律縮到系統匣", "直接結束"]
 
@@ -775,6 +778,7 @@ BRIDGE_API = 1        # 腳本和電腦版溝通的「語言版本」：改了�
 from nexus.net import sites as _sites  # noqa: E402, I001
 import vh_extras as VX  # noqa: E402, I001  v1.48.0 密碼鎖、稍後清單、定時、整理、通知手機
 import vh_queue as VQ  # noqa: E402, I001  v1.55.0 下載不白費：佇列存檔、檔名不撞、暫存檔
+import vh_link as VL  # noqa: E402, I001  P7-1 手機連動：同一個 Wi-Fi 的手機把影片交給這台電腦
 BRIDGE_HOSTS = _sites.page_hosts()
 # 瀏覽器送來的「影片真正的位址」只接受這些網站自己的影片伺服器
 BRIDGE_MEDIA_HOSTS = _sites.media_hosts()
@@ -3618,6 +3622,9 @@ class App:
                              on_classify=self.classify_domains,
                              on_node=self.node_enqueue,
                              on_later=self.later_add)
+        self.link = VL.LinkServer(self.settings, os.path.join(data_dir(), "link"), VERSION,
+                                  on_job=self.phone_register, get_status=self.remote_status)
+        self.link_error = ""
         self.ai_fn = ai_classify
         self.blocklist = BlockList()
 
@@ -3661,6 +3668,8 @@ class App:
         if self.settings["bridge_enabled"]:
             self.bridge.start()
             self.refresh_bridge_label()
+        if self.settings["link_enabled"]:
+            self.start_link()
         root.bind("<FocusIn>", lambda e: self.check_clipboard() if e.widget is root else None)
 
         self.home = Home(root, self.pick_home, self.home_status, top=self.header, below=self.ticker, kpis=self.home_kpis)
@@ -3683,6 +3692,10 @@ class App:
         elif self.settings["show_home"] and self.settings["setup_seen"] and not first_run:
             root.after(80, self.show_home)
         self.refresh_header()
+        # 視窗的東西（StringVar…）只能由視窗這條執行緒回收。Python 的自動回收會挑任何一條執行緒：剛好挑到拿著鎖的那條，
+        # 它要等視窗、視窗又在等那把鎖，就整個卡死；挑到舊視窗則會讓程式中止（Tcl_AsyncDelete，下載測試真的遇過）
+        gc.disable()                     # → 關掉自動的，由 poll 固定時間回收
+        gc.freeze()                      # 啟動時載入的都是要用到最後的，不用每次重看（回收從 10 毫秒變成幾乎不花時間）
         self.poll()
         threading.Thread(target=check_update, args=(self.q,), daemon=True).start()
         if WEB_UNAVAILABLE and not self.web and self.settings["ui"] == "web" and not self.settings["ui_fail_shown"]:
@@ -3808,6 +3821,8 @@ class App:
         except queue.Empty:
             pass
         self._tick = getattr(self, "_tick", 0) + 1
+        if self._tick % 20 == 0:
+            gc.collect(2 if self._tick % 300 == 0 else 1)      # 自動回收關掉了，改在這裡做（原因寫在 gc.disable 那裡）
         if self.web and self._tick % 5 == 0:              # 新介面：每 0.5 秒換一份狀態給網頁
             try:
                 self.web_publish()
@@ -4924,6 +4939,11 @@ class App:
         self.remote[ticket] = {"status": "讀取中", "progress": 0, "title": url, "error": ""}
         self.q.put(("remote_enqueue", (ticket, url, h, media)))
 
+    def phone_register(self, ticket, url, h, media=None):
+        """手機連動的執行緒呼叫：跟瀏覽器送來的走同一條路，只是畫面上寫「從手機」"""
+        self.remote[ticket] = {"status": "讀取中", "progress": 0, "title": (media or {}).get("title") or url, "error": "", "phone": True}
+        self.q.put(("remote_enqueue", (ticket, url, h, media)))
+
     def on_remote_enqueue(self, data):
         ticket, url, h, media = data
         self.remote.setdefault(ticket, {"status": "讀取中", "progress": 0, "title": url, "error": ""})
@@ -4975,9 +4995,12 @@ class App:
             return
         t = self.enqueue({"url": url, "title": title, "fmt": f, "size": f["size"], "out": self.settings.download_dir})
         rec.update(task_id=t["id"], title=title, status=WAITING)
-        self.status.config(text=f"🔗 從瀏覽器加入：{title}（{quality_label(f['height'])}）")
+        if rec.get("phone"):
+            self.status.config(text=f"📱 從手機加入：{title}（{quality_label(f['height'])}）")
+        else:
+            self.status.config(text=f"🔗 從瀏覽器加入：{title}（{quality_label(f['height'])}）")
         if self.is_hidden():
-            self.notify(f"從瀏覽器加入：{title[:60]}")
+            self.notify(f"從手機加入：{title[:60]}" if rec.get("phone") else f"從瀏覽器加入：{title[:60]}")
 
     def on_remote_failed(self, data):
         ticket, msg = data
@@ -5134,6 +5157,151 @@ class App:
                 return
             left.config(text=f"剩下 {remain // 60}:{remain % 60:02d}")
             win.after(1000, tick)
+        tick()
+
+    # ----- P7-1 手機連動（vh_link.py；docs/link/00-手機電腦一套.md）-----
+
+    def start_link(self):
+        """打開手機連動；失敗回 False，原因在 self.link_error"""
+        try:
+            self.link.start()
+            self.link_error = ""
+        except Exception as e:
+            self.link_error = str(e) if isinstance(e, RuntimeError) else f"打不開（{type(e).__name__}）"
+            log.warning("手機連動打不開：%s", type(e).__name__)
+        self.refresh_phone_label()
+        return not self.link_error
+
+    def phone_state(self):
+        """一行狀態（新介面、原本的視窗、小視窗共用）"""
+        n = len(self.settings["link_phones"] or {})
+        if self.link.running:
+            return f"✅ 開著，只有同一個 Wi-Fi 的手機連得到｜已配對 {n} 支手機"
+        if self.link_error and self.settings["link_enabled"]:
+            return f"⚠ {self.link_error}"
+        return "關閉中（配對手機時會打開）"
+
+    def refresh_phone_label(self):
+        if hasattr(self, "phone_lbl"):
+            self.phone_lbl.config(text=self.phone_state(), foreground=C["ok"] if self.link.running else C["muted"])
+
+    def phone_dialog(self):
+        """📱 手機連動小視窗：開關、配對（輸入手機上的 6 位數）、已配對的手機"""
+        if getattr(self, "phone_win", None) is not None and self.phone_win.winfo_exists():
+            self.phone_win.lift()
+            return
+        w = self.phone_win = tk.Toplevel(self.root)
+        w.title("手機連動")
+        w.geometry(f"{px(500)}x{px(480)}")
+        self.float_dialog(w, transient=True)
+        f = ttk.Frame(w, padding=16)
+        f.pack(fill="both", expand=True)
+        state = ttk.Label(f, wraplength=px(460), justify="left")
+        state.pack(anchor="w")
+        ttk.Label(f, text="手機看到影片，按一下就讓這台電腦下載，手機上看得到進度。\n手機和電腦要連同一個 Wi-Fi；只能送支援網站的影片，看不到你的下載紀錄和檔案。",
+                  foreground=C["muted"], wraplength=px(460), justify="left").pack(anchor="w", pady=(4, 10))
+        body = ttk.Frame(f)
+        body.pack(fill="x")
+        msg = ttk.Label(f, text="", wraplength=px(460), justify="left")
+        msg.pack(anchor="w", pady=(8, 0))
+        shown = []
+
+        def say(text, good=True):
+            msg.config(text=T(text), foreground=C["ok"] if good else C["bad"])
+
+        def pair():
+            self.settings["link_enabled"] = True
+            self.settings.save()
+            if not self.start_link():
+                say(self.link_error, False)
+                return
+            self.link.open_pairing()
+            say("第一次打開時 Windows 可能會問要不要允許連線：勾「私人網路」，再按「允許」")
+            draw(True)
+
+        def confirm(var):
+            good, text = self.link.confirm(var.get())
+            if good:
+                say(f"✅ 配對完成：{text}。手機上會問「電腦有沒有顯示配對完成」，按「有」就好")
+            else:
+                say(text, False)
+                var.set("")
+            self.refresh_phone_label()
+            draw(True)
+
+        def off():
+            self.link.stop()
+            self.settings["link_enabled"] = False
+            self.settings.save()
+            self.refresh_phone_label()
+            say("已關閉。配對過的手機會留著，下次打開就能用")
+            draw(True)
+
+        def drop(pid, name):
+            if messagebox.askyesno("取消配對", f"「{name}」之後就不能再送影片過來，要用得重新配對。確定嗎？", parent=w):
+                self.link.unpair(pid)
+                self.refresh_phone_label()
+                say(f"已取消「{name}」的配對")
+                draw(True)
+
+        def draw(force=False):
+            now = (self.link.running, self.link.pairing(), tuple(sorted(self.link.phones())))
+            if now == tuple(shown) and not force:
+                return
+            shown[:] = now
+            for x in body.winfo_children():
+                x.destroy()
+            if self.link.pairing():
+                ttk.Label(body, text="1. 手機打開 Video Helper → ⋮ →「家裡的電腦」→「配對」\n2. 手機會顯示 6 位數，輸入在這裡：",
+                          justify="left").pack(anchor="w")
+                row = ttk.Frame(body)
+                row.pack(anchor="w", pady=8)
+                var = tk.StringVar()
+                e = ttk.Entry(row, textvariable=var, width=8, font=("Consolas", 22, "bold"), justify="center")
+                e.pack(side="left")
+                e.bind("<Return>", lambda _e: confirm(var))
+                e.focus_set()
+                ttk.Button(row, text="確認", style="Accent.TButton", command=lambda: confirm(var)).pack(side="left", padx=8)
+                self.phone_code_var, self.phone_confirm = var, lambda: confirm(var)      # 測試用
+                ttk.Label(body, text=f"手機找不到電腦時，在手機輸入：{'、'.join(sorted(self.link.listeners))}",
+                          foreground=C["muted"]).pack(anchor="w")
+                left = ttk.Label(body, text="", foreground=C["muted"])
+                left.pack(anchor="w")
+                body.left = left
+            else:
+                ttk.Button(body, text="配對手機", style="Accent.TButton", command=pair).pack(anchor="w")
+                body.left = None
+            phones = self.link.phones()
+            ttk.Label(body, text="已配對的手機", font=("", 10, "bold")).pack(anchor="w", pady=(14, 2))
+            if not phones:
+                ttk.Label(body, text="（沒有）", foreground=C["muted"]).pack(anchor="w")
+            for pid, m in sorted(phones.items(), key=lambda kv: -kv[1].get("paired", 0)):
+                row = ttk.Frame(body)
+                row.pack(fill="x", pady=2)
+                last = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["last"])) if m.get("last") else "—"
+                ttk.Label(row, text=f"• {m['name']}｜最後使用 {last}").pack(side="left")
+                ttk.Button(row, text="取消配對", command=lambda p=pid, n=m["name"]: drop(p, n)).pack(side="right")
+            if self.link.running:
+                ttk.Button(body, text="關閉手機連動", command=off).pack(anchor="w", pady=(14, 0))
+            tk_translate(body)
+
+        def tick():
+            if not w.winfo_exists():
+                return
+            state.config(text=T(self.phone_state()))
+            draw()
+            if self.link.pairing() and body.left:
+                s = self.link.pair_left()
+                body.left.config(text=T(f"剩下 {s // 60}:{s % 60:02d}"))
+            elif self.link.pair_note:
+                say(self.link.pair_note, False)
+                self.link.pair_note = ""
+            w.after(500, tick)
+
+        def close():
+            self.link.close_pairing()                       # 關掉視窗就不再收新的手機
+            w.destroy()
+        w.protocol("WM_DELETE_WINDOW", close)
         tick()
 
     def unpair_browsers(self):
@@ -5610,7 +5778,7 @@ class App:
             "keep_history": bool(st["keep_history"]), "keep_stats": bool(st["keep_stats"]),
             "auto_download_update": bool(st["auto_download_update"]), "update_ok": self.upd_ok,
             "bridge": lbl("bridge_lbl"), "bridge_on": bool(self.bridge.server), "paired": len(st["bridge_tokens"] or []),
-            "blocklist": lbl("bl_lbl"), "ai": lbl("ai_lbl"), "ai_has_key": bool((st["ai_key"] or "").strip()),
+            "phone": self.phone_state(), "blocklist": lbl("bl_lbl"), "ai": lbl("ai_lbl"), "ai_has_key": bool((st["ai_key"] or "").strip()),
             "mbps": round(self.mbps, 1) if self.mbps else 0, "data_dir": data_dir(),
         }
 
@@ -6023,6 +6191,9 @@ class App:
         self.bridge.unpair_all()
         self.refresh_bridge_label()
         return {"ok": True, "msg": f"已取消 {n} 個配對"}
+
+    def web_phone(self, _):
+        self.phone_dialog()
 
     def web_stop_bridge(self, _):
         self.stop_bridge()
@@ -6657,6 +6828,7 @@ class App:
             except Exception:
                 pass
         self.bridge.stop()
+        self.link.stop()
         if getattr(self, "nexus", None):
             try:
                 self.nexus.close()            # 關 Master：所有節點連線斷掉、埠釋放
@@ -7401,6 +7573,13 @@ class App:
         self.bridge_lbl.pack(side="left", pady=3)
         ttk.Button(c, text="🔗 配對瀏覽器…", command=self.pair_browser).pack(side="right")
         self.refresh_bridge_label()
+
+        c = box("手機連動（同一個 Wi-Fi，手機 App 把影片交給這台電腦下載）")
+        c.pack(fill="x", pady=4)
+        self.phone_lbl = ttk.Label(c, text="")
+        self.phone_lbl.pack(side="left", pady=3)
+        ttk.Button(c, text="📱 手機連動…", command=self.phone_dialog).pack(side="right")
+        self.refresh_phone_label()
 
         ttk.Button(outer, text="⚙ 進階設定…", command=self.show_advanced).pack(anchor="w", pady=(14, 2))
         ttk.Label(outer, foreground=C["muted"], justify="left",

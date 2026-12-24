@@ -394,6 +394,7 @@ function renderSettings(c) {
   $('#s-autoupd').disabled = !c.update_ok;   // v1.47.0：原始碼執行、資料夾不能寫入時不能自動更新
   for (const el of $$('#page-set input[type=checkbox][data-set]')) el.checked = !!c[el.dataset.set];
   $('#s-bridge').textContent = c.bridge || (c.bridge_on ? '執行中' : '關閉中') + `｜已配對 ${c.paired} 個瀏覽器`;
+  $('#s-phone').textContent = c.phone || '';
   $('#s-mbps').textContent = c.mbps ? `目前記得約 ${c.mbps} Mbps（換了網路、預估變很不準時清除）` : '還沒量過';
   $('#s-bl').textContent = c.blocklist;
   $('#s-ai').textContent = c.ai;

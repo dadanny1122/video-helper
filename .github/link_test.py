@@ -1,0 +1,492 @@
+"""手機連動的測試（build.yml，Windows；本機 Linux 也能跑）：python .github/link_test.py
+真的開 vh_link.LinkServer（真 TLS、真金鑰），用 Phone 演手機，也演壞人。Phone 就是協定的參考寫法，Android 照同一份 docs/link/vectors.json。
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+for _s in (sys.stdout, sys.stderr):
+    _s.reconfigure(encoding="utf-8")
+import http.client  # noqa: E402
+
+from cryptography import x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+
+import vh_link as L  # noqa: E402
+
+VECTORS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "link", "vectors.json")
+N = [0]
+PAGE = "https://www.xvideos.com/video.abc123/x"
+
+
+def ok(cond, what):
+    if not cond:
+        raise SystemExit(f"::error title=手機連動測試::失敗：{what}")
+    N[0] += 1
+    print("  ✓", what)
+
+
+class Settings(dict):
+    saves = 0
+
+    def save(self):
+        self.saves += 1
+        json.dumps(self)
+
+
+def fp_of(key):
+    der = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return der, hashlib.sha256(der).hexdigest()
+
+
+class Phone:
+    """手機該做的事"""
+
+    def __init__(self, port, name="Pixel 測試"):
+        self.port, self.name = port, name
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.der, self.fp = fp_of(self.key)
+        self.pin, self.offset = None, 0
+
+    def raw(self, method, path, body=None, headers=None, timeout=10):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE       # 不看名字和發行者，下面自己核對指紋
+        c = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=timeout, context=ctx)
+        try:
+            c.connect()
+            pub = x509.load_der_x509_certificate(c.sock.getpeercert(True)).public_key()
+            seen = hashlib.sha256(pub.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
+            if self.pin and seen != self.pin:
+                raise ConnectionError("PIN")                             # 一個位元組都還沒送出去
+            self.seen = seen
+            c.request(method, path, body, headers or {})
+            r = c.getresponse()
+            data = r.read()
+            return r.status, json.loads(data) if data else {}
+        finally:
+            c.close()
+
+    def post(self, path, d):
+        return self.raw("POST", path, json.dumps(d).encode(), {"Content-Type": "application/json"})
+
+    def begin(self):
+        """送承諾值、交換隨機數 → 手機上顯示的 6 位數"""
+        np = secrets.token_hex(16)
+        st, r = self.post("/v1/pair/start", {"name": self.name, "pub": base64.b64encode(self.der).decode(), "commit": L.commit_of(self.fp, np)})
+        if st != 200:
+            return st, r
+        self.sid, server = r["sid"], self.seen
+        st, r2 = self.post("/v1/pair/reveal", {"sid": self.sid, "nonce": np})
+        if st != 200:
+            return st, r2
+        self.candidate = server
+        return 200, L.code_of(server, self.fp, np, r["nonce"])
+
+    def sign(self, method, path, body, ts=None, nonce=None, fp=None, key=None):
+        ts = ts or int(time.time() * 1000) + self.offset
+        nonce = nonce or base64.urlsafe_b64encode(secrets.token_bytes(16)).decode().rstrip("=")
+        sig = (key or self.key).sign(L.signed_text(fp or self.pin, method, path, ts, nonce, body), ec.ECDSA(hashes.SHA256()))
+        return {"X-VH-Phone": self.fp[:16], "X-VH-Time": str(ts), "X-VH-Nonce": nonce, "X-VH-Sign": base64.b64encode(sig).decode(),
+                "Content-Type": "application/json"}
+
+    def call(self, method, path, d=None, **k):
+        body = json.dumps(d).encode() if d is not None else b""
+        return self.raw(method, path, body or None, self.sign(method, path, body, **k))
+
+    def pair(self, srv):
+        srv.open_pairing()
+        st, code = self.begin()
+        assert st == 200, code
+        good, why = srv.confirm(code)
+        assert good, why
+        assert self.post("/v1/pair/wait", {"sid": self.sid})[1]["state"] == "approved"
+        self.pin = self.candidate
+        return self
+
+
+def free_ports():
+    socks = [socket.socket() for _ in range(3)]
+    for s in socks:
+        s.bind(("127.0.0.1", 0))
+    ports = [s.getsockname()[1] for s in socks]
+    for s in socks:
+        s.close()
+    return ports
+
+
+def make(settings=None, folder=None, limits=None, **k):
+    got = []
+    status = {}
+
+    def on_job(ticket, url, h, media):
+        got.append((ticket, url, h, media))
+        status[ticket] = {"status": "讀取中", "progress": 0, "title": url, "error": ""}
+    ports = free_ports()
+    s = L.LinkServer(settings if settings is not None else Settings(link_phones={}), folder or tempfile.mkdtemp(), "9.9.9", on_job, status.get,
+                     pc_name="測試電腦", addresses=lambda: ["127.0.0.1"], ports=ports[:2], find_port=ports[2],
+                     limits=limits or {**L.LIMITS, "any": (100000, 60), "pair": (100000, 60), "wait": (100000, 60), "send": (100000, 60), "find": (100000, 60)}, **k)
+    s.got, s.status = got, status
+    s.start()
+    return s
+
+
+def vectors():
+    """算法的固定答案：Android 的單元測試讀同一份"""
+    v = {"server_fp": "a" * 63 + "1", "phone_fp": "b" * 63 + "2", "phone_nonce": "0123456789abcdef" * 2, "server_nonce": "fedcba9876543210" * 2,
+         "find_nonce": "AAECAwQFBgcICQoLDA0ODw", "method": "POST", "path": "/v1/jobs", "time": 1798000000000, "body": '{"title":"中文"}'}
+    v["commit"] = L.commit_of(v["phone_fp"], v["phone_nonce"])
+    v["code"] = L.code_of(v["server_fp"], v["phone_fp"], v["phone_nonce"], v["server_nonce"])
+    v["find_tag"] = L.find_tag(v["server_fp"], v["find_nonce"])
+    v["signed_text"] = L.signed_text(v["server_fp"], v["method"], v["path"], v["time"], v["find_nonce"], v["body"].encode()).decode()
+    return v
+
+
+def t_vectors():
+    if "--write-vectors" in sys.argv:
+        with open(VECTORS, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(vectors(), f, ensure_ascii=False, indent=1)
+            f.write("\n")
+    with open(VECTORS, encoding="utf-8") as f:
+        ok(json.load(f) == vectors(), "固定答案跟 docs/link/vectors.json 一樣（Android 用同一份）")
+
+
+def t_pair_and_send():
+    st = Settings(link_phones={})
+    s = make(st)
+    p = Phone(s.port)
+    ok(p.begin()[0] == 403, "沒按「配對手機」時，配對一律拒絕")
+    p.pair(s)
+    ok(len(st["link_phones"]) == 1 and st.saves >= 1, "配對成功，存了一支手機")
+    blob = json.dumps(st)
+    ok("PRIVATE" not in blob and set(next(iter(st["link_phones"].values()))) == {"name", "pub", "paired", "last", "uses"}, "電腦只存公鑰，沒有能冒充手機的東西")
+    code, i = p.call("GET", "/v1/info")
+    ok(code == 200 and i["name"] == "測試電腦" and "xvideos.com" in i["sites"], "問得到電腦名稱和支援的網站")
+    jid = secrets.token_hex(16)
+    code, r = p.call("POST", "/v1/jobs", {"id": jid, "url": PAGE, "height": 720, "title": "片名"})
+    ok(code == 200 and s.got[-1][1:] == (PAGE, 720, None), "送網頁網址")
+    code, r2 = p.call("POST", "/v1/jobs", {"id": jid, "url": PAGE, "height": 720, "title": "片名"})
+    ok(r2["ticket"] == r["ticket"] and len(s.got) == 1, "Wi-Fi 斷一下重送同一筆：不會下載兩次")
+    media = "https://cdn77-vid.xvideos-cdn.com/a/b.mp4"
+    code, r3 = p.call("POST", "/v1/jobs", {"id": secrets.token_hex(16), "url": PAGE, "media": media, "title": "片名"})
+    ok(code == 200 and s.got[-1][3] == {"url": media, "referer": PAGE, "title": "片名"}, "送影片真正的位址")
+    s.status[r["ticket"]] = {"status": "下載中", "progress": 42, "title": "片名", "error": ""}
+    code, js = p.call("GET", "/v1/jobs")
+    row = next(j for j in js["jobs"] if j["ticket"] == r["ticket"])
+    ok(row["status"] == "running" and row["progress"] == 42 and js["jobs"][0]["ticket"] == r3["ticket"], "看得到進度，新的在前面")
+    q = Phone(s.port, "第二支").pair(s)
+    ok(q.call("GET", "/v1/jobs")[1] == {"jobs": []}, "別支手機送的看不到")
+    ok(s.unpair(p.fp[:16]) and p.call("GET", "/v1/jobs")[1]["error"] == "NOT_PAIRED", "電腦取消配對：馬上不能用")
+    ok(q.call("POST", "/v1/unpair", {})[1] == {"ok": True} and not st["link_phones"], "手機自己取消配對：收得到回覆，電腦也刪掉")
+    s.stop()
+
+
+def t_restart():
+    st, d = Settings(link_phones={}), tempfile.mkdtemp()
+    s = make(st, d)
+    p = Phone(s.port).pair(s)
+    s.stop()
+    s = make(st, d)
+    p.port = s.port
+    ok(p.call("GET", "/v1/info")[0] == 200, "電腦版重開：指紋不變，不用重新配對")
+    s.stop()
+    with open(os.path.join(d, "server.pw"), "wb") as f:
+        f.write(b"x" * 32)
+    s = make(st, d)
+    p.port = s.port
+    ok(not st["link_phones"], "電腦的金鑰壞掉：做新的，舊配對全部作廢")
+    try:
+        p.call("GET", "/v1/info")
+        ok(False, "指紋不對還連")
+    except ConnectionError:
+        ok(True, "電腦指紋變了：手機一個字都不送就斷線")
+    s.stop()
+
+
+def t_mitm():
+    """中間人：對手機裝成電腦、對電腦裝成手機"""
+    s = make()
+    same = 0
+    for _ in range(6):
+        s.open_pairing()
+        evil = make()                                    # 壞人自己的金鑰
+        evil.open_pairing()
+        victim = Phone(evil.port)
+        _, shown = victim.begin()                        # 手機連到壞人，顯示的號碼
+        attacker = Phone(s.port)
+        attacker.begin()                                 # 壞人同時去連真的電腦
+        good, _why = s.confirm(shown)                    # 使用者照手機輸入到真的電腦
+        same += good
+        evil.stop()
+    ok(same == 0 and not s.phones(), "中間人冒充：兩邊號碼不同，電腦不會放行")
+    # 偷換：先看到電腦的隨機數才決定自己的 → 承諾值對不起來
+    s.open_pairing()
+    a = Phone(s.port)
+    st, r = a.post("/v1/pair/start", {"name": "x", "pub": base64.b64encode(a.der).decode(), "commit": L.commit_of(a.fp, secrets.token_hex(16))})
+    st, r = a.post("/v1/pair/reveal", {"sid": r["sid"], "nonce": secrets.token_hex(16)})
+    ok(st == 403 and r["error"] == "BAD_COMMIT", "交換後才換隨機數（想湊出一樣的號碼）：拒絕")
+    s.stop()
+
+
+def t_pair_limits():
+    s = make()
+    s.open_pairing()
+    ok(s.confirm("123456")[0] is False, "還沒有手機連過來時，輸入什麼都不算")
+    p = Phone(s.port)
+    _, code = p.begin()
+    wrong = f"{(int(code) + 1) % 1000000:06d}"
+    res = [s.confirm(wrong) for _ in range(L.PAIR_MAX_FAILS)]
+    ok(not any(r[0] for r in res) and not s.pairing() and s.confirm(code)[0] is False, "輸入錯 5 次：停止配對，之後打對也不行")
+    ok(p.post("/v1/pair/wait", {"sid": p.sid})[1]["state"] == "denied", "手機看得到「沒有成功」")
+    s.open_pairing()
+    n = 0
+    while Phone(s.port).begin()[0] == 200:
+        n += 1
+    ok(n == L.PAIR_MAX_STARTS and not s.pairing() and s.pair_note, "有人在網路上一直亂試：10 次就停，而且會告訴使用者")
+    s.open_pairing()
+    s.pair_until = time.monotonic() - 1
+    ok(Phone(s.port).begin()[0] == 403, "超過 5 分鐘：配對自動失效")
+    s.open_pairing()
+    a, b = Phone(s.port, "路人"), Phone(s.port, "我的")
+    a.begin()
+    _, mine = b.begin()
+    ok(s.confirm(mine) == (True, "我的") and a.post("/v1/pair/wait", {"sid": a.sid})[1]["state"] == "denied", "有人同時搶著配對：只有號碼對的那支成功")
+    for i in range(L.MAX_PHONES - 1):
+        Phone(s.port, f"p{i}").pair(s)
+    s.open_pairing()
+    _, c = Phone(s.port).begin()
+    ok(s.confirm(c)[0] is False and len(s.phones()) == L.MAX_PHONES, "最多 5 支手機")
+    s.stop()
+    s = make()
+    s.open_pairing()
+    p = Phone(s.port, "\u202e壞\x00名\n字" + "長" * 99)
+    s.confirm(p.begin()[1])
+    nm = next(iter(s.phones().values()))["name"]
+    ok(nm.startswith("壞名字") and len(nm) == 40, "手機名稱：去掉控制字元和反轉方向的字元，最多 40 字")
+    s.stop()
+
+
+def t_forge():
+    s = make()
+    p = Phone(s.port).pair(s)
+    body = json.dumps({"id": secrets.token_hex(16), "url": PAGE}).encode()
+    h = p.sign("POST", "/v1/jobs", body)
+    ok(p.raw("POST", "/v1/jobs", body, h)[0] == 200, "（對照）正常的請求會過")
+    ok(p.raw("POST", "/v1/jobs", body, h)[1]["error"] == "REPLAY", "錄下來重送：拒絕")
+    h = p.sign("POST", "/v1/jobs", body)
+    ok(p.raw("POST", "/v1/jobs", body.replace(b"abc123", b"zzz999"), h)[1]["error"] == "BAD_SIGNATURE", "內容被改過：拒絕")
+    ok(p.raw("POST", "/v1/unpair", body, h)[1]["error"] == "BAD_SIGNATURE", "拿 A 功能的簽章去用 B 功能：拒絕")
+    ok(p.raw("GET", "/v1/jobs", None, p.sign("GET", "/v1/jobs", b"", fp="0" * 64))[1]["error"] == "BAD_SIGNATURE", "給別台電腦的請求拿來這裡用：拒絕")
+    ok(p.raw("GET", "/v1/jobs", None, p.sign("GET", "/v1/jobs", b"", key=ec.generate_private_key(ec.SECP256R1())))[1]["error"] == "BAD_SIGNATURE", "知道手機編號但沒有私鑰：拒絕")
+    ok(p.raw("GET", "/v1/jobs")[1]["error"] == "NOT_PAIRED" and p.raw("GET", "/v1/secret")[1]["error"] == "NOT_PAIRED", "沒簽章：什麼都問不到，也看不出有哪些功能")
+    code, r = p.call("GET", "/v1/jobs", ts=int(time.time() * 1000) - 6 * 60_000)
+    ok(r["error"] == "CLOCK" and abs(r["now"] - time.time() * 1000) < 5000, "手機時間差太多：拒絕，並告訴手機現在幾點")
+    p.offset = -3600_000
+    r = p.call("GET", "/v1/jobs")[1]
+    p.offset += r["now"] - (int(time.time() * 1000) + p.offset)
+    ok(p.call("GET", "/v1/jobs")[0] == 200, "手機照電腦的時間修正後就能用")
+    p.offset = 0
+    before = len(s.nonces.get(p.fp[:16], {}))
+    for _ in range(50):
+        p.raw("GET", "/v1/jobs", None, p.sign("GET", "/v1/jobs", b"", key=ec.generate_private_key(ec.SECP256R1())))
+    ok(len(s.nonces[p.fp[:16]]) == before, "亂簽的請求不佔記憶體")
+    s.stop()
+
+
+def t_urls():
+    s = make()
+    p = Phone(s.port).pair(s)
+    n = len(s.got)
+
+    def send(**k):
+        return p.call("POST", "/v1/jobs", {"id": secrets.token_hex(16), "url": PAGE, **k})
+    bad = [({"url": "http://www.xvideos.com/a"}, "NET_SCHEME"), ({"url": "https://127.0.0.1/a"}, None), ({"url": "https://192.168.1.1/a"}, None),
+           ({"url": "https://evilxvideos.com/a"}, "NET_HOST"), ({"url": "https://www.xvideos.com:8443/a"}, "NET_PORT"),
+           ({"url": "https://a@www.xvideos.com/a"}, "NET_USERINFO"), ({"url": "file:///c:/x"}, "NET_SCHEME"),
+           ({"media": "https://example.com/v.mp4"}, "NET_HOST"), ({"media": "https://ev-h.phncdn.com/v.mp4"}, "NET_OTHER_SITE"),
+           ({"height": "720"}, "BAD_FIELDS"), ({"height": True}, "BAD_FIELDS"), ({"id": "../x"}, "BAD_FIELDS"), ({"out": "C:/Windows"}, "BAD_FIELDS"),
+           ({"title": 5}, "BAD_FIELDS"), ({"url": "https://www.xvideos.com/" + "a" * 3000}, "BAD_FIELDS"), ({"url": None}, "BAD_FIELDS")]
+    for d, code in bad:
+        st, r = send(**d)
+        if not (st == 400 and (code is None or r["error"] == code)):
+            ok(False, f"應該拒絕：{d} → {st} {r}")
+    ok(len(s.got) == n, f"{len(bad)} 種不合規的內容（內網位址、別的網站、想指定存檔位置…）全部拒絕")
+    ok(p.raw("POST", "/v1/jobs", b"[1]", p.sign("POST", "/v1/jobs", b"[1]"))[0] == 400, "不是物件的 JSON：拒絕")
+    big = b'{"a":"' + b"x" * L.MAX_BODY + b'"}'
+    try:
+        code = p.raw("POST", "/v1/jobs", big, p.sign("POST", "/v1/jobs", big))[0]
+    except (OSError, http.client.HTTPException):
+        code = 413                                       # 電腦不讀完就掛斷，有時連原因都收不到，也是拒絕
+    ok(code == 413, "內容太大：不讀就拒絕")
+    deep = b'{"a":' + b"[" * 8000 + b"]" * 8000 + b"}"
+    ok(p.raw("POST", "/v1/jobs", deep, p.sign("POST", "/v1/jobs", deep))[0] == 400, "幾千層括號的 JSON：拒絕，不會當掉")
+    s.stop()
+
+
+def t_network():
+    s = make()
+    p = Phone(s.port).pair(s)
+    silent = [socket.create_connection(("127.0.0.1", s.port)) for _ in range(L.MAX_CONNS_PER_IP - 1)]
+    time.sleep(0.3)
+    t = time.time()
+    ok(p.call("GET", "/v1/info")[0] == 200 and time.time() - t < 3, "7 個人連上來不說話：手機照樣能用")
+    extra = [socket.create_connection(("127.0.0.1", s.port)) for _ in range(6)]
+    time.sleep(0.3)
+    ok(len(s.conns) <= L.MAX_CONNS_PER_IP, "同一個位址最多 8 條連線，多的直接掛掉")
+    for x in silent + extra:
+        x.close()
+    old, L.REQUEST_SECONDS = L.REQUEST_SECONDS, 2
+    try:
+        ctx = ssl._create_unverified_context()
+        c = ctx.wrap_socket(socket.create_connection(("127.0.0.1", s.port)))
+        c.sendall(b"GET /v1/info HTTP/1.1\r\n")
+        t, gone = time.time(), False
+        c.settimeout(1)
+        while time.time() - t < 12 and not gone:         # 每秒擠一點點，想一直佔著
+            try:
+                c.sendall(b"X-A: b\r\n")
+                gone = c.recv(1) == b""
+            except (socket.timeout, TimeoutError):
+                pass
+            except OSError:
+                gone = True
+        ok(gone, "一次只送一點點、想一直佔著連線：時間到就切斷")
+    finally:
+        L.REQUEST_SECONDS = old
+    raw = socket.create_connection(("127.0.0.1", s.port), timeout=5)
+    raw.sendall(b"GET /v1/info HTTP/1.1\r\nHost: x\r\n\r\n")
+    try:
+        got = raw.recv(200)
+    except OSError:
+        got = b""
+    ok(b"HTTP/" not in got, "沒加密的連線：不回應")
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_1
+        ctx.wrap_socket(socket.create_connection(("127.0.0.1", s.port)))
+        ok(False, "TLS 1.1 還能連")
+    except (ssl.SSLError, OSError, ValueError):
+        ok(s.ctx.minimum_version >= ssl.TLSVersion.TLSv1_2, "舊的加密版本（TLS 1.1）：拒絕")
+    port = s.port
+    s.stop()
+    time.sleep(1.2)
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        ok(False, "關掉後還連得上")
+    except OSError:
+        ok(True, "關掉之後：埠真的關了")
+    ok(all(L.is_lan(a) for a in ("192.168.1.5", "10.0.0.2", "172.31.255.1")) and not any(
+        L.is_lan(a) for a in ("8.8.8.8", "172.32.0.1", "100.64.0.1", "169.254.169.254", "::1", "x", "127.0.0.1")), "只認家裡網路的位址")
+    ok(all(L.is_lan(a) for a in L.lan_addresses()), "找到的網卡位址都是家裡網路的")
+    s = make(limits={**L.LIMITS, "any": (5, 60)})
+    codes = [Phone(s.port).raw("GET", "/v1/info")[0] for _ in range(8)]
+    ok(codes.count(429) >= 2, "太頻繁：要他等")
+    s.stop()
+
+
+def t_address_change():
+    addrs = [["127.0.0.1"]]
+    s = make()
+    s.addresses = lambda: addrs[0]
+    p = Phone(s.port).pair(s)
+    addrs[0] = []
+    end = time.time() + 15
+    while time.time() < end and s.listeners:
+        time.sleep(0.2)
+    ok(not s.listeners, "Wi-Fi 斷了：不再聽舊的位址")
+    addrs[0] = ["127.0.0.1"]
+    end = time.time() + 15
+    while time.time() < end and not s.listeners:
+        time.sleep(0.2)
+    ok(p.call("GET", "/v1/info")[0] == 200, "Wi-Fi 回來：自己重新打開，不用重配對")
+    s.stop()
+
+
+def t_find():
+    s = make()
+    n = "AAECAwQFBgcICQoLDA0ODw"
+
+    def ask(d, wait=0.7):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            u.settimeout(wait)
+            u.sendto(d if isinstance(d, bytes) else json.dumps(d).encode(), ("127.0.0.1", s.find_port))
+            try:
+                return json.loads(u.recv(500))
+            except (socket.timeout, TimeoutError, OSError):
+                return None
+    ok(ask({"q": "vhlink1", "n": n}) is None, "平常：陌生人在網路上問，不出聲")
+    r = ask({"q": "vhlink1", "n": n, "t": L.find_tag(s.identity.fp, n)}, 3)
+    ok(r == {"r": "vhlink1", "n": n, "p": s.port}, "配對過的手機找得到自己的電腦")
+    ok(ask({"q": "vhlink1", "n": n, "t": L.find_tag("0" * 64, n)}) is None, "找別台電腦的：不出聲")
+    s.open_pairing()
+    r = ask({"q": "vhlink1", "n": n}, 3)
+    ok(r and r["name"] == "測試電腦" and r["p"] == s.port, "正在配對時：回答電腦名稱")
+    for junk in (b"", b"\xff" * 400, b"[]", b'{"q":"vhlink1","n":5}', b"[" * 500):
+        ask(junk, 0.2)
+    ok(ask({"q": "vhlink1", "n": n}, 3), "收到亂七八糟的資料之後還活著")
+    s.stop()
+
+
+def t_parallel():
+    s = make()
+    p = Phone(s.port).pair(s)
+    bad, jid = [], secrets.token_hex(16)
+
+    def work():
+        for _ in range(5):
+            try:
+                st, r = p.call("POST", "/v1/jobs", {"id": jid, "url": PAGE})
+                if st != 200:
+                    bad.append(r)
+            except Exception as e:
+                bad.append(repr(e))
+    ts = [threading.Thread(target=work) for _ in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    ok(not bad and len(s.got) == 1, f"同時送 30 次同一筆：只加一次 {bad[:2]}")
+    s.stop()
+
+
+def t_http_strict():
+    s = make()
+    ctx = ssl._create_unverified_context()
+
+    def raw(data):
+        with ctx.wrap_socket(socket.create_connection(("127.0.0.1", s.port), timeout=5)) as c:
+            c.sendall(data)
+            out = b""
+            try:
+                while True:
+                    b = c.recv(4096)
+                    if not b:
+                        break
+                    out += b
+            except OSError:
+                pass
+            return out
+    two = b"POST /v1/pair/start HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n0\r\n\r\nGET /v1/info HTTP/1.1\r\n\r\n"
+    r = raw(two)
+    ok(r.count(b"HTTP/1.1 ") == 1 and b"400" in r.split(b"\r\n")[0], "夾帶第二個請求（request smuggling）：只回一次就斷線")
+    r = raw(b"POST /v1/jobs HTTP/1.1\r\nContent-Length: -5\r\nContent-Type: application/json\r\n\r\n")
+    ok(b" 400 " in r.split(b"\r\n")[0], "長度是負數：拒絕")
+    r = raw(b"BREW /v1/info HTTP/1.1\r\n\r\n")
+    ok(not re.search(rb"python|video", r, re.I), "錯誤回覆不洩漏是什麼程式")
+    s.stop()
+
+
+if __name__ == "__main__":
+    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict):
+        print(fn.__name__)
+        fn()
+    print(f"::notice title=手機連動測試::{N[0]} 項全部通過")
