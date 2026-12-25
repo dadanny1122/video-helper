@@ -734,9 +734,11 @@ def update_case():
     later = tap_text('稍後', 30)
     time.sleep(2)
     launch({**new, **keep})
-    ready = wait(lambda: [x for x in metrics() if x.get('kind') == 'ready-gate'], 60)
+    ready = wait(lambda: 'text="⋮"' in screen(), 60)      # App 開好了（內建版關著時不會記 ready-gate，不能等那個）
     time.sleep(5)
-    ok(L + 'U5 按了「稍後」：一天內不再檢查', bool(later) and bool(ready) and got() == [] and '有新版' not in screen(), str(got()))
+    asked, shown = got(), '有新版' in screen()
+    ok(L + 'U5 按了「稍後」：一天內不再檢查', bool(later) and bool(ready) and asked == [] and not shown,
+       json.dumps({'按到稍後': bool(later), 'App 開好了': bool(ready), '又檢查了': asked, '又提示了': shown}, ensure_ascii=False))
     launch({'vh.test.builtin': 'off', 'vh.test.update': '9.9.9'})
     x = wait(lambda: (lambda u: u if '有新版 v9.9.9' in u else None)(screen()), 60) or ''
     ok(L + 'U1 有新版：開 App 就提示，按「略過這一版」', bool(x) and got() == ['Newer'] and tap_text('略過這一版', 30), str(got()))
