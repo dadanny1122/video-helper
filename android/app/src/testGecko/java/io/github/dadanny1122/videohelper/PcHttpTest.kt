@@ -90,6 +90,32 @@ class PcHttpTest {
         assertEquals(4, server.requestCount)                                            // 不跟轉址
     }
 
+    /** P7-2c 看影片用的連線：開著重複用，但每個請求都簽章；電腦掛斷了會自己重連一次 */
+    @Test fun streamKeepsOneConnectionAndSignsEveryRequest() {
+        fun open(p: String = pin, t: Long = 1000L) = PcStream(info().copy(pin = p), key, 2000, 1500, { t }) { it == "127.0.0.1" }
+        repeat(2) { server.enqueue(json("abc")) }
+        server.enqueue(json("bye").setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_END)); server.enqueue(json("again"))
+        open().use { s ->
+            assertEquals(listOf("abc", "abc", "bye"), List(3) { String(s.get("/v1/media/$it", 10)) })
+            assertEquals("again", String(s.get("/v1/media/3", 10)))
+        }
+        val r = List(4) { server.takeRequest() }
+        assertEquals(listOf(0, 1, 2, 0), r.map { it.sequenceNumber })
+        assertEquals(4, r.map { it.getHeader("X-VH-Nonce") }.toSet().size)
+        for (q in r) assertTrue(Signature.getInstance("SHA256withECDSA").run {
+            initVerify(key.kp.public); update(PcProto.signedText(pin, "GET", q.path!!, 1000L, q.getHeader("X-VH-Nonce")!!, ByteArray(0))); verify(Base64.getDecoder().decode(q.getHeader("X-VH-Sign"))) })
+
+        server.enqueue(json("{\"error\":\"CLOCK\",\"now\":9000000}", 401)); server.enqueue(json("ok"))
+        open().use { assertEquals("ok", String(it.get("/v1/x", 10))) }
+        server.takeRequest(); assertEquals("9000000", server.takeRequest().getHeader("X-VH-Time"))
+        server.enqueue(json("{\"error\":\"NOT_ALLOWED\"}", 403)); open().use { s -> stops("NOT_ALLOWED") { s.get("/v1/x", 10) } }
+        server.enqueue(json("x".repeat(11))); open().use { s -> stops("BAD_REPLY") { s.get("/v1/x", 10) } }
+        val n = server.requestCount
+        open("0".repeat(64)).use { s -> stops("PIN") { s.get("/v1/x", 10) } }                // 不是原本那台：一個字都不送
+        PcStream(info(), key).use { s -> stops("BAD_ADDRESS") { s.get("/v1/x", 10) } }        // 只准家裡網路的位址
+        assertEquals(n, server.requestCount)
+    }
+
     @Test fun pairingRemembersTheFirstPc() {
         val nc = "0123456789abcdef".repeat(2)
         server.enqueue(json("{\"sid\":\"s\",\"nonce\":\"$nc\",\"name\":\"我的電腦\"}")); server.enqueue(json("{\"ok\":true}")); server.enqueue(json("{\"state\":\"approved\"}"))

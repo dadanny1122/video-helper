@@ -80,7 +80,7 @@ class PcHttp(private val connectMs: Int = 4000, private val readMs: Int = 10_000
     companion object { const val MAX_REPLY = 256 * 1024 }
 
     /** pin＝null 只用在配對的第一步：記下看到的指紋，之後都要一樣 */
-    private class Pin(val want: String?) : X509TrustManager {
+    internal class Pin(val want: String?) : X509TrustManager {
         var seen = ""
         override fun checkServerTrusted(chain: Array<X509Certificate>, type: String) {
             seen = PcProto.sha(chain[0].publicKey.encoded)
@@ -185,8 +185,10 @@ class PcFinder(private val allowed: (String) -> Boolean = PcProto::isLan) {
 
     companion object {
         /** 電腦的名稱會顯示在畫面上：去掉控制字元和會反轉文字方向的字元 */
-        fun cleanName(s: String): String = s.filter { it.code >= 0x20 && it.code !in 0x7f..0x9f && it !in '\u202A'..'\u202E' && it !in '\u2066'..'\u2069' && it != '\u200E' && it != '\u200F' && it != '\u061C' }
-            .trim().take(40).ifEmpty { "電腦" }
+        /** 拿掉換行、控制字元、會讓字倒過來的字 */
+        fun clean(s: String, max: Int): String = s.filter { it.code >= 0x20 && it.code !in 0x7f..0x9f && it !in '\u202A'..'\u202E' && it !in '\u2066'..'\u2069' && it != '\u200E' && it != '\u200F' && it != '\u061C' }
+            .trim().take(max)
+        fun cleanName(s: String): String = clean(s, 40).ifEmpty { "電腦" }
     }
 }
 
@@ -269,6 +271,10 @@ object PcText {
         "CONNECT" -> "連不到電腦。請確認：電腦版開著、「手機連動」有打開、手機和電腦連同一個 Wi-Fi。第一次用時，電腦要在 Windows 的詢問按「允許」"
         "PIN" -> "這台不是原本配對的電腦，沒有送出任何東西。電腦重灌或換過的話，請取消配對再重新配對"
         "NOT_PAIRED" -> "電腦那邊已經取消這支手機的配對，請重新配對"
+        "NOT_ALLOWED" -> "電腦還沒有允許這支手機看影片。請到電腦版的設定 →「手機連動」，在這支手機下面勾「可以看這台電腦下載好的影片」"
+        "GONE" -> "電腦上找不到這部影片了（可能刪掉、移走，或不是影片檔）"
+        "CHANGED" -> "電腦上的這個檔案換過了，已經重新讀清單，請再點一次"
+        "BUSY" -> "已經有兩支手機在看，請等其中一支看完"
         "NOT_PAIRING" -> "電腦現在沒有在等配對。請先在電腦版的設定按「手機連動」→「配對手機」"
         "RATE_LIMITED" -> "太頻繁了，等${(e as PcError).extra.let { if (it > 0) " $it 秒" else "一下" }}再試"
         "BAD_ADDRESS" -> "只能連家裡網路的位址（192.168、10、172.16～31 開頭）"

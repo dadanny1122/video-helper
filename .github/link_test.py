@@ -509,8 +509,13 @@ def t_http_strict():
 
 def serve(folder):
     """給模擬器測試用（android_emulator_test.py）：真的服務，用固定的埠；從 stdin 收一行一個 JSON 指令，回一行 JSON"""
+    import shutil
     st = Settings(link_phones={})
-    s = make(st, folder, ports=L.PORTS, find_port=L.FIND_PORT)
+    film = os.path.join(folder, "watch.mp4")
+    shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "pc", "watch.mp4"), film)
+    rows = [{"status": "完成", "file": film, "title": "電腦裡的片", "url": PAGE, "height": 180, "time": "2026-12-25 01:00"}]
+    shelf = W.Shelf(folder, lambda: (len(rows), list(rows), True))
+    s = make(st, folder, ports=L.PORTS, find_port=L.FIND_PORT, shelf=shelf)
     say = lambda **k: print(json.dumps(k, ensure_ascii=False), flush=True)  # noqa: E731
     say(port=s.port)
     for line in sys.stdin:
@@ -525,6 +530,8 @@ def serve(folder):
         elif c == "status":
             s.status[s.got[-1][0]] = d
             say(ok=True)
+        elif c == "watch":
+            say(ok=all([s.set_watch(p, d["on"]) for p in s.phones()]))
         elif c == "stop":
             s.stop()
             say(ok=True)

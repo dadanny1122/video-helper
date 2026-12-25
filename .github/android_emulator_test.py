@@ -15,6 +15,7 @@ R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
 G1～G8 只用加密連線、打不開的說明頁、網頁程序被收走後重開、全螢幕、清除瀏覽資料（P6-2；真的砍掉網頁程序）。
 U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）；K1 當機紀錄（P5-6，真的閃退一次）。
 P1～P7 家裡的電腦（P7-1b）：連真的 vh_link.py（這台主機的 127.0.0.1＝模擬器的 10.0.2.2），真的點畫面配對、送影片、看進度、取消配對。
+P8～P12 看電腦裡的影片（P7-2c）：沒打勾看不到、清單、真的用 MediaPlayer 播、離開 App 就關掉、要過螢幕鎖（模擬器真的設 PIN）。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
 S1～S7 驗證和存檔（P3-4）：真的「下載」資料夾和影片解析，壞檔擋下、中途被停能接回來（不連網）；S8 退回舊程式的資料庫（P5-5）。
@@ -1086,6 +1087,52 @@ def pc_case():
         ask('start')
         on = see('✅ 連得到', sec=40)
         ok(L + 'P6 電腦關掉：說連不到；電腦回來：自己恢復', bool(opened) and bool(off) and bool(on), texts())
+        # P7-2c 看電腦裡的影片
+        def watch(why, sec):
+            return wait(lambda: next((m for m in reversed(metrics()) if m.get('kind') == 'pc-watch' and m.get('what') == why), None), sec) or {}
+        no = tap_text('看電腦裡的影片', 40) and see('電腦還沒有允許這支手機看影片', sec=40)
+        ok(L + 'P8 電腦沒打勾：看不到清單，說得出要去哪裡打勾', bool(no) and '電腦裡的片' not in no, texts())
+        ask('watch', on=True)
+        shown = tap_text('再試一次', 30) and see('電腦裡的片', 'xvideos.com・180p', sec=40)
+        ok(L + 'P9 打勾之後看得到清單，沒有網址和檔案位置', bool(shown) and 'video.abc123' not in shown and 'watch.mp4' not in shown, texts())
+        secure = any(PKG in w and re.search(r'\bSECURE\b', w) for w in adb('shell', 'dumpsys', 'window', 'windows', check=False).split('Window #'))
+        began = tap_text('電腦裡的片', 30) and watch('start', 60)
+        time.sleep(6)                                               # 播一下；控制列自己收起來
+        hidden = '退 10 秒' not in ui()
+        # 暫停：控制列回來、畫面靜止。用觸控操作時，第一下空白鍵會被 Android 拿去「離開觸控模式」，App 收不到
+        # （2026-12-25 PR #100：影片一路播完），所以先用耳機的播放／暫停鍵，不行再按兩次空白鍵
+        a = used = None
+        for key in ('KEYCODE_MEDIA_PLAY_PAUSE', 'KEYCODE_SPACE', 'KEYCODE_SPACE'):
+            adb('shell', 'input', 'keyevent', key)
+            a, used = re.search(r'text="(0):(\d\d)／1:00"', see('播放', '／1:00', sec=10) or ''), key
+            if a:
+                break
+        moved = a and tap_text('進 10 秒', 30) and wait(lambda: (lambda b: b if b and int(b.group(1)) * 60 + int(b.group(2)) >= int(a.group(2)) + 9 else None)(
+            re.search(r'text="(\d+):(\d\d)／1:00"', ui())), 30)
+        back = tap_text('關閉', 30) and see('電腦裡的片', '只能看', sec=30)
+        end = watch('close', 20)
+        ok(L + 'P10 真的播得出來、暫停、跳 10 秒、關掉回到清單', bool(began) and began.get('w') == 320 and began.get('sec') == 60 and hidden and bool(a) and int(a.group(2)) >= 2
+           and bool(moved) and bool(back) and end.get('seeks') == 1 and end.get('why') == '',
+           json.dumps({'開始': began, '收起控制': hidden, '暫停在': a and a.group(0), '按鍵': used, '跳之後': moved and moved.group(0), '結束': end, '畫面': texts()}, ensure_ascii=False))
+        tap_text('電腦裡的片', 30)
+        time.sleep(4)
+        adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+        left = wait(lambda: len([m for m in metrics() if m.get('kind') == 'pc-watch' and m.get('what') == 'close']) >= 2, 20)
+        adb('shell', 'am', 'start', '-W', '-n', ACT)
+        again = see('家裡的電腦', '連得到', sec=40)
+        ok(L + 'P11 離開 App：播放和清單都關掉；視窗不能截圖', bool(left) and bool(again) and '電腦裡的片' not in again and secure, json.dumps({'關掉': bool(left), '不能截圖': secure, '畫面': texts()}, ensure_ascii=False))
+        try:
+            pin = adb('shell', 'locksettings', 'set-pin', '2468', check=False)
+            tap_text('看電腦裡的影片', 40)
+            time.sleep(6)
+            locked = '電腦裡的片' not in ui()
+            adb('shell', 'input', 'text', '2468')
+            adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+            free = see('電腦裡的片', '只能看', sec=40)
+            ok(L + 'P12 有螢幕鎖：輸入 PIN 才看得到清單', locked and bool(free) and '沒有設螢幕鎖' not in free, json.dumps({'設 PIN': pin.strip()[:80], '鎖著': locked, '畫面': texts()}, ensure_ascii=False))
+        finally:
+            adb('shell', 'locksettings', 'clear', '--old', '2468', check=False)
+        opened = screen()
         gone = tap_text('取消配對', 30) and see('取消和「測試電腦」的配對') and tap_text('取消配對', 30) and see('自己輸入電腦位址', sec=40)
         info = ask('info')
         ok(L + 'P7 手機取消配對：兩邊都忘掉', bool(gone) and info['phones'] == [], json.dumps({'電腦上的手機': info['phones'], '畫面': texts()}, ensure_ascii=False))
