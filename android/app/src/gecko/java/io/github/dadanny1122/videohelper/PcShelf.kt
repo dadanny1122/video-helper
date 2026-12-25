@@ -147,7 +147,11 @@ class PcShelf private constructor(private val a: Activity) {
         }
     }
 
+    private fun label(v: PcVideo, at: Int) = if (at > 0) "${v.label}・看到 ${PcVideos.clock(at * 1000)}" else v.label
+
     private fun row(v: PcVideo) {
+        var at = v.at
+        val info = TextView(a).apply { text = label(v, at); textSize = 13f; alpha = 0.7f }
         val pic = ImageView(a).apply { setBackgroundColor(0x22888888); scaleType = ImageView.ScaleType.CENTER_CROP; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         rows.addView(LinearLayout(a).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(6), dp(16), dp(6)); isClickable = true; isFocusable = true
@@ -155,9 +159,9 @@ class PcShelf private constructor(private val a: Activity) {
             addView(LinearLayout(a).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0)
                 addView(TextView(a).apply { text = v.title; textSize = 15f; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-                addView(TextView(a).apply { text = v.label; textSize = 13f; alpha = 0.7f })
+                addView(info)
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            setOnClickListener { play(v) }
+            setOnClickListener { play(v.copy(at = at)) { at = it; info.text = label(v, it) } }
         })
         thumb(v, pic, 6)
     }
@@ -169,10 +173,10 @@ class PcShelf private constructor(private val a: Activity) {
         }
     }
 
-    private fun play(v: PcVideo) {
+    private fun play(v: PcVideo, saw: (Int) -> Unit) {
         val m = make ?: return
         if (player != null) return
-        player = PcPlayer(a, v, m) { code ->
+        player = PcPlayer(a, v, m, saw) { code ->
             player = null
             if (code == null || closed) return@PcPlayer
             AlertDialog.Builder(a).setTitle("沒辦法播放").setMessage(if (code == PcPlayer.FORMAT) "這支手機播不了這部影片（格式不支援），請在電腦上看" else PcText.error(PcError(code)))
@@ -182,11 +186,13 @@ class PcShelf private constructor(private val a: Activity) {
     }
 }
 
-/** 播放：系統的 MediaPlayer 直接跟我們要資料，不開任何埠、不寫檔案。done＝關掉了（原因；null＝使用者自己關） */
-class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> PcSource, private val done: (String?) -> Unit) {
-    companion object { const val FORMAT = "FORMAT"; private const val HIDE_MS = 3500L }
+/** 播放：系統的 MediaPlayer 直接跟我們要資料，不開任何埠、不寫檔案。saw＝看到第幾秒；done＝關掉了（原因；null＝使用者自己關） */
+class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> PcSource, private val saw: (Int) -> Unit, private val done: (String?) -> Unit) {
+    companion object { const val FORMAT = "FORMAT"; private const val HIDE_MS = 3500L; private const val SAVE_MS = 10_000L }
     private val main = Handler(a.mainLooper)
     private val reader = PcMediaReader(v.path, v.size, source = source)
+    private val mark = PcMark(v, source)
+    private var saveAt = 0L
     private val player = MediaPlayer()
     private val audio = a.getSystemService(AudioManager::class.java)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -210,6 +216,7 @@ class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> Pc
     private val time = TextView(a).apply { setTextColor(Color.WHITE); textSize = 13f }
     private val bar = SeekBar(a).apply { contentDescription = "播放位置"; isEnabled = false }
     private val toggle = Button(a).apply { text = "暫停"; isAllCaps = false; setOnClickListener { flip() } }
+    private val resumed = LinearLayout(a)                            // 「從 12:34 接著看」＋「從頭播」
     private val panel = LinearLayout(a)
     private val box = FrameLayout(a)
     private lateinit var dialog: Dialog
@@ -227,6 +234,11 @@ class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> Pc
         panel.apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(0x99000000.toInt()); isClickable = true
             addView(TextView(a).apply { text = v.title; setTextColor(Color.WHITE); textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(16), dp(8), dp(16), 0) })
+            addView(resumed.apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(12), 0); visibility = View.GONE
+                addView(TextView(a).apply { text = "從 ${PcVideos.clock(v.at * 1000)} 接著看"; setTextColor(Color.WHITE); textSize = 14f }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(button("從頭播") { seek(0, true); start() })
+            })
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(LinearLayout(a).apply {
                 gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), dp(8))
@@ -260,11 +272,11 @@ class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> Pc
 
     private fun setUp() {
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
-        player.setOnPreparedListener { if (!closed) { ready = true; bar.max = player.duration; bar.isEnabled = true; fit(); start() } }
+        player.setOnPreparedListener { if (!closed) { ready = true; bar.max = player.duration; bar.isEnabled = true; fit(); resume(); start() } }
         player.setOnInfoListener { _, what, _ -> if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && first == 0L) { first = now() - opened; log("start") }; false }
         player.setOnVideoSizeChangedListener { _, _, _ -> fit() }
         player.setOnSeekCompleteListener { target = -1; lastPos = -1; lastMove = now() }
-        player.setOnCompletionListener { ended = true; awake(false); stay(); draw() }
+        player.setOnCompletionListener { ended = true; awake(false); stay(); draw(); save() }
         player.setOnErrorListener { _, _, _ -> why = reader.failure ?: FORMAT; close(); true }
         view.holder.addCallback(object : SurfaceHolder.Callback {
             private var used = false
@@ -297,12 +309,28 @@ class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> Pc
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { stay(); draw(); return }    // 例如正在講電話
         ended = false; player.start(); awake(true); lastPos = -1; lastMove = now(); stay(); draw()
     }
-    private fun pause() { if (playing()) player.pause(); if (!closed) { awake(false); stay(); draw() } }
+    /** 上次看到一半：從那裡開始 */
+    private fun resume() {
+        saveAt = now() + SAVE_MS
+        if (v.at <= 0 || v.at * 1000L >= player.duration) return
+        target = v.at * 1000
+        player.seekTo(target.toLong(), MediaPlayer.SEEK_CLOSEST)
+        resumed.visibility = View.VISIBLE
+    }
+    private fun pos() = if (target >= 0) target else if (ended) player.duration else player.currentPosition
+    /** 告訴電腦看到哪裡；手機不存 */
+    private fun save() {
+        if (closed || !ready || why != null) return
+        saveAt = now() + SAVE_MS
+        runCatching { mark.put(pos() / 1000, player.duration / 1000)?.let(saw) }
+    }
+    private fun pause() { if (playing()) player.pause(); if (!closed) { awake(false); stay(); draw(); save() } }
     private fun flip() { if (playing()) pause() else start() }
 
     private fun seek(ms: Int, exact: Boolean) {
         if (closed || !ready) return
         target = ms.coerceIn(0, maxOf(0, player.duration - 500)); ended = false; seeks++
+        resumed.visibility = View.GONE; saveAt = minOf(saveAt, now() + 2000)      // 一直拖的時候不要每一下都送
         player.seekTo(target.toLong(), if (exact) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_CLOSEST_SYNC)
         stay(); draw()
     }
@@ -324,7 +352,7 @@ class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> Pc
     private fun draw() {
         if (closed) return
         set(toggle, if (playing()) "暫停" else "播放")
-        if (ready && !dragging) { val p = if (target >= 0) target else if (ended) player.duration else player.currentPosition; bar.progress = p; set(time, label(p)) }
+        if (ready && !dragging) { val p = pos(); bar.progress = p; set(time, label(p)) }
         set(wait, if (!ready) "打開中…" else "等電腦傳資料…")
         wait.visibility = if (!ready || stalled) View.VISIBLE else View.GONE
     }
@@ -333,6 +361,7 @@ class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> Pc
         override fun run() {
             if (closed) return
             val t = now()
+            if (ready && t >= saveAt) save()
             if (playing() && target < 0 && !ended) {
                 val p = player.currentPosition
                 if (p != lastPos) { lastPos = p; lastMove = t; stalled = false } else if (!stalled && t - lastMove > 700) { stalled = true; stalls++ }
@@ -347,12 +376,13 @@ class PcPlayer(private val a: Activity, private val v: PcVideo, source: () -> Pc
     }
 
     private fun log(k: String) = Metrics.log("pc-watch", JSONObject().put("what", k).put("ms", first).put("sec", if (ready) runCatching { player.duration / 1000 }.getOrDefault(0) else 0)
-        .put("w", runCatching { player.videoWidth }.getOrDefault(0)).put("stalls", stalls).put("seeks", seeks).put("why", why ?: ""))
+        .put("w", runCatching { player.videoWidth }.getOrDefault(0)).put("stalls", stalls).put("seeks", seeks).put("from", v.at).put("why", why ?: ""))
 
     fun close() {
         if (closed) return
-        log("close")
+        log("close"); save()
         closed = true; ready = false
+        mark.close()
         main.removeCallbacksAndMessages(null)
         audio.abandonAudioFocusRequest(focus)
         runCatching { a.unregisterReceiver(noisy) }
