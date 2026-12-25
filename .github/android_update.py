@@ -3,7 +3,7 @@
 （.github/workflows/android-update.yml；PR 和發布也用同一支查漏洞）
 
   check                        有沒有新的穩定版（輸出 newer、current、latest、major）
-  apply <版本>                 改 gradle.properties、CHANGELOG（App 版本 +0.0.1），不 commit
+  apply <版本>                 改 gradle.properties、CHANGELOG（App 版本 +0.0.1）、Gradle 核對檔裡 GeckoView 的 SHA-256，不 commit
   vuln [--block] <清單>        清單＝發布附件 components-android.lock.json，或 gradle dependencies 的輸出
                                高風險（或查不到嚴重程度）的漏洞、GeckoView 落後太久 → 有 --block 就失敗，沒有就只警告
   selftest                     不連網的自我測試
@@ -23,6 +23,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # -I 不會自己加
 import android_release as rel
+import gradle_verify
 
 ROOT = rel.ROOT
 MAVEN = 'https://maven.mozilla.org/maven2/org/mozilla/geckoview'
@@ -108,11 +109,19 @@ def cmd_apply(new):
     for x in paths:
         with open(x, encoding='utf-8') as f:
             texts.append(f.read())
+    # P6-2b：Gradle 會核對每個套件的 SHA-256，GeckoView 換版本要一起換，不然打包會停在核對。先算好再寫檔，中途失敗就什麼都不改
+    old, deps = rel.props(texts[0])['geckoviewVersion'], []
     *texts, v = updated(*texts, new)
+    if os.path.exists(gradle_verify.FILE):
+        t, deps = gradle_verify.bump(gradle_verify.read(gradle_verify.FILE), old, new)
+        paths.append(gradle_verify.FILE)
+        texts.append(t)
     for x, t in zip(paths, texts):
         with open(x, 'w', encoding='utf-8', newline='\n') as f:
             f.write(t)
-    rel.output(app=v)
+    if deps:
+        print('::warning title=GeckoView::它用的套件也換了版本，核對檔可能還要補：' + '、'.join(deps))
+    rel.output(app=v, deps=' '.join(deps))
 
 
 def parts(text, script):

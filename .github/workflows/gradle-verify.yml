@@ -1,0 +1,83 @@
+name: Gradle verify
+
+# P6-2b（docs/infra/12-Gradle相依核對.md）：Android 打包用到的套件，SHA-256 都寫在 android/gradle/verification-metadata.xml。
+# 平常的核對是 Gradle 自己在每次打包時做的（android.yml、android-release.yml 都會）；這裡管的是那份清單：
+#   1. 清單有沒有不見、有沒有被改鬆
+#   2. 不用快取，從官方網站重新下載全部套件、重算一次，跟清單比對
+# 對不上時，重算的清單會放在 artifact「gradle-verification-metadata」。這裡只有讀取權限，不會自己改清單
+on:
+  pull_request:
+    paths: ['android/**/*.kts', 'android/gradle.properties', 'android/gradle/**', 'android/deps.lock.json', '.github/gradle_verify.py', '.github/android_update.py', '.github/workflows/gradle-verify.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gradle-verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Self-tests
+        run: |
+          python3 -I .github/gradle_verify.py selftest
+          python3 -I .github/android_update.py selftest
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb  # v6.5.0
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+      # 有些套件是工作跑到一半才下載（編譯器、aapt2、lint、測試），所以要真的跑一遍 CI 和發布會跑的工作
+      - name: Download everything again and recompute
+        run: |
+          set -e
+          mkdir -p out
+          x=android/gradle/verification-metadata.xml
+          if [ -f "$x" ]; then cp "$x" out/committed.xml; fi
+          python3 -I .github/gradle_verify.py blank
+          cd android
+          g() { gradle --no-daemon --write-verification-metadata sha256 "$@"; }
+          g testGeckoDebugUnitTest assembleGeckoRelease
+          g assembleGeckoRelease :app:compileGeckoReleaseKotlin -PvhOfficial=true
+          g -q :app:dependencies --configuration geckoReleaseRuntimeClasspath -PvhOfficial=true > /dev/null
+          g assembleGeckoDebug -PgeckoviewArtifact=geckoview-x86_64 -PvhAbi=x86_64
+          mv gradle/verification-metadata.xml ../out/verification-metadata.xml
+          if [ -f ../out/committed.xml ]; then cp ../out/committed.xml gradle/verification-metadata.xml; fi
+      # 證明重算的清單真的有在核對：同一份清單要打包得過；改錯 okhttp 的 SHA-256 就一定要失敗
+      - name: The new list works, and a wrong SHA-256 stops the build
+        run: |
+          set -e
+          x=android/gradle/verification-metadata.xml
+          if [ -f "$x" ]; then cp "$x" /tmp/keep.xml; fi
+          cp out/verification-metadata.xml "$x"
+          (cd android && gradle --no-daemon -q assembleGeckoRelease --rerun-tasks -PvhOfficial=true)
+          ok=$(python3 -I -c 'import json; print(next(f["sha256"] for f in json.load(open("android/deps.lock.json"))["files"] if f["file"].startswith("okhttp")))')
+          grep -q "$ok" "$x" || { echo "::error::清單裡沒有 okhttp"; exit 1; }
+          sed -i "s/$ok/$(printf '0%.0s' {1..64})/" "$x"
+          if (cd android && gradle --no-daemon -q assembleGeckoRelease --rerun-tasks -PvhOfficial=true) > bad.txt 2>&1; then
+            echo "::error title=Gradle 核對檔::SHA-256 改錯了還是打包成功：核對沒有作用"; exit 1
+          fi
+          grep -q 'Dependency verification failed' bad.txt || { cat bad.txt; echo "::error::失敗的原因不是核對"; exit 1; }
+          echo "::notice title=Gradle 核對檔::改錯一個 SHA-256，打包有停下來"
+          if [ -f /tmp/keep.xml ]; then cp /tmp/keep.xml "$x"; else rm "$x"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: gradle-verification-metadata
+          path: out/verification-metadata.xml
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Check the committed list
+        run: |
+          python3 -I .github/gradle_verify.py check
+          python3 -I .github/gradle_verify.py compare android/gradle/verification-metadata.xml out/verification-metadata.xml
