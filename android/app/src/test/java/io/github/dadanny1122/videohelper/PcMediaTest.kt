@@ -30,7 +30,7 @@ class PcMediaTest {
         override fun close() { shut.incrementAndGet(); hold?.countDown() }
     }
     private val calls = AtomicInteger(); private val shut = AtomicInteger()
-    private val seen = java.util.Collections.synchronizedList(ArrayList<Int>())
+    private val seen = java.util.concurrent.CopyOnWriteArrayList<Int>()      // 背景還在先讀時也數得了
     private fun reader(giveUp: Long = 2000, f: () -> PcSource = { Fake() }) = PcMediaReader("/v", data.size.toLong(), giveUp, 5, 100, f)
 
     @Test fun readsTheSameBytesFromAnywhere() = reader().use { r ->
