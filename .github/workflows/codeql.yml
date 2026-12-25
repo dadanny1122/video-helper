@@ -1,6 +1,6 @@
 name: CodeQL
 
-# P6-4（docs/infra/10-CodeQL掃描.md）：GitHub 官方的程式碼掃描，找常見的安全漏洞寫法。
+# P6-4（docs/infra/11-CodeQL掃描.md）：GitHub 官方的程式碼掃描，找常見的安全漏洞寫法。
 # 結果在 repo 的 Security → Code scanning。這不是必過檢查，不會擋住合併，也不會發布任何東西。
 #
 # 掃描的工作只有讀取權限；「上傳結果」拆成另一個工作，只用 GitHub 自己的 gh，不跑 Gradle、不跑別人的 action

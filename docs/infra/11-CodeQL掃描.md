@@ -1,4 +1,4 @@
-# 10 CodeQL 掃描（P6-4 的第一部分）
+# 11 CodeQL 掃描（P6-4 的第一部分）
 
 - 狀態：2026-12-25 寫好。只新增 `.github/workflows/codeql.yml` 和這份文件，沒有改現有的 workflow、發布流程和程式。
 - P6-4 的另外兩項（影片解析的亂數測試、OWASP MASVS 自評）不在這裡。
