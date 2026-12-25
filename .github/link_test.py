@@ -721,6 +721,119 @@ def t_watch():
     ok(again._id(big) == v["id"], "電腦版重開：編號不變（之後接著看要用）")
 
 
+def t_seen():
+    """P7-3 手機看到哪裡：只有允許看影片的手機能寫，只能寫數字，互相看不到，檔案裡看不出是哪一部"""
+    d, link = tempfile.mkdtemp(), tempfile.mkdtemp()
+    path = os.path.join(link, "seen.json")
+
+    def put(name, n=3000):
+        p = os.path.join(d, name)
+        with open(p, "wb") as f:
+            f.write(b"\0\0\0\x20ftypisom" + os.urandom(n))
+        return p
+    films = [put("祕密片名.mp4"), put("b.mp4")]
+    rows, ver = [], [0]
+
+    def history(*files):
+        rows[:] = [{"status": "完成", "file": f, "title": os.path.basename(f), "url": PAGE, "height": 720, "time": "2026-12-25 10:00"} for f in files]
+        ver[0] += 1
+    history(*films)
+    new = lambda: W.Shelf(link, lambda: (ver[0], list(rows), True))  # noqa: E731
+    shelf, st, big = new(), Settings(link_phones={}), {k: (100000, 60) for k in L.LIMITS}
+    s = make(st, limits=big, shelf=shelf)
+    p, q = Phone(s.port).pair(s), Phone(s.port, "第二支").pair(s)
+
+    def seen(v, at, n=1500, who=None, **k):
+        return (who or p).call("POST", "/v1/seen", dict({"id": v["id"], "ver": v["ver"], "at": at, "len": n}, **k))
+
+    def videos(who=None):
+        return (who or p).call("GET", "/v1/videos/1")[1]["videos"]
+
+    def disk():
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+    s.set_watch(q.fp[:16], True)
+    v, w = videos(q)
+    ok(seen(v, 60) == (403, {"error": "NOT_ALLOWED"}) and disk() is None, "沒有權限的手機：不能存，檔案沒有出現")
+    ok(seen({"id": "0" * 32, "ver": "0" * 16}, 5)[1]["error"] == "NOT_ALLOWED" and seen(v, "x")[1]["error"] == "NOT_ALLOWED", "沒有權限的手機：問不出編號對不對")
+    ok(p.raw("POST", "/v1/seen", b"{}", {"Content-Type": "application/json"})[1]["error"] == "NOT_PAIRED", "沒簽章的：不理")
+    s.set_watch(p.fp[:16], True)
+    ok("resume" in p.call("GET", "/v1/info")[1]["features"] and all("at" not in x for x in videos()), "還沒看過：清單沒有位置")
+    ok(seen(v, 754) == (200, {"ok": True}) and [x.get("at") for x in videos()] == [754, None], "存了 12:34，清單拿得到")
+    ok(all("at" not in x for x in videos(q)), "別支手機看不到")
+    ok(shelf.marks() == {films[0]: 754} and W.clock(754) == "12:34" and W.clock(3725) == "1:02:05", "電腦知道是哪一部、看到哪裡")
+    t = disk()
+    ok("祕密" not in t and ".mp4" not in t and d not in t and json.dumps(d)[1:-1] not in t and "http" not in t and "abc123" not in t, "存檔裡沒有片名、網址、檔案位置")
+    for bad in ({"at": -1}, {"at": 1501}, {"len": 86401}, {"at": 1.5}, {"at": "5"}, {"at": True}, {"at": None}, {"at": 10 ** 40, "len": 10 ** 41}, {"len": "x"}, {"id": "../" + "0" * 29},
+                {"id": films[0]}, {"id": v["id"].upper() + "A"}, {"id": 5}, {"id": [v["id"]]}, {"ver": ""}, {"ver": None}, {"path": "C:\\x"}, {"title": "x"}):
+        x = dict(bad)
+        r = seen(v, x.pop("at", 5), x.pop("len", 1500), **x)
+        ok(r == (400, {"error": "BAD_FIELDS"}) and disk() == t, f"壞參數：不收，檔案沒有變 {str(bad)[:60]}")
+    ok(p.call("POST", "/v1/seen", {"id": v["id"], "ver": v["ver"], "at": 5})[1]["error"] == "BAD_FIELDS", "少一個欄位")
+    ok(seen({"id": "0" * 32, "ver": v["ver"]}, 5)[1]["error"] == "GONE" and seen({"id": v["id"], "ver": "0" * 16}, 5)[1]["error"] == "CHANGED" and disk() == t, "不在名單上、版本不對：不存")
+    ok(p.call("GET", "/v1/seen")[0] == 404, "只能存，不能另外拿整份")
+
+    again = new()
+    ok(again.seen.of(p.fp[:16])[v["id"]][:3] == [v["ver"], 754, 1500], "電腦版重開：還在")
+    seen(w, 90, who=q)
+    ok(shelf.marks() == {films[0]: 754, films[1]: 90}, "兩支手機各看各的")
+    ok(seen(v, 0)[0] == 200 and "at" not in videos()[0] and seen(v, 0)[0] == 200, "0＝清掉，清兩次也沒事")
+    seen(v, 100)
+    put("祕密片名.mp4", 4000)
+    ok("at" not in videos()[0] and videos()[0]["ver"] != v["ver"], "檔案換過了：舊的位置不給")
+    v = videos()[0]
+    seen(v, 100)
+    history(films[1])
+    shelf.tidy()
+    ok(v["id"] not in disk() and w["id"] in disk(), "刪掉紀錄：那一部的位置也刪掉，別部還在")
+    history(*films)
+    ok("at" not in videos()[0], "紀錄再加回來也不會冒出來")
+    seen(v, 100)
+    s.set_watch(p.fp[:16], False)
+    ok(seen(v, 200)[1]["error"] == "NOT_ALLOWED", "取消權限：不能再存")
+    s.unpair(p.fp[:16])
+    ok(p.fp[:16] not in disk() and q.fp[:16] in disk(), "取消配對：那支手機的刪掉，別支還在")
+
+    class Slow(W.Shelf):
+        def check_mark(self, x):
+            r = super().check_mark(x)
+            s.unpair(q.fp[:16])                              # 檢查檔案的時候，使用者剛好在電腦上取消配對
+            return r
+    s.shelf = Slow(link, shelf.history)
+    try:
+        seen(w, 95, who=q)
+    except (OSError, http.client.HTTPException):
+        pass                                                 # 取消配對會把這條連線切斷
+    ok(q.fp[:16] not in disk() and s.shelf.seen.latest() == {}, "檢查到一半被取消配對：不會又寫回去")
+    s.stop()
+
+    # 塞滿、壞檔
+    big_one = W.Seen(path)
+    pid = "a" * 16
+    for i in range(W.MAX_SEEN + 5):
+        big_one.put(pid, f"{i:032x}", "0" * 16, 5, 10)
+    big_one.put(pid, f"{5:032x}", "0" * 16, 6, 10)             # 又看了一次：變成最新的
+    big_one.put(pid, "f" * 32, "0" * 16, 5, 10)
+    got = big_one.of(pid)
+    ok(len(got) == W.MAX_SEEN and f"{5:032x}" in got and f"{6:032x}" not in got and "f" * 32 in got, "最多 200 部，刪最久沒看的")
+    good = ["0" * 16, 5, 10, 1]
+    for text, want in (("{", {}), ("[1]", {}), ("[" * 100000, {}), ('{"a": 1}', {}),
+                       (json.dumps({pid: {"1" * 32: good, "../x": good, "2" * 32: ["0" * 16, "5", 10, 1], "3" * 32: ["0" * 16, 50, 10, 1], "4" * 32: 7}, "壞": {"1" * 32: good}}), {"1" * 32: 5})):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        ok(W.Seen(path).latest() == want, f"存檔壞掉或被改過：不對的丟掉，不會當掉 {text[:20]!r}")
+    s = make(Settings(link_phones={}), limits={**big, "seen": (3, 60)}, shelf=new())
+    ok(s.shelf.seen.latest() == {}, "開服務時：已經沒配對的手機留下的刪掉")
+    p = Phone(s.port).pair(s)
+    s.set_watch(p.fp[:16], True)
+    v = videos()[0]
+    ok([seen(v, 40)[0] for _ in range(4)] == [200, 200, 200, 429] and len(videos()) == 2, "存太快就擋，看影片不受影響")
+    s.stop()
+
+
 def t_public_network():
     """Windows 的網路類型：跟 PowerShell 問到的一樣；在 GitHub 的測試機上真的改成公用、私人各看一次"""
     if sys.platform != "win32":
@@ -761,7 +874,7 @@ if __name__ == "__main__":
         serve(sys.argv[2])
         sys.exit(0)
     for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
-               t_watch, t_public_network):
+               t_watch, t_seen, t_public_network):
         print(fn.__name__)
         fn()
     print(f"::notice title=手機連動測試::{N[0]} 項全部通過")
