@@ -165,7 +165,7 @@ class LaterList:
         self.version += 1
         tmp = self.path + ".tmp"
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8", errors="replace") as f:       # 片名裡壞掉的字元變成 ?，不會整份存不了
                 json.dump(self.items, f, ensure_ascii=False, indent=1)
             os.replace(tmp, self.path)
         except OSError:

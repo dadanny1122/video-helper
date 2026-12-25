@@ -187,6 +187,9 @@ def t_pair_and_send():
     code, js = p.call("GET", "/v1/jobs")
     row = next(j for j in js["jobs"] if j["ticket"] == r["ticket"])
     ok(row["status"] == "running" and row["progress"] == 42 and js["jobs"][0]["ticket"] == r3["ticket"], "看得到進度，新的在前面")
+    s.status[r["ticket"]]["title"] = "好\ud83d片"
+    code, js = p.call("GET", "/v1/jobs")
+    ok(code == 200 and next(j for j in js["jobs"] if j["ticket"] == r["ticket"])["title"] == "好?片", "片名有壞掉的字元：進度照樣看得到")
     q = Phone(s.port, "第二支").pair(s)
     ok(q.call("GET", "/v1/jobs")[1] == {"jobs": []}, "別支手機送的看不到")
     ok(s.unpair(p.fp[:16]) and p.call("GET", "/v1/jobs")[1]["error"] == "NOT_PAIRED", "電腦取消配對：馬上不能用")
@@ -660,6 +663,10 @@ def t_watch():
     history(*[rec(put(f"m{i}.mp4")) for i in range(60)])
     a, b = get("/v1/videos/1")[1], get("/v1/videos/2")[1]
     ok(len(a["videos"]) == 50 and len(b["videos"]) == 10 and a["pages"] == 2 and not {x["id"] for x in a["videos"]} & {x["id"] for x in b["videos"]}, "一頁 50 部")
+
+    # 片名有壞掉的字元（半個表情符號）：只有那個字變成 ?，清單照樣拿得到
+    history(rec(big, title="好\ud83d片"), rec(put("next.mp4"), title="下一部", time="\ud800"))
+    ok([x["title"] for x in get("/v1/videos/1")[1]["videos"]] == ["好?片", "下一部"], "片名有壞掉的字元：清單不會整個打不開")
 
     # 縮圖
     history(rec(big))

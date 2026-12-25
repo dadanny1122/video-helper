@@ -17,6 +17,10 @@ object PageError {
         OTHER("這個網頁打不開", "等一下再試一次；還是不行，請把錯誤代碼告訴作者。"),
     }
 
+    /** 手機根本沒連上網路時，瀏覽器回報的可能是「連線中斷」「找不到網站」：直接說沒有網路，才知道要做什麼 */
+    fun refine(why: Why, connected: Boolean): Why =
+        if (!connected && (why == Why.NETWORK || why == Why.HOST || why == Why.TIMEOUT)) Why.OFFLINE else why
+
     fun esc(s: String) = buildString {
         s.forEach { append(when (it) { '&' -> "&amp;"; '<' -> "&lt;"; '>' -> "&gt;"; '"' -> "&quot;"; '\'' -> "&#39;"; else -> it }) }
     }

@@ -197,7 +197,7 @@ class MainActivity : Activity() {
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { canBack[session] = canGoBack }
             override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
                 if (uri == null || NativeBridge.gateOrNull()?.isDownloadNavigation(uri) == true) return null
-                val why = whyFailed(error)
+                val why = PageError.refine(whyFailed(error), connected())
                 Metrics.log("load-error", JSONObject().put("why", why.name).put("code", error.code))
                 return GeckoResult.fromValue(PageError.page(why, uri, error.code))
             }
@@ -237,6 +237,10 @@ class MainActivity : Activity() {
             Metrics.log("tab-revived", JSONObject().put("state", st != null && !stop).put("stop", stop))
         }.onFailure { NativeBridge.note("分頁重開失敗：${it.javaClass.simpleName}") }
     }
+
+    /** 有沒有連上任何網路（查不到就當作有，不亂說） */
+    private fun connected(): Boolean =
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null }.getOrDefault(true)
 
     private fun whyFailed(e: WebRequestError): PageError.Why = when {
         e.category == WebRequestError.ERROR_CATEGORY_SAFEBROWSING -> PageError.Why.HARMFUL
