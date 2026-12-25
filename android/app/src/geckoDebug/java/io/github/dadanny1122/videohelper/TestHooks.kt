@@ -30,7 +30,7 @@ object TestHooks {
             "on" -> prefs.edit().putBoolean(key, true).commit()
             "off" -> prefs.edit().putBoolean(key, false).commit()
         }
-        if (a.intent?.getStringExtra("vh.test.update") != null) prefs.edit().remove(AppUpdate.PREF_AT).commit()
+        if (a.intent?.getStringExtra("vh.test.update") != null && a.intent?.getStringExtra("vh.test.updateKeep") == null) prefs.edit().remove(AppUpdate.PREF_AT).commit()
     }
 
     /** P5-6：vh.test.crash=now 真的閃退（訊息裡放假網址）；check 重開後看紀錄，再清掉 */
