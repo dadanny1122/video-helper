@@ -11,7 +11,7 @@ const ok = (c, m) => { console.log((c ? '✅ ' : '❌ ') + m); if (!c) fails++; 
 const PAGE = `<!doctype html><html><head><title>t</title>
 <script>var flashvars_1 = { video_title: 'secret title', mediaDefinitions: [
   { format: 'hls', videoUrl: 'https://ev-h.phncdn.com/hls/x/master.m3u8', quality: '720' } ] };</script></head>
-<body><div id="player"><video></video></div></body></html>`;
+<body><div id="player"><video src="https://ev-h.phncdn.com/videos/202612/SECRETKEY123/720P_SECRETKEY123.mp4?hash=TOKENabc"></video></div><iframe src="//ads.example.net/SECRETKEY123/x.html?u=TOKENabc"></iframe><iframe src="/embed/SECRETKEY123"></iframe></body></html>`;
 
 (async () => {
   const b = await chromium.launch();
@@ -30,7 +30,7 @@ const PAGE = `<!doctype html><html><head><title>t</title>
       window.GM_setValue = (k, v) => { store[k] = v; };
       window.GM_registerMenuCommand = (n, fn) => { window.__menu[n] = fn; };
       window.GM_xmlhttpRequest = o => { setTimeout(() => o.onerror && o.onerror({}), 0); return { abort() {} }; };
-      window.GM_download = () => {}; window.GM_setClipboard = () => {};
+      window.GM_download = () => {}; window.__clip = ''; window.GM_setClipboard = t => { window.__clip = t; };
       window.GM_info = { script: { version: '9.9.9' }, scriptHandler: 'Violentmonkey' };
       window.unsafeWindow = window; window.muxjs = {};
       window.confirm = () => true; window.alert = () => {};
@@ -52,6 +52,11 @@ const PAGE = `<!doctype html><html><head><title>t</title>
       ok(!/SECRETKEY|viewkey|secret title|phncdn/i.test(u), `${locale}：沒有帶影片網址、標題、影片伺服器`);
       ok(/noopener/.test(f) && /noreferrer/.test(f), `${locale}：noopener,noreferrer（不傳 Referer）`);
     }
+    // v3.31.1「🔧 診斷」：複製的內容不能有影片編號、片名、權杖；但要看得出是哪個網站、哪一種網址
+    await p.evaluate(() => { const k = Object.keys(window.__menu).find(n => /🔧/.test(n)); window.__menu[k](); });
+    const clip = await p.evaluate(() => window.__clip);
+    ok(clip.length > 500 && !/SECRETKEY|TOKENabc|secret title|viewkey|https?:\/\//i.test(clip), `${locale}：診斷沒有帶網址、影片編號、權杖`);
+    ok(/www\.pornhub\.com\/view_video\.php/.test(clip) && /ev-h\.phncdn\.com\/videos\/\*\/\*\/\*\.mp4/.test(clip) && /ads\.example\.net/.test(clip) && JSON.parse(clip).site === 'Pornhub', `${locale}：診斷還看得出網站、影片主機、檔案種類`);
     ok(!errors.length, `${locale}：沒有網頁錯誤 ${errors.join(' ')}`);
     await ctx.close();
   }

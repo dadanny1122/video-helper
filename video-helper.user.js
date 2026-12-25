@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.31.0
+// @version      3.31.1
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -646,13 +646,23 @@
     events.length = Math.min(events.length, 50);
   }
 
-  // 「這是誤擋」→ 複製一份回報（不含網址後面的參數）
+  // v3.31.1：複製出去的診斷、誤擋回報不帶網址：只留「哪個網站」和網址的長相（影片編號、片名、權杖都變成 *）
+  const shapeOf = raw => {
+    try {
+      const u = new URL(raw, location.href);
+      if (!/^https?:$/.test(u.protocol)) return u.protocol + '*';
+      return u.hostname + u.pathname.split('/').map(x => !x || /^(videos?|watch|view_video\.php|embed|get_media|media|hls|mp4|ads?|_xa|fla|pop|lvcsm|abck-banners|api|v\d|(master|index)\.m3u8)$/i.test(x) ? x : '*' + (/\.[a-z][a-z0-9]{1,4}$/i.exec(x) || [''])[0]).join('/');
+    } catch (e) { return '*'; }
+  };
+  const noUrls = text => text.replace(/(?:blob:)?(?:https?:)?\/\/[^\s"'\\<>]+/gi, shapeOf);
+
+  // 「這是誤擋」→ 複製一份回報（不含網址）
   function reportWrong(ev) {
-    const text = JSON.stringify({
+    const text = noUrls(JSON.stringify({
       type: '誤擋回報', version: (gmInfo.script && gmInfo.script.version) || '?',
       site: (typeof site !== 'undefined' && site) ? site.name : HOST, page: location.href.split('?')[0],
       event: ev, recent: events.slice(0, 10),
-    }, null, 1);
+    }, null, 1));
     navigator.clipboard.writeText(text).then(
       () => vhAlert('✅ 誤擋回報已複製，貼給開發者就好。\n\n要先看影片的話，可以按「⏸ 這個分頁先暫停擋廣告」。'),
       () => vhPrompt('請複製下面的內容：', text));
@@ -4096,7 +4106,7 @@
           features: active,
           videos: Object.values(diag.videos),
           adLabelSeenAt: diag.adSeen,
-          iframes: [...document.querySelectorAll('iframe')].map(f => (f.getAttribute('src') || '(空)').slice(0, 150)),
+          iframes: [...document.querySelectorAll('iframe')].map(f => f.getAttribute('src') ? shapeOf(f.getAttribute('src')) : '(空)'),
           flashvarsAdKeys: fv ? Object.keys(fv).filter(k => /ad/i.test(k)) : null,
           adRollConfig: fv && fv.adRollGlobalConfig ? JSON.stringify(fv.adRollGlobalConfig).slice(0, 1500) : null,
           blocked: ui.blockedHosts,
@@ -4148,7 +4158,7 @@
             try { return baseOf(new URL(e.name).hostname); } catch (er) { return ''; }
           }))].filter(h => h && h !== HOME),
         };
-        const text = JSON.stringify(report, null, 1);
+        const text = noUrls(JSON.stringify(report, null, 1));
         // v3.29.9（P2 收尾 F4）：先用暴力猴／內建版的剪貼簿（不需要使用者手勢，從 App 的腳本選單按也寫得進去）；
         // 都沒有才用網頁的剪貼簿，再不行就跳複製框
         const hasGmClip = typeof GM_setClipboard === 'function' || typeof GMN.setClipboard === 'function';
