@@ -159,7 +159,7 @@ function rowHtml(t, opts = {}) {
   return `<div class="row${opts.hist ? ' hrow' : ''}${SEL.has(t.key) && opts.hist ? ' sel' : ''}" data-key="${k}" data-open="${t.open ? 1 : 0}">${cb}
     ${thumbHtml(t)}
     <div style="min-width:0"><div class="t1">${t.node ? '🖧 ' : ''}<span translate="no" title="${esc(t.title)}">${esc(t.title)}</span></div>
-      <div class="t2">${meta}${t.speed ? `<span>${esc(t.speed)}</span>` : ''}${t.note ? `<span>${esc(t.note)}</span>` : ''}</div>${bar}</div>
+      <div class="t2">${meta}${t.speed ? `<span>${esc(t.speed)}</span>` : ''}${t.seen ? `<span>${esc(t.seen)}</span>` : ''}${t.note ? `<span>${esc(t.note)}</span>` : ''}</div>${bar}</div>
     <div class="acts"><span class="st ${esc(t.st)}">${esc(label)}</span>${btn.join('')}</div></div>`;
 }
 

@@ -227,10 +227,28 @@ with open(film, "rb") as f:
     ok(b == (200, f.read()), "手機讀到的跟電腦上的檔案一樣")
 code = bg(lambda: ph.call("GET", f"/v1/thumb/{vs[0]['id']}"))[1]
 ok(isinstance(code, bytes) or code["error"] in ("LATER", "NO_THUMB"), "縮圖：有、還在做、或做不出來")
+r = bg(lambda: ph.call("POST", "/v1/seen", {"id": vs[0]["id"], "ver": vs[0]["ver"], "at": 754, "len": 1500}))
+app.web_publish()
+ok(r[0] == 200 and "12:34" not in json.dumps(host.state) and not host.hist, "手機存了看到哪裡；電腦鎖著時不顯示")
 app.settings["lock_pin"] = None
 app.lock.locked = False
 app.web.locked = False
 drain(0.2)
+app.web_publish()
+ok([h["seen"] for h in host.hist] == ["", "手機看到 12:34"], f"下載紀錄顯示手機看到哪裡 {[h['seen'] for h in host.hist]}")
+old = host.state["hist_ver"]
+drain(0.8)
+CLEAR = "清除「手機看到哪裡」"
+shot("phone-3c-seen")
+ok(press(app.phone_win, CLEAR) and CLEAR not in texts(app.phone_win), "小視窗的清除按鈕，清完就收起來")
+app.web_publish()
+ok([h["seen"] for h in host.hist] == ["", ""] and host.state["hist_ver"] != old, "清除後紀錄上也不見了")
+bg(lambda: ph.call("POST", "/v1/seen", {"id": vs[0]["id"], "ver": vs[0]["ver"], "at": 60, "len": 1500}))
+keep = list(app.history.items)
+app.history.clear()
+ok(app.link.shelf.seen.latest() == {}, "刪掉下載紀錄：看到哪裡也刪掉")
+app.history.items = keep
+app.history.save()
 box_of().invoke()
 drain(0.2)
 ok(not box_of().var.get() and bg(lambda: ph.call("GET", "/v1/videos/1"))[1]["error"] == "NOT_ALLOWED", "取消打勾：馬上不能看")

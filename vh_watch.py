@@ -11,9 +11,11 @@ import re
 import secrets
 import stat
 import threading
+import time
 import urllib.parse
 
 import vh_extras as VX
+import vh_queue as VQ
 
 log = logging.getLogger("video_helper")
 
@@ -21,6 +23,8 @@ EXT = (".mp4", ".m4v", ".mov", ".mkv", ".webm")
 PAGE = 50
 MAX_BLOCK = 1 << 20
 DONE = "完成"
+MAX_SEEN, MAX_SECONDS = 200, 86_400      # 每支手機最多記幾部；影片最長一天
+_VID, _VER, _PID = (re.compile(r"[0-9a-f]{%d}" % n) for n in (32, 16, 16))
 _ROUTE = re.compile(r"/v1/(?:videos/(?P<page>[1-9][0-9]{0,2})|thumb/(?P<thumb>[0-9a-f]{32})"
                     r"|media/(?P<id>[0-9a-f]{32})/(?P<ver>[0-9a-f]{16})/(?P<at>0|[1-9][0-9]{0,14})/(?P<size>[1-9][0-9]{0,6}))", re.ASCII)
 _JUNK = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]")
@@ -55,6 +59,78 @@ def path_ok(path, download_dir="") -> bool:
     return True
 
 
+def clock(sec) -> str:
+    return f"{sec // 3600}:{sec // 60 % 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60}:{sec % 60:02d}"
+
+
+def _row_ok(vid, r) -> bool:
+    return (isinstance(vid, str) and bool(_VID.fullmatch(vid)) and isinstance(r, list) and len(r) == 4 and isinstance(r[0], str)
+            and bool(_VER.fullmatch(r[0])) and all(type(x) is int for x in r[1:]) and 0 < r[1] <= r[2] <= MAX_SECONDS and r[3] >= 0)
+
+
+class Seen:
+    """P7-3 每支手機看到哪裡（docs/link/02-換裝置接著看.md）：{手機: {影片編號: [版本, 秒, 總長, 時間]}}。沒有片名、網址、檔案位置"""
+
+    def __init__(self, path):
+        self.path, self.lock, self.data, self.version = path, threading.Lock(), None, 0
+
+    def _load(self):                                         # 要先拿到 lock
+        if self.data is None:
+            try:
+                d = VQ.read_json(self.path, dict, {})
+            except (OSError, RecursionError):
+                d = {}
+            self.data = {}
+            for pid, rows in d.items():                      # 檔案可能被改過：不對的那一筆不要，其他照用
+                good = {v: r for v, r in rows.items() if _row_ok(v, r)} if _PID.fullmatch(pid) and isinstance(rows, dict) else {}
+                if good:
+                    self.data[pid] = good
+        return self.data
+
+    def _save(self):
+        self.version += 1
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            VQ.write_json(self.path, self.data)
+        except OSError as e:
+            log.warning("手機看到哪裡：存不了（%s）", type(e).__name__)
+
+    def put(self, pid, vid, ver, at, length):
+        with self.lock:
+            rows = self._load().get(pid, {})
+            if at:
+                rows.pop(vid, None)                          # 重新放到最後面：滿了就刪最前面（最久沒看）的
+                rows[vid] = [ver, at, length, int(time.time())]
+                while len(rows) > MAX_SEEN:
+                    del rows[next(iter(rows))]
+                self.data[pid] = rows
+            elif rows.pop(vid, None) is None:
+                return
+            if not rows:
+                self.data.pop(pid, None)
+            self._save()
+
+    def of(self, pid) -> dict:
+        with self.lock:
+            return dict(self._load().get(pid, {}))
+
+    def latest(self) -> dict:
+        """影片編號 → 秒（幾支手機都看過就用最近的）"""
+        with self.lock:
+            rows = sorted((r[3], v, r[1]) for one in self._load().values() for v, r in one.items())
+        return {v: at for _, v, at in rows}
+
+    def keep(self, phones=None, videos=None):
+        """只留這些手機、這些影片的；沒有要刪的就不寫檔"""
+        with self.lock:
+            new = {p: {v: r for v, r in rows.items() if videos is None or v in videos}
+                   for p, rows in self._load().items() if phones is None or p in phones}
+            new = {p: rows for p, rows in new.items() if rows}
+            if new != self.data:
+                self.data = new
+                self._save()
+
+
 class Shelf:
     """history()：回 (版本號, 紀錄清單, 有沒有保留紀錄)；download_dir()：現在的下載資料夾；thumb(路徑)：JPEG、None（還在做）或 b""（做不出來）"""
 
@@ -63,6 +139,7 @@ class Shelf:
         self.lock = threading.Lock()
         self.key = None
         self.index = (None, {})
+        self.seen = Seen(os.path.join(folder, "seen.json"))
 
     def _secret(self):
         with self.lock:
@@ -131,7 +208,8 @@ class Shelf:
             raise
 
     # ---- 手機的三種請求 ----
-    def list(self, page):
+    def list(self, page, seen=None):
+        """seen：這支手機看到哪裡；只給檔案沒換過的"""
         rows = list(self._rows().items())
         out = []
         for vid, r in rows[(page - 1) * PAGE:page * PAGE]:
@@ -147,6 +225,9 @@ class Shelf:
             out.append({"id": vid, "ver": self._ver(st), "title": "" if re.match(r"https?://", t, re.I) else t[:200],
                         "site": ".".join(host.split(".")[-2:])[:60], "height": h if type(h) is int else 0, "size": st.st_size,
                         "time": _JUNK.sub("", str(r.get("time") or ""))[:16]})
+            s = (seen or {}).get(vid)
+            if s and s[0] == out[-1]["ver"]:
+                out[-1]["at"] = s[1]
         return {"videos": out, "page": page, "pages": max(1, -(-len(rows) // PAGE)), "history": bool(self.history()[2])}
 
     def block(self, vid, ver, at, size):
@@ -166,6 +247,28 @@ class Shelf:
                     raise WatchError("CHANGED")          # 讀到一半變短了
                 out += b
             return bytes(out)
+
+    def check_mark(self, d):
+        """手機說看到第幾秒（0＝清掉）→ seen.put 的參數。這是手機唯一能寫的東西：只有數字，影片要真的在名單上"""
+        vid, ver, at, length = (d.get(k) for k in ("id", "ver", "at", "len"))
+        if (set(d) != {"id", "ver", "at", "len"} or not isinstance(vid, str) or not _VID.fullmatch(vid) or not isinstance(ver, str)
+                or not _VER.fullmatch(ver) or type(at) is not int or type(length) is not int or not 0 <= at <= length <= MAX_SECONDS):
+            raise WatchError("BAD_FIELDS")
+        f, st = self._open(vid)
+        f.close()
+        if not hmac.compare_digest(self._ver(st), ver):
+            raise WatchError("CHANGED")
+        return vid, ver, at, length
+
+    def tidy(self):
+        """下載紀錄變了：紀錄刪掉的影片，看到哪裡也刪掉"""
+        if self.seen.latest():
+            self.seen.keep(videos=self._rows())
+
+    def marks(self) -> dict:
+        """電腦的下載紀錄要顯示的：檔案位置 → 秒"""
+        at = self.seen.latest()
+        return {r["file"]: at[v] for v, r in self._rows().items() if v in at} if at else {}
 
     def picture(self, vid):
         f, _ = self._open(vid)

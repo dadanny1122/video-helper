@@ -7,7 +7,7 @@
      承諾值讓他沒辦法先試再改，只能碰運氣（一百萬分之一）。號碼由使用者看著手機、在電腦上輸入
   4. 之後每個請求都由手機晶片裡的私鑰簽章（拿不出來、複製不走）；電腦只存公鑰，設定檔被偷走也冒充不了手機
   5. 只能做三件事：加入支援網站的影片、看「這支手機自己送的」進度、取消自己的配對。不能改設定、不能刪檔
-     在電腦上另外允許的手機（P7-2，vh_watch.py），還能看「下載完成的影片」；只能讀，看不到檔案位置
+     在電腦上另外允許的手機（P7-2，vh_watch.py），還能看「下載完成的影片」；看不到檔案位置，只能寫「看到第幾秒」（P7-3）
   6. 每條連線自己一個執行緒握手、有時間上限：連上來不說話的人卡不住別人
 
 協定的固定答案在 docs/link/vectors.json，電腦版和 Android 的測試用同一份。
@@ -52,7 +52,7 @@ REQUEST_SECONDS = 30                    # 從等請求到收完，最多這麼�
 HANDSHAKE_SECONDS = 10
 SKEW_MS = 5 * 60_000
 MAX_JOBS = 200
-LIMITS = {"any": (240, 60), "pair": (30, 60), "wait": (120, 60), "send": (30, 60), "find": (60, 60),
+LIMITS = {"any": (240, 60), "pair": (30, 60), "wait": (120, 60), "send": (30, 60), "find": (60, 60), "seen": (60, 60),
           "media": (600, 60)}                   # 看影片：一塊 1 MB，一分鐘 600 塊＝約 80 Mbps
 MAX_WATCHERS, WATCH_SECONDS = 2, 20     # 最多幾支手機同時看；多久沒來拿就算沒在看
 LAN = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -337,6 +337,8 @@ class LinkServer:
             self.identity = Identity(self.folder)
             if self.identity.fresh and self.phones():
                 self._save_phones({})
+            if self.shelf:
+                self.shelf.seen.keep(phones=self.phones())
             self.ctx = self.identity.tls()
             self._stop = threading.Event()
             for port in self.ports:
@@ -650,6 +652,8 @@ class LinkServer:
             self.jobs.pop(pid, None)
             self.watching.pop(pid, None)
             self.nonces.pop(pid, None)
+            if self.shelf:
+                self.shelf.seen.keep(phones=phones)
             socks = [c[0] for k, c in self.conns.items() if c[3] == pid and k is not keep]
         for s in socks:
             self._cut(s)
@@ -690,16 +694,35 @@ class LinkServer:
                 if len(busy) >= MAX_WATCHERS:
                     raise LinkError(429, "BUSY")
                 old = self.watching.get(pid)
-        try:
-            out = getattr(self.shelf, kind)(*args)
-        except vh_watch.WatchError as e:
-            raise LinkError({"BAD_FIELDS": 400, "CHANGED": 409}.get(e.code, 404), e.code) from None
+        if kind == "list":
+            args += (self.shelf.seen.of(pid),)               # 只有自己的，看不到別支手機的
+        out = self._shelf(getattr(self.shelf, kind), *args)
         if kind == "block":
             with self.lock:
                 self.watching[pid] = (args[0], now)
             if not old or old[0] != args[0] or now - old[1] > 600:
                 log.info("手機看了 1 部影片")                              # 不寫片名、不寫是哪支手機
         return out
+
+    @staticmethod
+    def _shelf(fn, *args):
+        try:
+            return fn(*args)
+        except vh_watch.WatchError as e:
+            raise LinkError({"BAD_FIELDS": 400, "CHANGED": 409}.get(e.code, 404), e.code) from None
+
+    def mark(self, pid, d):
+        """P7-3 手機說看到第幾秒。檢查檔案可能很慢（NAS），不能鎖著做；寫之前再看一次權限，剛好被取消配對時不會又寫回去"""
+        if not self.shelf:
+            raise LinkError(404, "NOT_FOUND")
+        if not self.may_watch(pid):
+            raise LinkError(403, "NOT_ALLOWED")
+        what = self._shelf(self.shelf.check_mark, d)
+        with self.lock:
+            if not self.may_watch(pid):
+                raise LinkError(403, "NOT_ALLOWED")
+            self.shelf.seen.put(pid, *what)
+        return {"ok": True}
 
     def authenticate(self, headers, method, path, body):
         """→ 手機編號；不對就丟 LinkError。先驗簽章才記 nonce：沒配對的人塞不爆記憶體"""
@@ -743,7 +766,7 @@ class LinkServer:
     # ---- 請求 ----
     def info(self, pid):
         return {"app": "VideoHelper", "version": self.version, "protocol": PROTOCOL, "name": self.pc_name,
-                "features": ["jobs"] + (["watch"] if self.shelf else []), "watch": self.may_watch(pid), "sites": list(sites.page_hosts())}
+                "features": ["jobs"] + (["watch", "resume"] if self.shelf else []), "watch": self.may_watch(pid), "sites": list(sites.page_hosts())}
 
     def add_job(self, pid, d):
         jid, url, media, h = d.get("id"), d.get("url"), d.get("media"), d.get("height")
@@ -804,6 +827,7 @@ class LinkServer:
             return getattr(self, fn)(data, ip)
         route = {("GET", "/v1/info"): self.info, ("GET", "/v1/jobs"): self.list_jobs,
                  ("POST", "/v1/jobs"): lambda p: self.add_job(p, data),
+                 ("POST", "/v1/seen"): lambda p: self.mark(p, data),
                  ("POST", "/v1/unpair"): lambda p: {"ok": self.unpair(p, key)}}.get((method, path))
         pid = self.authenticate(headers, method, path, body)  # 沒配對的人連「有沒有這個功能」都問不到
         with self.lock:
@@ -813,8 +837,8 @@ class LinkServer:
             return self.watch(pid, path)
         if not route:
             raise LinkError(404, "NOT_FOUND")
-        if (method, path) == ("POST", "/v1/jobs"):
-            limit("send")
+        if method == "POST" and path in ("/v1/jobs", "/v1/seen"):
+            limit("send" if path == "/v1/jobs" else "seen")
         return route(pid)
 
 

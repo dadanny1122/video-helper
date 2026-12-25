@@ -410,6 +410,11 @@ class History:
             VQ.write_json(self.path, self.items)
         except Exception:
             log.exception("儲存下載紀錄失敗")
+        self.changed()
+
+    @staticmethod
+    def changed():
+        """紀錄變了（App 會換成自己的）"""
 
 
 # ======================================================================
@@ -3643,6 +3648,7 @@ class App:
                                   on_job=self.phone_register, get_status=self.remote_status,
                                   shelf=VW.Shelf(os.path.join(data_dir(), "link"), self.phone_history,
                                                  lambda: self.settings["download_dir"] or "", self.phone_thumb))
+        self.history.changed = self.link.shelf.tidy        # 刪掉紀錄，手機看到哪裡也跟著刪
         self._thumbs = None
         self.link_error = ""
         self.ai_fn = ai_classify
@@ -5305,15 +5311,21 @@ class App:
                         draw(True)
                         return
                 if not messagebox.askyesno("讓手機看影片", f"「{name}」會看得到下載紀錄裡已經完成的影片（片名、網站、畫質、縮圖），也能直接播放。\n"
-                                           "看不到別的檔案，也不能刪除或改名。確定嗎？", parent=w):
+                                           "看不到別的檔案，也不能刪除或改名。這台電腦會記住手機看到第幾分鐘，下次接著播。確定嗎？", parent=w):
                     draw(True)
                     return
             self.link.set_watch(pid, on)
             say(f"✅ 「{name}」可以看這台電腦的影片了" if on else f"「{name}」不能再看這台電腦的影片")
             draw(True)
 
+        def forget():
+            self.link.shelf.seen.keep(phones=())
+            say("已清除。手機下次會從頭播")
+            draw(True)
+
         def draw(force=False):
-            now = (self.link.running, self.link.pairing(), tuple(sorted(self.link.phones())))
+            marked = bool(self.link.shelf.seen.latest())
+            now = (self.link.running, self.link.pairing(), tuple(sorted(self.link.phones())), marked)
             if now == tuple(shown) and not force:
                 return
             shown[:] = now
@@ -5353,6 +5365,8 @@ class App:
                 c = ttk.Checkbutton(body, text="可以看這台電腦下載好的影片", variable=seen, command=lambda p=pid, n=m["name"], v=seen: allow(p, n, v.get()))
                 c.var = seen                                # 不留著的話會被回收，勾選就不見
                 c.pack(anchor="w", padx=(12, 0))
+            if marked:
+                ttk.Button(body, text="清除「手機看到哪裡」", command=forget).pack(anchor="w", pady=(10, 0))
             if self.link.running:
                 ttk.Button(body, text="關閉手機連動", command=off).pack(anchor="w", pady=(14, 0))
             tk_translate(body)
@@ -5548,9 +5562,10 @@ class App:
             if t.get("note") and st in ("fail", "need"):
                 item["note"] = str(t["note"])[:90]
             tasks.append(item)
-        ver = getattr(self.history, "version", 0)
+        ver = f'{getattr(self.history, "version", 0)}.{self.link.shelf.seen.version}'
         if getattr(self, "_web_hver", None) != ver or self.web.hist is None:   # 紀錄有變才重做（最多 500 筆）
             self._web_hver = ver
+            marks = self.link.shelf.marks()
             hist, files, urls = [], {}, {}
             for r in self.history.items:
                 st = self.WEB_ST.get(r.get("status"), "done")
@@ -5559,6 +5574,7 @@ class App:
                              "quality": quality_label(r.get("height")) if r.get("height") else "",
                              "size": fmt_size(r["size"]) if r.get("size") else "", "time": str(r.get("time", ""))[5:],
                              "st": st, "progress": 100 if st == "done" else 0, "open": st == "done" and bool(r.get("file")),
+                             "seen": f"手機看到 {VW.clock(marks[r['file']])}" if st == "done" and r.get("file") in marks else "",
                              "node": bool(r.get("node")), "note": "" if st == "done" else str(r.get("error") or "")[:120]})
                 if r.get("file"):
                     files[k] = r["file"]
