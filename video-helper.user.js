@@ -2550,20 +2550,20 @@
       if (/^https?:/.test(v.currentSrc) && !/\.m3u8(\?|$)/i.test(v.currentSrc)) return { ...T, url: v.currentSrc, kind: 'file' };
       const near = t => Math.abs(listDur(t) - T.dur) < Math.max(1.5, T.dur * .02);
       const find = () => log.filter(r => /^\s*#EXTM3U/.test(r.text) && /#EXTINF/.test(r.text) && near(r.text)).pop();
-      let med = find();
-      if (!med) {                                     // 沒看到清單內容（例如在 Worker 裡抓的）→ 自己再讀一次
+      const master = u => { const path = new URL(u).pathname; return log.find(r => isMaster(r.text) && r.text.split(/\r?\n/).some(l => {
+        if (!l.trim() || l.trim()[0] === '#') return false;
+        try { return new URL(l.trim(), r.url).pathname === path; } catch (e) { return false; }
+      })); };
+      let med = find(), mas = med && master(med.url);
+      if (!mas) {                                     // 沒看到清單或總表的內容（在 Worker 裡抓的，或比腳本早載完）→ 自己再讀一次
         for (const u of seen.filter(x => /\.m3u8(\?|$)/i.test(x) && !log.some(r => r.url === x)).slice(-6)) {
           const r = await env.get(u);
           if (r && r.text) note(u, 'GET', '', r.text);
         }
-        med = find();
+        med = med || find();
+        mas = med && master(med.url);
       }
       if (!med) return null;
-      const path = new URL(med.url).pathname;
-      const mas = log.find(r => isMaster(r.text) && r.text.split(/\r?\n/).some(l => {
-        if (!l.trim() || l.trim()[0] === '#') return false;
-        try { return new URL(l.trim(), r.url).pathname === path; } catch (e) { return false; }
-      }));
       // 總表裡只有一種畫質（Pornhub 就是這樣）→ 其他畫質要到網頁資料裡找，不能當成「全部都有了」
       return { ...T, url: (mas || med).url, media: med.url, kind: mas && variants(mas.text) > 1 ? 'master' : 'media' };
     }

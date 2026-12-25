@@ -66,6 +66,8 @@ const FORMS = {
     host: 'www.xvideos.com', cdn: 'cdn77.xvideos-cdn.com', url: v => `/video.${v.id}/some_slug_${v.i}`,
     A: { page: v => `<script>html5player.setVideoTitle('${v.title}');html5player.setVideoUrlLow('${v.url('cdn77.xvideos-cdn.com', '240.mp4')}');html5player.setVideoHLS('${v.url('cdn77.xvideos-cdn.com', 'master.m3u8')}');</script>`, pre: 'window.html5player={setVideoTitle(){},setVideoUrlLow(){},setVideoHLS(u){window.__h=u}};', start: () => `__h` },
     B: { page: v => `<div id="xv-player" data-config="${attr(J({ t: v.title, files: { hls: v.url('cdn77.xvideos-cdn.com', 'master.m3u8') } }))}"></div>`, start: () => `JSON.parse(document.getElementById('xv-player').dataset.config).files.hls` },
+    // 真實網站測到的（2026-12-25）：總表在腳本開始看之前就載完，按播放時只看得到其中一種畫質的清單
+    P: { page: v => `<div id="xv-player" data-config="${attr(J({ t: v.title, files: { hls: v.url('cdn77.xvideos-cdn.com', 'master.m3u8') } }))}"></div><script>window.__m=fetch(JSON.parse(document.getElementById('xv-player').dataset.config).files.hls).then(async r=>new URL((await r.text()).split('\\n').find(l=>l&&l[0]!=='#'),r.url).href)</script>`, start: () => `await __m` },
   },
   YouPorn: {
     host: 'www.youporn.com', cdn: 'ev-ph.ypncdn.com', url: v => `/watch/${v.num}/slug/`,
@@ -200,6 +202,13 @@ const names = v => v.hs.map(h => h + 'p').join();
     await w.open(name, 'A', V[2]); const d = await w.list();
     ok(!/🧠/.test(d.text) && d.rows.length >= 3 && !w.sl(name).on, `${name} 網站恢復：自動回到原本的方法`);
     ok(!w.errors.length, `${name} 沒有程式錯誤 ${w.errors.slice(0, 1)}`);
+    await w.ctx.close();
+  });
+
+  job(async () => {
+    const w = await world(SRC); await w.open('XVideos', 'P', V[0]); await w.list(); await w.play(); await w.until(async () => /\d+p ?（/.test(await w.text()));
+    const a = await w.list(/\d+p ?（/); await w.open('XVideos', 'P', V[1]); const c = await w.list(/\d+p ?（/);
+    ok(a.rows.join() === names(V[0]) && c.rows.join() === names(V[1]) && own(c.urls, V[1]), `總表比腳本早載完：第 1 部也列得出全部畫質（${a.rows}），第 2 部不用播（${c.rows}）`);
     await w.ctx.close();
   });
 
