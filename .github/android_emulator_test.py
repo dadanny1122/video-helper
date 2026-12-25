@@ -15,6 +15,7 @@ R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
 G1～G8 只用加密連線、打不開的說明頁、網頁程序被收走後重開、全螢幕、清除瀏覽資料（P6-2；真的砍掉網頁程序）。
 U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）；K1 當機紀錄（P5-6，真的閃退一次）。
 P1～P7 家裡的電腦（P7-1b）：連真的 vh_link.py（這台主機的 127.0.0.1＝模擬器的 10.0.2.2），真的點畫面配對、送影片、看進度、取消配對。
+P13 接著看（P7-3b）：離開 App 前的位置有存到電腦，再打開從那裡開始，也能從頭播。
 P8～P12 看電腦裡的影片（P7-2c）：沒打勾看不到、清單、真的用 MediaPlayer 播、離開 App 就關掉、要過螢幕鎖（模擬器真的設 PIN）。
 J1～J5 下載工作資料庫（P3-1b）：寫入假工作 → 強制停止 → 重開，確認恢復結果（不連網）。
 B1～B9 背景下載（P3-3）：假下載跑在真的系統排程上：關螢幕、通知、暫停／取消、系統叫停、砍程序、強制停止（不連網）。
@@ -1118,6 +1119,8 @@ def pc_case():
         time.sleep(4)
         adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
         left = wait(lambda: len([m for m in metrics() if m.get('kind') == 'pc-watch' and m.get('what') == 'close']) >= 2, 20)
+        time.sleep(3)                                                   # 離開之後才問：App 在背景也要送得完（太早問會拿到 P10 存的）
+        at = (ask('seen')['at'] or [0])[0]
         adb('shell', 'am', 'start', '-W', '-n', ACT)
         again = see('家裡的電腦', '連得到', sec=40)
         ok(L + 'P11 離開 App：播放和清單都關掉；視窗不能截圖', bool(left) and bool(again) and '電腦裡的片' not in again and secure, json.dumps({'關掉': bool(left), '不能截圖': secure, '畫面': texts()}, ensure_ascii=False))
@@ -1130,6 +1133,21 @@ def pc_case():
             adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
             free = see('電腦裡的片', '只能看', sec=40)
             ok(L + 'P12 有螢幕鎖：輸入 PIN 才看得到清單', locked and bool(free) and '沒有設螢幕鎖' not in free, json.dumps({'設 PIN': pin.strip()[:80], '鎖著': locked, '畫面': texts()}, ensure_ascii=False))
+            listed = f'看到 0:{at:02d}' in (free or '')
+            n = len([m for m in metrics() if m.get('kind') == 'pc-watch' and m.get('what') == 'start'])
+            tap_text('電腦裡的片', 30)
+            began = wait(lambda: (lambda s: s[-1] if len(s) > n else None)([m for m in metrics() if m.get('kind') == 'pc-watch' and m.get('what') == 'start']), 60) or {}
+            where = lambda: (lambda b: int(b.group(1)) * 60 + int(b.group(2)) if b else None)(re.search(r'text="(\d+):(\d\d)／1:00"', ui()))  # noqa: E731
+            adb('shell', 'input', 'keyevent', 'KEYCODE_MEDIA_PLAY_PAUSE')     # 播放中控制列會自己收起來，先暫停
+            line = see(f'從 0:{at:02d} 接著看', '從頭播', sec=20)
+            here = where()
+            tap_text('從頭播', 30)
+            time.sleep(2)
+            adb('shell', 'input', 'keyevent', 'KEYCODE_MEDIA_PLAY_PAUSE')
+            top = wait(where, 20)
+            ok(L + 'P13 接著看：電腦記得離開時的位置，再打開從那裡開始；「從頭播」會回到開頭', at >= 10 and listed and began.get('from') == at and bool(line)
+               and here is not None and at - 1 <= here <= at + 25 and top is not None and top < at,
+               json.dumps({'電腦記的': at, '清單有寫': listed, '開始': began, '有說明': bool(line), '暫停在': here, '從頭播之後': top, '畫面': texts()}, ensure_ascii=False))
         finally:
             adb('shell', 'locksettings', 'clear', '--old', '2468', check=False)
         opened = screen()

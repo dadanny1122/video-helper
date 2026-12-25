@@ -532,6 +532,8 @@ def serve(folder):
             say(ok=True)
         elif c == "watch":
             say(ok=all([s.set_watch(p, d["on"]) for p in s.phones()]))
+        elif c == "seen":
+            say(at=list(shelf.seen.latest().values()))
         elif c == "stop":
             s.stop()
             say(ok=True)

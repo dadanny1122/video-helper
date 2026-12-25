@@ -105,6 +105,14 @@ class PcHttpTest {
         for (q in r) assertTrue(Signature.getInstance("SHA256withECDSA").run {
             initVerify(key.kp.public); update(PcProto.signedText(pin, "GET", q.path!!, 1000L, q.getHeader("X-VH-Nonce")!!, ByteArray(0))); verify(Base64.getDecoder().decode(q.getHeader("X-VH-Sign"))) })
 
+        server.enqueue(json("{}")); server.enqueue(json("abc"))                              // P7-3：同一條連線也能送東西，內容有簽章
+        val body = "{\"at\":5}".toByteArray()
+        open().use { s -> assertEquals("{}", String(s.post("/v1/seen", body))); assertEquals("abc", String(s.get("/v1/x", 10))) }
+        val sent = server.takeRequest(); val got = sent.body.readByteArray()
+        assertArrayEquals(body, got); assertEquals("application/json", sent.getHeader("Content-Type")); assertEquals(1, server.takeRequest().sequenceNumber)
+        assertTrue(Signature.getInstance("SHA256withECDSA").run {
+            initVerify(key.kp.public); update(PcProto.signedText(pin, "POST", "/v1/seen", 1000L, sent.getHeader("X-VH-Nonce")!!, got)); verify(Base64.getDecoder().decode(sent.getHeader("X-VH-Sign"))) })
+
         server.enqueue(json("{\"error\":\"CLOCK\",\"now\":9000000}", 401)); server.enqueue(json("ok"))
         open().use { assertEquals("ok", String(it.get("/v1/x", 10))) }
         server.takeRequest(); assertEquals("9000000", server.takeRequest().getHeader("X-VH-Time"))
