@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.30.0
+// @version      3.31.0
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -292,7 +292,7 @@
   // 腳本自己的畫面（class="vh-ui"）用 vhWatch() 看著，字一出現就換英文；網頁本身的字完全不碰。
   // 語言：store 'lang'＝auto（瀏覽器是 zh 開頭就中文，其他英文）／zh／en；盾牌面板「🌐 English／中文」或暴力猴選單切換
   // I18N-ENGINE-START
-  const I18N_EN = /*I18N_EN*/{"exact":{"不是影片":"not video","暫停":"paused","⏸ 已暫停":"⏸ Paused","等重試":"waiting to retry","🔁 等一下自動重試":"🔁 Will retry automatically","需要處理":"needs attention","✋ 需要處理":"✋ Needs attention","腳本管理器不准下載 .mp4：到 Tampermonkey 的設定 →「下載」，把 .mp4 加進允許清單，或改用「🖥 送到電腦版」":"Your script manager blocks .mp4 downloads: in Tampermonkey settings → \"Downloads\", add .mp4 to the whitelist, or use \"🖥 Send to Desktop\"","腳本管理器的下載功能沒有開：到它的設定打開「下載」，或改用「🖥 送到電腦版」":"Downloads are turned off in your script manager: enable them in its settings, or use \"🖥 Send to Desktop\"","瀏覽器沒有給腳本管理器下載權限：到它的設定允許「下載」，或改用「🖥 送到電腦版」":"Your script manager has no download permission: allow it in its settings, or use \"🖥 Send to Desktop\"","這個瀏覽器不支援直接下載，請改用「🖥 送到電腦版」":"This browser does not support direct downloads; please use \"🖥 Send to Desktop\"","\n\n⚠ 檔案很大，下載完成前請不要關閉這個分頁":"\n\n⚠ This is a big file — don't close this tab until it finishes","(沒有網址)":"(no URL)","(空)":"(empty)",".ts（轉 MP4 失敗，請用 VLC 播放）":".ts (MP4 conversion failed — play it with VLC)","720p 以上是切片，在瀏覽器裡下載完要轉 MP4，大檔建議用「🖥 送到電腦版」":"720p and above are segmented and must be converted to MP4 in the browser; for big files use \"🖥 Send to Desktop\"","MP4 直連":"direct MP4","MissAV 常換網址；換到不是 missav 開頭的網址時腳本不會啟動":"MissAV changes domains often; the script won't run on domains not starting with missav","Pornhub 改版時，網站專屬規則可能失效（盾牌數字突然變很少就是徵兆）":"When Pornhub changes its site, its specific rules may stop working (a sudden drop in the shield count is the sign)","⏳ 影片載入中…":"⏳ Loading video…","⏳ 排隊中":"⏳ Queued","⏳ 緩衝中…":"⏳ Buffering…","⏸ 暫停":"⏸ Paused","⏸ 這個分頁先暫停擋廣告":"⏸ Pause ad blocking on this tab","⏸ 這個分頁暫停擋廣告中（點這裡恢復）":"⏸ Ad blocking paused on this tab (click to resume)","⏹ 播完了":"⏹ Finished","① 開啟影片檔（推薦）":"① Open the video file (recommended)","② 在這頁下載（大檔可能失敗）":"② Download on this page (big files may fail)","■ 已取消":"■ Cancelled","已取消":"Cancelled","▶ 恢復擋廣告":"▶ Resume ad blocking","▶ 播放中":"▶ Playing","▶ 現在恢復":"▶ Resume now","⚙ 功能開關":"⚙ Features","⚠ 檔案很大，下載完成前請不要關閉這個分頁":"⚠ This is a big file — don't close this tab until it finishes","⚠ 還沒量到網速（播一下影片就會有）":"⚠ Speed not measured yet (play a video to measure)","✅ 下載完成":"✅ Downloaded","✅ 可以送出了":"✅ Ready to send","✅ 完成":"✅ Done","✅ 已經可以播放了":"✅ Ready to play","✅ 已複製":"✅ Copied","✅ 診斷資料已複製，直接貼給開發者就好":"✅ Diagnostics copied — just paste them to the developer","✅ 誤擋回報已複製，貼給開發者就好。\n\n要先看影片的話，可以按「⏸ 這個分頁先暫停擋廣告」。":"✅ Report copied — just paste it to the developer.\n\nTo watch the video now, press \"⏸ Pause ad blocking on this tab\".","✓ 網站自己的影片／圖片伺服器（封鎖了影片會播不了）":"✓ The site's own video/image server (blocking it breaks videos)","❌ 下載失敗：":"❌ Download failed: ","❌ 代碼不對（或這個瀏覽器不能驗證）":"❌ Invalid code (or this browser can't verify it)","❌ 失敗":"❌ Failed","❌ 載入失敗：":"❌ Failed to load: ","❌ 連不到意見回饋服務，等一下再試":"❌ Can't reach the feedback service — try again later","⬇ 下載":"⬇ Download","⬇ 下載中":"⬇ Downloading","⭐ 加入中…":"⭐ Adding…","⭐ 已加入電腦版的稍後下載清單":"⭐ Added to the desktop app's Download later list","⭐ 已經在稍後下載清單裡了":"⭐ Already in the Download later list","⭐ 從稍後清單送到電腦版中…":"⭐ Sending from the later list to the desktop app…","⭐ 稍後下載":"⭐ Download later","「允許通知」常被拿來推送垃圾訊息和假的中毒警告":"\"Allow notifications\" is often abused for spam and fake virus warnings","一層蓋住整個畫面的透明東西，點哪裡都會開廣告":"An invisible layer over the page that opens ads wherever you click","一鍵下載（右下角）":"One-click download (bottom right)","上次實測":"last measured","下載中":"Downloading","下載中（請勿關閉分頁）：":"Downloading (don't close the tab): ","下載失敗":"Download failed","不提供下載":"No downloads","不提供下載（內容多為動畫公司作品的轉載）":"No downloads (content is mostly reuploaded anime studio work)","不提供下載（內容多為片商作品的轉載）":"No downloads (content is mostly reuploaded studio work)","不確定":"Unsure","不讓網頁內的廣告程式執行":"Stopped an in-page ad script from running","中文 16 個字以上，或英文 20 個單字以上":"At least 20 English words (or 16 Chinese characters)","交給電腦版找畫質":"Let the desktop app find qualities","以 720p 預估":"estimated at 720p","低畫質（約 240p）":"Low (about 240p)","先記在電腦版的「稍後下載」清單，晚點在電腦版一次下載":"Save it to the desktop app's \"Download later\" list and download them all at once later","內建已擋":"Blocked by default","其他":"Other","分":"min","分頁偽裝（標題、小圖示換成「未命名文件」）":"Disguise tab (title and icon become \"Untitled document\")","切片":"segments","切片轉 MP4 的工具已載入":"Segment-to-MP4 tool loaded","切片轉 MP4 的工具沒載入，下載會存成 .ts":"Segment-to-MP4 tool not loaded — downloads will be saved as .ts","列表頁縮圖顯示載入時間":"Show load time on list thumbnails","別的網站放進來的框框（這個網站只留自己的框框）":"Frame from another site (only the site's own frames are kept)","剛加入下載，還沒在真網站測過；讀不到畫質時會「交給電腦版」":"Downloads newly added, not yet tested on the live site; falls back to the desktop app if qualities can't be read","剛加入下載，還沒有這個網站專屬的擋廣告規則":"Downloads newly added; no site-specific ad rules yet","剛加入下載；跟 YouPorn 同一家公司，有問題請回報":"Downloads newly added; same company as YouPorn — please report problems","剛加入，還沒有這個網站專屬的擋廣告規則；有漏掉的廣告請回報":"Newly added — no site-specific ad rules yet; please report ads that get through","剛加入；跟 Pornhub 同一家公司，有問題請回報":"Newly added; same company as Pornhub — please report problems","剛加入；跟 XVideos 用同一套方法，有問題請回報":"Newly added; works like XVideos — please report problems","加入":"Add","加密的網址會自動解開；網站換新加密法時，先按播放就讀得到畫質":"Encrypted links are decoded automatically; if the site changes its encryption, press play first and the qualities will show up","先按播放，畫質就會出現":"Press play first, then the qualities show up","還沒讀到影片網址；播放後這裡會自動更新":"No video link yet — this list updates by itself once the video is playing","💡 先按播放，這裡就會列出各個畫質":"💡 Press play first and the qualities will be listed here","原因：":"Reason: ","取消":"Cancelled","叫節點（另一台電腦或同機的節點）在沙箱裡下載，檔案存在節點那台":"Have a node (another computer, or a node on this one) download it in its sandbox; the file is saved on the node","可能偶爾卡":"may stutter sometimes","回饋 1 則：🥉 徽章＋🎨 限定配色；3 則：🥈＋🧪 搶先試用；10 則：🥇":"1 feedback: 🥉 badge + 🎨 exclusive colors; 3: 🥈 + 🧪 early access; 10: 🥇","回饋 1 則：🥉 徽章＋🎨 限定配色；3 則：🥈＋🧪 搶先試用；10 則：🥇＋黑金配色":"1 feedback: 🥉 badge + 🎨 exclusive colors; 3: 🥈 + 🧪 early access; 10: 🥇 + black-gold colors","圖片":"Images","在你的個人黑名單裡":"On your personal blocklist","在網頁本身執行（擋廣告的功能才有效）":"Running in the page itself (needed for ad blocking)","夕暮":"Dusk","大小未知":"size unknown","失敗":"Failed","安全防護（擋彈窗、跳轉、危險下載）":"Protection (blocks pop-ups, redirects, dangerous downloads)","安裝檔（.exe、.apk 等）常是病毒；看影片不需要安裝任何程式":"Installers (.exe, .apk, etc.) are often malware; you never need to install anything to watch videos","完成":"Done","實測":"measured","寫在網頁最開頭的廣告程式仍會被瀏覽器先下載（腳本只能讓它不執行）":"Ad scripts at the very top of the page are still downloaded by the browser (the script can only stop them from running)","封鎖":"Block","尚未量到網速，先播一下影片會比較準":"Speed not measured yet — play the video a bit for a better estimate","已下載":"Downloaded","已取消配對":"Pairing cancelled","已清除":"Cleared","已知的廣告網路":"Known ad network","已知限制":"Known limitations","影片":"Video","影片前廣告設定":"Pre-roll ad settings","影片和圖片常放在網站自己的另一個網域（例如 phncdn.com），封鎖前先確認不是它":"Videos and images are often on the site's own other domain (e.g. phncdn.com) — make sure it isn't that before blocking","影片狀態與載入品質紀錄（只存數字，可清除）":"Video status and load-quality records (numbers only, clearable)","影片開始播放後，點 Safari 的「分享」→「儲存到檔案」":"Once it plays, tap Safari's \"Share\" → \"Save to Files\"","意見回饋還沒設定好（開發者還沒填 Worker 網址）":"Feedback isn't set up yet (the developer hasn't configured it)","我確定要開啟":"Yes, open it","找不到 moov":"moov not found","找不到影片片段":"No video segments found","找不到電腦版。請先打開 Video Helper 電腦版（要當 Master 的那台），並配對瀏覽器。":"Desktop app not found. Open Video Helper Desktop (the Master computer) and pair the browser.","找不到電腦版。請先打開 Video Helper 電腦版，並在「③ 設定」按「🔗 配對瀏覽器…」。\n（網址已經幫你複製，切到電腦版也會自動偵測）":"Desktop app not found. Open Video Helper Desktop and press \"Pair browser\".\n(The link is already copied; the desktop app also picks it up automatically)","找不到電腦版。請先打開 Video Helper 電腦版，並配對瀏覽器。":"Desktop app not found. Open Video Helper Desktop and pair the browser.","拿掉影片前廣告設定":"Removed pre-roll ad settings","按兩下 Esc 要跳到哪個網頁？":"Which page should double-Esc jump to?","播放器找不到廣告設定，就不會去要影片前廣告":"Without ad settings the player doesn't request pre-roll ads","擋下危險檔案下載":"Blocked a dangerous download","擋下危險檔案下載：":"Blocked a dangerous download: ","擋下廣告請求（還沒下載就擋掉）":"Blocked an ad request (before it downloaded)","擋下廣告連結":"Blocked an ad link","擋下廣告連結（會開新分頁到別的網站）":"Blocked an ad link (would open another site in a new tab)","擋下彈出視窗":"Blocked a pop-up","擋下自動跳轉":"Blocked an automatic redirect","擋下透明廣告點擊層":"Blocked a transparent ad overlay","擋下通知權限請求":"Blocked a notification request","擋下隱藏的彈窗連結":"Blocked a hidden pop-up link","改完會自動重新整理網頁":"The page reloads automatically after changes","時間未知":"time unknown","最近攔截":"Recently blocked","會卡，建議降畫質":"will stutter — lower the quality","會貼到開發者的 Discord 頻道。只送類型、內容和腳本版本，不會送你正在看的網址；內容裡的網址會自動刪掉。":"Posted to the developer's Discord channel. Only the type, your text and the script version are sent — never the page you're watching; links in your text are removed automatically.","未命名文件":"Untitled document","未知原因":"unknown reason","未知錯誤":"Unknown error","格式不支援或網址失效":"Unsupported format or dead link","框框":"Frames","極光":"Aurora","檔案在「下載」資料夾":"The file is in your Downloads folder","檢查中…（第一次要下載清單，約幾秒）":"Checking… (the first time downloads the list, a few seconds)","沒有在網頁本身執行，擋廣告可能無效（暴力猴設定或版本問題）":"Not running in the page itself — ad blocking may not work (Violentmonkey setting or version issue)","沒有影片資料":"No video data","沒有找到已知的廣告":"No known ads found","清除紀錄":"Clear records","準備中…":"Preparing…","片段資料不完整":"Segment data incomplete","用電腦版下載：大檔不吃瀏覽器記憶體，可以關掉網頁、在背景下載":"Download with the desktop app: big files don't use browser memory, and you can close the page while it downloads","用電腦版裡的公開廣告清單比對（免費）；有設定 AI 金鑰才會再問 AI。只給建議，封不封鎖你決定":"Checked against the public ad list in the desktop app (free); the AI is only asked if you set a key. These are suggestions — you decide what to block","畫質總表一層包一層太多，請改用「送到電腦版」":"The quality list is nested too deep — use \"Send to Desktop\" instead","畫質總表是空的，找不到可以下載的畫質":"The quality list is empty — nothing to download","目前沒有":"None yet","目錄大小不一致":"Index size mismatch","省流模式（廣告不下載，網速留給影片）":"Data saver (ads aren't downloaded, bandwidth goes to the video)","秒":"s","程式":"Scripts","符合這個網站的擋廣告規則（參考 uBlock Origin 規則庫）":"Matches this site's ad rules (based on the uBlock Origin rule set)","第一次使用，請輸入電腦版顯示的 6 位數配對碼：\n（電腦版 →「③ 設定」→「🔗 配對瀏覽器…」）":"First time: enter the 6-digit pairing code shown in the desktop app:\n(Desktop app → \"Pair browser\")","等待中":"Waiting","粗估":"rough guess","約 ":"about ","網站專屬擋廣告規則（擋影片前廣告等）":"Site-specific ad rules (pre-roll ads, etc.)","網站自己放廣告用的網址":"The site's own ad address","網路錯誤":"Network error","網頁做了看不見的連結再自己點它，是彈窗廣告的手法":"The page made an invisible link and clicked it itself — a pop-up ad trick","網頁內的廣告程式":"In-page ad script","網頁想偷開新分頁或彈出視窗，開到別的網站（常趁你按播放時一起開）":"The page tried to sneak open a new tab or pop-up to another site (often when you press play)","網頁想把你帶去別的網站，但不是你點的":"The page tried to send you to another site without your click","聲音":"Audio","腳本比電腦版舊，請在暴力猴按「檢查更新」":"The script is older than the desktop app — press \"Check for updates\" in Violentmonkey","自動略過影片前廣告":"Auto-skip pre-roll ads","被中斷":"Aborted","複製下面的內容：":"Copy the text below:","要先打開電腦版（廣告清單在電腦版裡）":"Open the desktop app first (the ad list lives there)","要回報這個網站壞了嗎？\n\n會開 GitHub 的回報表單（要有 GitHub 帳號，內容公開）。\n只會附上網站名稱和腳本版本，不會附上你正在看的網址。\n\n沒有 GitHub 帳號的話，按「🔧 診斷」把資料貼給開發者就好。":"Report this site as broken?\n\nThis opens a GitHub report form (needs a GitHub account; reports are public).\nOnly the site name and script version are attached — never the page you're watching.\n\nNo GitHub account? Press \"🔧 Diagnose\" and paste the data to the developer instead.","解碼錯誤":"Decode error","解除封鎖":"Unblock","計算中":"Calculating","設定可以存檔":"Settings can be saved","設定存不了，功能開關和黑名單會不見":"Settings can't be saved — feature switches and the blocklist will be lost","誤擋回報":"False-block report","請複製下面的內容：":"Please copy the text below:","讀取中":"Reading","讀取各畫質大小中…":"Reading sizes of each quality…","貼上回饋代碼（VH1. 開頭）":"Paste a feedback code (VH1.…)","資料":"Data","載入品質紀錄":"Load-quality records","載入時間評估框（右上角）":"Load-time estimate box (top right)","轉換成 MP4 中…":"Converting to MP4…","追蹤":"Tracking","送出":"Send","送出中…":"Sending…","這個分頁先暫停擋廣告、擋彈窗嗎？\n\n網頁會重新整理。關掉這個分頁就會自動恢復，其他分頁不受影響。":"Pause ad and pop-up blocking on this tab?\n\nThe page will reload. It resumes automatically when you close the tab; other tabs aren't affected.","這個分頁暫停擋廣告中":"Ad blocking is paused on this tab","這個分頁還沒有攔截任何東西":"Nothing blocked on this tab yet","這個畫質的影片位址不是 https，節點不收":"This quality's video address isn't https, so the node won't accept it","這個網站開啟的功能":"Features on for this site","這是誤擋？":"Blocked by mistake?","這部影片有加密，不能下載":"This video is encrypted and can't be downloaded","這個畫質的聲音另外放，還不支援，請選別的畫質":"This quality keeps its audio in a separate stream, which isn't supported yet — pick another quality","等你在確認畫面按「下載」…":"Waiting for you to tap Download in the confirmation…","合成 MP4 中…":"Building the MP4…","這部影片有加密，瀏覽器這邊不能下載，請用「送到電腦版」":"This video is encrypted and can't be downloaded in the browser — use \"Send to Desktop\"","這部影片的片段格式瀏覽器不支援，請用「送到電腦版」":"The browser doesn't support this video's segment format — use \"Send to Desktop\"","這部影片的聲音另外放，瀏覽器下載會沒有聲音，請用「送到電腦版」":"This video's audio is stored separately, so a browser download would be silent — use \"Send to Desktop\"","這頁連到的其他網站":"Other sites this page connects to","連結會開新分頁到別的網站，是常見的廣告手法":"The link opens another site in a new tab — a common ad trick","連線失敗":"Connection failed","逾時":"Timed out","選擇畫質":"Choose quality","還不支援這個功能。":"doesn't support this yet.","還不能下載這個網站。":"can't download from this site yet.","還沒有紀錄（看影片時會自動記錄，只存數字）":"No records yet (recorded automatically while watching; numbers only)","配對失敗":"Pairing failed","量測網速中…":"Measuring speed…","關掉分頁就會自動恢復":"It resumes automatically when you close the tab","關閉":"Close","隱藏廣告（別的網站放進來的框框、透明點擊層）":"Hide ads (frames from other sites, transparent click layers)","電腦版會自動選最高畫質":"The desktop app picks the best quality automatically","順暢":"smooth","預先載入":"Preload","預設":"Default","高畫質（約 360～480p）":"High (about 360–480p)","黑金":"Black gold","點一下收合 / 展開；按住可以拖到別的位置（雙擊還原位置）":"Click to collapse/expand; drag to move (double-click to reset position)","點一下：查看這頁連到的其他網站":"Click: see other sites this page connects to","（滿 3 次才會開始校正）":"(correction starts after 3 records)","（黑名單是空的）":"(the blocklist is empty)","｜太久的話，重按下載改用「① 開啟影片檔」":" | if it takes too long, press download again and use \"① Open the video file\"","🌐 English":"🌐 English","🌐 中文":"🌐 中文","🎉 謝謝！你的回饋代碼（電腦版或 Discord /回饋者 可以用）：":"🎉 Thank you! Your feedback code (works in the desktop app and with the Discord command /feedback-role):","🎨 解鎖限定配色（下面可以換）":"🎨 Exclusive color themes unlocked (switch below)","🎨 配色：":"🎨 Colors:","🐞 問題":"🐞 Problem","🐞 回報網站壞了":"🐞 Report a broken site","👍 稱讚":"👍 Praise","💡 建議":"💡 Suggestion","💬 其他":"💬 Other","💬 意見回饋":"💬 Feedback","📄 影片還沒開始，以下為預估":"📄 Video hasn't started — estimates below","📋 查看這頁連到的其他網站（封鎖廣告）":"📋 See other sites this page connects to (block ads)","📋 複製我的黑名單":"📋 Copy my blocklist","📱 這台裝置不能直接存檔，選一種方式：":"📱 This device can't save files directly — pick one:","📺 廣告中，以下為預估":"📺 Ad playing — estimates below","📺 廣告播放中":"📺 Ad playing","🔎 尋找影片中":"🔎 Looking for the video","🔎 讀取中":"🔎 Reading","🔧 診斷":"🔧 Diagnose","🔧 診斷（複製給開發者）":"🔧 Diagnose (copy for the developer)","🖥 送到電腦版":"🖥 Send to Desktop","🖥 送到電腦版中…":"🖥 Sending to Desktop…","🖥 電腦版：已送出，等電腦版回應…":"🖥 Desktop: sent, waiting for the desktop app…","🖥 電腦版：已送出，請到電腦版「① 下載影片」看進度":"🖥 Desktop: sent — check progress in the desktop app","🖥 電腦版：連不上了（可能已關閉）":"🖥 Desktop: can't connect (maybe closed)","🖥 電腦版：需要重新配對":"🖥 Desktop: needs pairing again","🖧 交給節點":"🖧 Send to node","🖧 交給節點中…":"🖧 Sending to node…","🚨 老闆鍵要跳到的網頁…":"🚨 Panic key destination…","🥇 金牌支持者":"🥇 Gold supporter","🥈 銀牌支持者":"🥈 Silver supporter","🥉 銅牌支持者":"🥉 Bronze supporter","🧪 搶先試用新功能":"🧪 Try new features early","🧪 解鎖搶先試用":"🧪 Early access unlocked","🩺 狀態檢查":"🩺 Health check","檢查影片檔中…":"Checking the video file…","老闆鍵（Esc 快速按兩下；手機：三指點一下或快速點兩下盾牌 → 靜音、暫停、跳到安全網頁）":"Panic key (press Esc twice; on phones: tap with three fingers or double-tap the shield → mute, pause, jump to a safe page)","手機不能下載這個畫質（要用電腦版）":"This quality can't be downloaded on a phone (needs the desktop app)","📱 手機模式（自動／開／關）":"📱 Phone mode (auto / on / off)","📱 手機模式：":"📱 Phone mode: ","\n（重新整理網頁後生效）":"\n(takes effect after reloading the page)","自動":"auto","開":"on","關":"off","🚨 老闆鍵：跳走／蓋假畫面":"🚨 Panic key: jump away / cover screen","🚨 老闆鍵改成「蓋假畫面」：影片暫停、蓋上一份假文件；再用同一個方法按一次就回來，從原本的秒數繼續":"🚨 Panic key set to \"cover screen\": the video pauses under a fake document; do the same gesture again to come back where you left off","🚨 老闆鍵改成「跳走」：直接跳到安全網頁":"🚨 Panic key set to \"jump away\": go straight to the safe page","切出去自動暫停（切到別的分頁、App 或關螢幕時，影片暫停）":"Pause when leaving (pause the video when you switch tabs or apps, or turn off the screen)","影片一開始先靜音（自己按才有聲音）":"Start videos muted (sound only when you turn it on)"},"patterns":[["已經抓好 {a}/{b} 段：再按一次「⬇ 下載」選同一個畫質，會接著抓。還是不行就重新整理網頁，或改用「🖥 送到電腦版」","{a}/{b} segments are already downloaded: press \"⬇ Download\" again and pick the same quality to continue. If that fails, reload the page or use \"🖥 Send to Desktop\""],["第 {a} 段下載失敗（{b}）","Segment {a} failed ({b})"],["{a}（{b}）","{a} ({b})"],["{a}（{b}）{c}","{a} ({b}) {c}"],["{a}：{b}","{a}: {b}"],["{a}，{b}","{a}, {b}"],["{a}、{b}","{a}, {b}"],["{a}「{b}」","{a} \"{b}\""],["{a} 秒","{a} s"],["{a} 分 {b} 秒","{a} min {b} s"],["{a} 分","{a} min"],["卡頓 {a} 次（共 {b} 秒）","stalled {a} times ({b} s total)"],["❌ 載入失敗：{a}","❌ Failed to load: {a}"],["🛡 已攔截 {a} 次","🛡 Blocked {a}"],["省下 {a} 個廣告請求","saved {a} ad requests"],["原因：{a}","Reason: {a}"],["🔍 檢查這 {a} 個是不是廣告","🔍 Check whether these {a} are ads"],["建議封鎖 {a} 個（紅字），確認後按「封鎖」","Suggest blocking {a} (in red); press \"Block\" to confirm"],["擋 {a}","blocked {a}"],["載入 {a}{b}","loaded {a}{b}"],["載入 {a}","loaded {a}"],["{a} 是這個網站自己的影片／圖片伺服器，封鎖後影片可能播不了。\n確定要封鎖嗎？","{a} is this site's own video/image server; blocking it may break videos.\nBlock it anyway?"],["我的黑名單：{a} 個網域｜封鎖後重新整理網頁生效","My blocklist: {a} domains | takes effect after reloading the page"],["我的黑名單：{a} 個網域","My blocklist: {a} domains"],["封鎖後重新整理網頁生效","takes effect after reloading the page"],["開始播放：約 {a}","Starts playing: about {a}"],["依你過去 {a} 次校正","corrected from your last {a} plays"],["實際開始播放：{a}","Actually started: {a}"],["預估 {a}","estimated {a}"],["網速：{a} Mbps（{b}）","Speed: {a} Mbps ({b})"],["影片長度：{a}","Length: {a}"],["畫質：{a}","Quality: {a}"],["整部載完：約 {a}","Full load: about {a}"],["{a} {b}｜建議最高 {c}","{a} {b} | best suggested {c}"],["建議最高 {a}","best suggested {a}"],["🚫 已擋 {a} 個廣告請求，網速留給影片","🚫 Blocked {a} ad requests — bandwidth goes to the video"],["以 720p、{a} Mbps 估算整部載完時間","Full load time estimated at 720p, {a} Mbps"],["第 {a} 段下載失敗","Segment {a} failed to download"],["電腦版 v{a} 太舊，","Desktop app v{a} is too old: "],["電腦版 v{a} 太舊，{b}","Desktop app v{a} is too old: {b}"],["請到這裡下載最新的 VideoHelper.exe：{a}","download the latest VideoHelper.exe here: {a}"],["電腦版回應錯誤（{a}）","Desktop app error ({a})"],["🖥 電腦版：{a}{b}","🖥 Desktop: {a}{b}"],["🖥 電腦版：{a}","🖥 Desktop: {a}"],["🖧 已交給節點（任務 {a}）\n到電腦版「⚙ 進階設定 → 📋 節點任務」看進度；影片位址有時效，請在 30 分鐘內派出去","🖧 Sent to node (task {a})\nCheck progress under Nexus in the desktop app; the video address expires, so it must be dispatched within 30 minutes"],["確定要下載嗎？\n\n{a}（{b}）\n{c}｜{d}{e}","Download this?\n\n{a} ({b})\n{c} | {d}{e}"],["以 {a} Mbps（{b}）估算","estimated at {a} Mbps ({b})"],["{a}%{b}｜剩約 {c}","{a}%{b} | about {c} left"],["剩約 {a}","about {a} left"],["下載中，已等 {a} 秒（這台裝置看不到進度）","Downloading, waited {a} s (this device can't show progress)"],["已下載 {a}","Downloaded {a}"],["{a}/{b} 段","segment {a}/{b}"],["🩺 狀態檢查（{a}）","🩺 Health check ({a})"],["腳本版本：v{a}","Script version: v{a}"],["{a} 網速：{b} Mbps（{c}）","{a} speed: {b} Mbps ({c})"],["記錄了 {a} 次「實際開始播放」的時間","Recorded {a} \"actually started\" times"],["實際約是預估的 {a} 倍，評估框已自動校正","actual is about {a}× the estimate; the box corrects for it automatically"],["功能開關（{a}）","Features ({a})"],["約 {a}","about {a}"],["下載失敗：{a}","Download failed: {a}"],["擋下危險檔案下載：{a}","Blocked a dangerous download: {a}"],["太長了（最多 {a} 字）","Too long (max {a} characters)"],["還差 {a} 個中文字，或 {b} 個英文單字","{b} more English words (or {a} more Chinese characters) needed"],["送不出去（{a}），等一下再試","Couldn't send ({a}) — try again later"],["🎉 謝謝！你的回饋代碼（電腦版或 Discord /回饋者 可以用）：\n{a}\n\n{b}","🎉 Thank you! Your feedback code (works in the desktop app and with the Discord command /feedback-role):\n{a}\n\n{b}"],["\n🎨 解鎖限定配色（下面可以換）","\n🎨 Exclusive color themes unlocked (switch below)"],["\n🧪 解鎖搶先試用","\n🧪 Early access unlocked"],["{a}（回饋 {b} 則）","{a} ({b} feedback)"],["❌ {a}","❌ {a}"],["網站拒絕下載（狀態 {a}{b}）{c}","The site refused the download (status {a}{b}){c}"],["\n伺服器回：{a}","\nServer replied: {a}"],["📱 手機模式：{a}\n（重新整理網頁後生效）","📱 Phone mode: {a}\n(takes effect after reloading the page)"]],"ignore":["跳過","跳过","略過","略过","廣告","广告","[Video Helper] 整理 MP4 失敗，改存分段式","網站：{a}（{b}）","腳本：v{a}｜{b}｜{c}","否","在網頁本身執行：{a}","找到影片：{a} 個｜開啟的功能：{b}","[網站壞了] {a}（腳本 v{b}）","[網址已移除]"]}/*END_I18N_EN*/;
+  const I18N_EN = /*I18N_EN*/{"exact":{"不是影片":"not video","暫停":"paused","⏸ 已暫停":"⏸ Paused","等重試":"waiting to retry","🔁 等一下自動重試":"🔁 Will retry automatically","需要處理":"needs attention","✋ 需要處理":"✋ Needs attention","腳本管理器不准下載 .mp4：到 Tampermonkey 的設定 →「下載」，把 .mp4 加進允許清單，或改用「🖥 送到電腦版」":"Your script manager blocks .mp4 downloads: in Tampermonkey settings → \"Downloads\", add .mp4 to the whitelist, or use \"🖥 Send to Desktop\"","腳本管理器的下載功能沒有開：到它的設定打開「下載」，或改用「🖥 送到電腦版」":"Downloads are turned off in your script manager: enable them in its settings, or use \"🖥 Send to Desktop\"","瀏覽器沒有給腳本管理器下載權限：到它的設定允許「下載」，或改用「🖥 送到電腦版」":"Your script manager has no download permission: allow it in its settings, or use \"🖥 Send to Desktop\"","這個瀏覽器不支援直接下載，請改用「🖥 送到電腦版」":"This browser does not support direct downloads; please use \"🖥 Send to Desktop\"","\n\n⚠ 檔案很大，下載完成前請不要關閉這個分頁":"\n\n⚠ This is a big file — don't close this tab until it finishes","(沒有網址)":"(no URL)","(空)":"(empty)",".ts（轉 MP4 失敗，請用 VLC 播放）":".ts (MP4 conversion failed — play it with VLC)","720p 以上是切片，在瀏覽器裡下載完要轉 MP4，大檔建議用「🖥 送到電腦版」":"720p and above are segmented and must be converted to MP4 in the browser; for big files use \"🖥 Send to Desktop\"","MP4 直連":"direct MP4","MissAV 常換網址；換到不是 missav 開頭的網址時腳本不會啟動":"MissAV changes domains often; the script won't run on domains not starting with missav","Pornhub 改版時，網站專屬規則可能失效（盾牌數字突然變很少就是徵兆）":"When Pornhub changes its site, its specific rules may stop working (a sudden drop in the shield count is the sign)","⏳ 影片載入中…":"⏳ Loading video…","⏳ 排隊中":"⏳ Queued","⏳ 緩衝中…":"⏳ Buffering…","⏸ 暫停":"⏸ Paused","⏸ 這個分頁先暫停擋廣告":"⏸ Pause ad blocking on this tab","⏸ 這個分頁暫停擋廣告中（點這裡恢復）":"⏸ Ad blocking paused on this tab (click to resume)","⏹ 播完了":"⏹ Finished","① 開啟影片檔（推薦）":"① Open the video file (recommended)","② 在這頁下載（大檔可能失敗）":"② Download on this page (big files may fail)","■ 已取消":"■ Cancelled","已取消":"Cancelled","▶ 恢復擋廣告":"▶ Resume ad blocking","▶ 播放中":"▶ Playing","▶ 現在恢復":"▶ Resume now","⚙ 功能開關":"⚙ Features","⚠ 檔案很大，下載完成前請不要關閉這個分頁":"⚠ This is a big file — don't close this tab until it finishes","⚠ 還沒量到網速（播一下影片就會有）":"⚠ Speed not measured yet (play a video to measure)","✅ 下載完成":"✅ Downloaded","✅ 可以送出了":"✅ Ready to send","✅ 完成":"✅ Done","✅ 已經可以播放了":"✅ Ready to play","✅ 已複製":"✅ Copied","✅ 診斷資料已複製，直接貼給開發者就好":"✅ Diagnostics copied — just paste them to the developer","✅ 誤擋回報已複製，貼給開發者就好。\n\n要先看影片的話，可以按「⏸ 這個分頁先暫停擋廣告」。":"✅ Report copied — just paste it to the developer.\n\nTo watch the video now, press \"⏸ Pause ad blocking on this tab\".","✓ 網站自己的影片／圖片伺服器（封鎖了影片會播不了）":"✓ The site's own video/image server (blocking it breaks videos)","❌ 下載失敗：":"❌ Download failed: ","❌ 代碼不對（或這個瀏覽器不能驗證）":"❌ Invalid code (or this browser can't verify it)","❌ 失敗":"❌ Failed","❌ 載入失敗：":"❌ Failed to load: ","❌ 連不到意見回饋服務，等一下再試":"❌ Can't reach the feedback service — try again later","⬇ 下載":"⬇ Download","⬇ 下載中":"⬇ Downloading","⭐ 加入中…":"⭐ Adding…","⭐ 已加入電腦版的稍後下載清單":"⭐ Added to the desktop app's Download later list","⭐ 已經在稍後下載清單裡了":"⭐ Already in the Download later list","⭐ 從稍後清單送到電腦版中…":"⭐ Sending from the later list to the desktop app…","⭐ 稍後下載":"⭐ Download later","「允許通知」常被拿來推送垃圾訊息和假的中毒警告":"\"Allow notifications\" is often abused for spam and fake virus warnings","一層蓋住整個畫面的透明東西，點哪裡都會開廣告":"An invisible layer over the page that opens ads wherever you click","一鍵下載（右下角）":"One-click download (bottom right)","上次實測":"last measured","下載中":"Downloading","下載中（請勿關閉分頁）：":"Downloading (don't close the tab): ","下載失敗":"Download failed","不提供下載":"No downloads","不提供下載（內容多為動畫公司作品的轉載）":"No downloads (content is mostly reuploaded anime studio work)","不提供下載（內容多為片商作品的轉載）":"No downloads (content is mostly reuploaded studio work)","不確定":"Unsure","不讓網頁內的廣告程式執行":"Stopped an in-page ad script from running","中文 16 個字以上，或英文 20 個單字以上":"At least 20 English words (or 16 Chinese characters)","交給電腦版找畫質":"Let the desktop app find qualities","以 720p 預估":"estimated at 720p","低畫質（約 240p）":"Low (about 240p)","先記在電腦版的「稍後下載」清單，晚點在電腦版一次下載":"Save it to the desktop app's \"Download later\" list and download them all at once later","內建已擋":"Blocked by default","其他":"Other","分":"min","分頁偽裝（標題、小圖示換成「未命名文件」）":"Disguise tab (title and icon become \"Untitled document\")","切片":"segments","切片轉 MP4 的工具已載入":"Segment-to-MP4 tool loaded","切片轉 MP4 的工具沒載入，下載會存成 .ts":"Segment-to-MP4 tool not loaded — downloads will be saved as .ts","列表頁縮圖顯示載入時間":"Show load time on list thumbnails","別的網站放進來的框框（這個網站只留自己的框框）":"Frame from another site (only the site's own frames are kept)","剛加入下載，還沒在真網站測過；讀不到畫質時會「交給電腦版」":"Downloads newly added, not yet tested on the live site; falls back to the desktop app if qualities can't be read","剛加入下載，還沒有這個網站專屬的擋廣告規則":"Downloads newly added; no site-specific ad rules yet","剛加入下載；跟 YouPorn 同一家公司，有問題請回報":"Downloads newly added; same company as YouPorn — please report problems","剛加入，還沒有這個網站專屬的擋廣告規則；有漏掉的廣告請回報":"Newly added — no site-specific ad rules yet; please report ads that get through","剛加入；跟 Pornhub 同一家公司，有問題請回報":"Newly added; same company as Pornhub — please report problems","剛加入；跟 XVideos 用同一套方法，有問題請回報":"Newly added; works like XVideos — please report problems","加入":"Add","加密的網址會自動解開；網站換新加密法時，先按播放就讀得到畫質":"Encrypted links are decoded automatically; if the site changes its encryption, press play first and the qualities will show up","先按播放，畫質就會出現":"Press play first, then the qualities show up","還沒讀到影片網址；播放後這裡會自動更新":"No video link yet — this list updates by itself once the video is playing","💡 先按播放，這裡就會列出各個畫質":"💡 Press play first and the qualities will be listed here","原因：":"Reason: ","取消":"Cancelled","叫節點（另一台電腦或同機的節點）在沙箱裡下載，檔案存在節點那台":"Have a node (another computer, or a node on this one) download it in its sandbox; the file is saved on the node","可能偶爾卡":"may stutter sometimes","回饋 1 則：🥉 徽章＋🎨 限定配色；3 則：🥈＋🧪 搶先試用；10 則：🥇":"1 feedback: 🥉 badge + 🎨 exclusive colors; 3: 🥈 + 🧪 early access; 10: 🥇","回饋 1 則：🥉 徽章＋🎨 限定配色；3 則：🥈＋🧪 搶先試用；10 則：🥇＋黑金配色":"1 feedback: 🥉 badge + 🎨 exclusive colors; 3: 🥈 + 🧪 early access; 10: 🥇 + black-gold colors","圖片":"Images","在你的個人黑名單裡":"On your personal blocklist","在網頁本身執行（擋廣告的功能才有效）":"Running in the page itself (needed for ad blocking)","夕暮":"Dusk","大小未知":"size unknown","失敗":"Failed","安全防護（擋彈窗、跳轉、危險下載）":"Protection (blocks pop-ups, redirects, dangerous downloads)","安裝檔（.exe、.apk 等）常是病毒；看影片不需要安裝任何程式":"Installers (.exe, .apk, etc.) are often malware; you never need to install anything to watch videos","完成":"Done","實測":"measured","寫在網頁最開頭的廣告程式仍會被瀏覽器先下載（腳本只能讓它不執行）":"Ad scripts at the very top of the page are still downloaded by the browser (the script can only stop them from running)","封鎖":"Block","尚未量到網速，先播一下影片會比較準":"Speed not measured yet — play the video a bit for a better estimate","已下載":"Downloaded","已取消配對":"Pairing cancelled","已清除":"Cleared","已知的廣告網路":"Known ad network","已知限制":"Known limitations","影片":"Video","影片前廣告設定":"Pre-roll ad settings","影片和圖片常放在網站自己的另一個網域（例如 phncdn.com），封鎖前先確認不是它":"Videos and images are often on the site's own other domain (e.g. phncdn.com) — make sure it isn't that before blocking","影片狀態與載入品質紀錄（只存數字，可清除）":"Video status and load-quality records (numbers only, clearable)","影片開始播放後，點 Safari 的「分享」→「儲存到檔案」":"Once it plays, tap Safari's \"Share\" → \"Save to Files\"","意見回饋還沒設定好（開發者還沒填 Worker 網址）":"Feedback isn't set up yet (the developer hasn't configured it)","我確定要開啟":"Yes, open it","找不到 moov":"moov not found","找不到影片片段":"No video segments found","找不到電腦版。請先打開 Video Helper 電腦版（要當 Master 的那台），並配對瀏覽器。":"Desktop app not found. Open Video Helper Desktop (the Master computer) and pair the browser.","找不到電腦版。請先打開 Video Helper 電腦版，並在「③ 設定」按「🔗 配對瀏覽器…」。\n（網址已經幫你複製，切到電腦版也會自動偵測）":"Desktop app not found. Open Video Helper Desktop and press \"Pair browser\".\n(The link is already copied; the desktop app also picks it up automatically)","找不到電腦版。請先打開 Video Helper 電腦版，並配對瀏覽器。":"Desktop app not found. Open Video Helper Desktop and pair the browser.","拿掉影片前廣告設定":"Removed pre-roll ad settings","按兩下 Esc 要跳到哪個網頁？":"Which page should double-Esc jump to?","播放器找不到廣告設定，就不會去要影片前廣告":"Without ad settings the player doesn't request pre-roll ads","擋下危險檔案下載":"Blocked a dangerous download","擋下危險檔案下載：":"Blocked a dangerous download: ","擋下廣告請求（還沒下載就擋掉）":"Blocked an ad request (before it downloaded)","擋下廣告連結":"Blocked an ad link","擋下廣告連結（會開新分頁到別的網站）":"Blocked an ad link (would open another site in a new tab)","擋下彈出視窗":"Blocked a pop-up","擋下自動跳轉":"Blocked an automatic redirect","擋下透明廣告點擊層":"Blocked a transparent ad overlay","擋下通知權限請求":"Blocked a notification request","擋下隱藏的彈窗連結":"Blocked a hidden pop-up link","改完會自動重新整理網頁":"The page reloads automatically after changes","時間未知":"time unknown","最近攔截":"Recently blocked","會卡，建議降畫質":"will stutter — lower the quality","會貼到開發者的 Discord 頻道。只送類型、內容和腳本版本，不會送你正在看的網址；內容裡的網址會自動刪掉。":"Posted to the developer's Discord channel. Only the type, your text and the script version are sent — never the page you're watching; links in your text are removed automatically.","未命名文件":"Untitled document","未知原因":"unknown reason","未知錯誤":"Unknown error","格式不支援或網址失效":"Unsupported format or dead link","框框":"Frames","極光":"Aurora","檔案在「下載」資料夾":"The file is in your Downloads folder","檢查中…（第一次要下載清單，約幾秒）":"Checking… (the first time downloads the list, a few seconds)","沒有在網頁本身執行，擋廣告可能無效（暴力猴設定或版本問題）":"Not running in the page itself — ad blocking may not work (Violentmonkey setting or version issue)","沒有影片資料":"No video data","沒有找到已知的廣告":"No known ads found","清除紀錄":"Clear records","準備中…":"Preparing…","片段資料不完整":"Segment data incomplete","用電腦版下載：大檔不吃瀏覽器記憶體，可以關掉網頁、在背景下載":"Download with the desktop app: big files don't use browser memory, and you can close the page while it downloads","用電腦版裡的公開廣告清單比對（免費）；有設定 AI 金鑰才會再問 AI。只給建議，封不封鎖你決定":"Checked against the public ad list in the desktop app (free); the AI is only asked if you set a key. These are suggestions — you decide what to block","畫質總表一層包一層太多，請改用「送到電腦版」":"The quality list is nested too deep — use \"Send to Desktop\" instead","畫質總表是空的，找不到可以下載的畫質":"The quality list is empty — nothing to download","目前沒有":"None yet","目錄大小不一致":"Index size mismatch","省流模式（廣告不下載，網速留給影片）":"Data saver (ads aren't downloaded, bandwidth goes to the video)","秒":"s","程式":"Scripts","符合這個網站的擋廣告規則（參考 uBlock Origin 規則庫）":"Matches this site's ad rules (based on the uBlock Origin rule set)","第一次使用，請輸入電腦版顯示的 6 位數配對碼：\n（電腦版 →「③ 設定」→「🔗 配對瀏覽器…」）":"First time: enter the 6-digit pairing code shown in the desktop app:\n(Desktop app → \"Pair browser\")","等待中":"Waiting","粗估":"rough guess","約 ":"about ","網站專屬擋廣告規則（擋影片前廣告等）":"Site-specific ad rules (pre-roll ads, etc.)","網站自己放廣告用的網址":"The site's own ad address","網路錯誤":"Network error","網頁做了看不見的連結再自己點它，是彈窗廣告的手法":"The page made an invisible link and clicked it itself — a pop-up ad trick","網頁內的廣告程式":"In-page ad script","網頁想偷開新分頁或彈出視窗，開到別的網站（常趁你按播放時一起開）":"The page tried to sneak open a new tab or pop-up to another site (often when you press play)","網頁想把你帶去別的網站，但不是你點的":"The page tried to send you to another site without your click","聲音":"Audio","腳本比電腦版舊，請在暴力猴按「檢查更新」":"The script is older than the desktop app — press \"Check for updates\" in Violentmonkey","自動略過影片前廣告":"Auto-skip pre-roll ads","被中斷":"Aborted","複製下面的內容：":"Copy the text below:","要先打開電腦版（廣告清單在電腦版裡）":"Open the desktop app first (the ad list lives there)","要回報這個網站壞了嗎？\n\n會開 GitHub 的回報表單（要有 GitHub 帳號，內容公開）。\n只會附上網站名稱和腳本版本，不會附上你正在看的網址。\n\n沒有 GitHub 帳號的話，按「🔧 診斷」把資料貼給開發者就好。":"Report this site as broken?\n\nThis opens a GitHub report form (needs a GitHub account; reports are public).\nOnly the site name and script version are attached — never the page you're watching.\n\nNo GitHub account? Press \"🔧 Diagnose\" and paste the data to the developer instead.","解碼錯誤":"Decode error","解除封鎖":"Unblock","計算中":"Calculating","設定可以存檔":"Settings can be saved","設定存不了，功能開關和黑名單會不見":"Settings can't be saved — feature switches and the blocklist will be lost","誤擋回報":"False-block report","請複製下面的內容：":"Please copy the text below:","讀取中":"Reading","讀取各畫質大小中…":"Reading sizes of each quality…","貼上回饋代碼（VH1. 開頭）":"Paste a feedback code (VH1.…)","資料":"Data","載入品質紀錄":"Load-quality records","載入時間評估框（右上角）":"Load-time estimate box (top right)","轉換成 MP4 中…":"Converting to MP4…","追蹤":"Tracking","送出":"Send","送出中…":"Sending…","這個分頁先暫停擋廣告、擋彈窗嗎？\n\n網頁會重新整理。關掉這個分頁就會自動恢復，其他分頁不受影響。":"Pause ad and pop-up blocking on this tab?\n\nThe page will reload. It resumes automatically when you close the tab; other tabs aren't affected.","這個分頁暫停擋廣告中":"Ad blocking is paused on this tab","這個分頁還沒有攔截任何東西":"Nothing blocked on this tab yet","這個畫質的影片位址不是 https，節點不收":"This quality's video address isn't https, so the node won't accept it","這個網站開啟的功能":"Features on for this site","這是誤擋？":"Blocked by mistake?","這部影片有加密，不能下載":"This video is encrypted and can't be downloaded","這個畫質的聲音另外放，還不支援，請選別的畫質":"This quality keeps its audio in a separate stream, which isn't supported yet — pick another quality","等你在確認畫面按「下載」…":"Waiting for you to tap Download in the confirmation…","合成 MP4 中…":"Building the MP4…","這部影片有加密，瀏覽器這邊不能下載，請用「送到電腦版」":"This video is encrypted and can't be downloaded in the browser — use \"Send to Desktop\"","這部影片的片段格式瀏覽器不支援，請用「送到電腦版」":"The browser doesn't support this video's segment format — use \"Send to Desktop\"","這部影片的聲音另外放，瀏覽器下載會沒有聲音，請用「送到電腦版」":"This video's audio is stored separately, so a browser download would be silent — use \"Send to Desktop\"","這頁連到的其他網站":"Other sites this page connects to","連結會開新分頁到別的網站，是常見的廣告手法":"The link opens another site in a new tab — a common ad trick","連線失敗":"Connection failed","逾時":"Timed out","選擇畫質":"Choose quality","還不支援這個功能。":"doesn't support this yet.","還不能下載這個網站。":"can't download from this site yet.","還沒有紀錄（看影片時會自動記錄，只存數字）":"No records yet (recorded automatically while watching; numbers only)","配對失敗":"Pairing failed","量測網速中…":"Measuring speed…","關掉分頁就會自動恢復":"It resumes automatically when you close the tab","關閉":"Close","隱藏廣告（別的網站放進來的框框、透明點擊層）":"Hide ads (frames from other sites, transparent click layers)","電腦版會自動選最高畫質":"The desktop app picks the best quality automatically","順暢":"smooth","預先載入":"Preload","預設":"Default","高畫質（約 360～480p）":"High (about 360–480p)","黑金":"Black gold","點一下收合 / 展開；按住可以拖到別的位置（雙擊還原位置）":"Click to collapse/expand; drag to move (double-click to reset position)","點一下：查看這頁連到的其他網站":"Click: see other sites this page connects to","（滿 3 次才會開始校正）":"(correction starts after 3 records)","（黑名單是空的）":"(the blocklist is empty)","｜太久的話，重按下載改用「① 開啟影片檔」":" | if it takes too long, press download again and use \"① Open the video file\"","🌐 English":"🌐 English","🌐 中文":"🌐 中文","🎉 謝謝！你的回饋代碼（電腦版或 Discord /回饋者 可以用）：":"🎉 Thank you! Your feedback code (works in the desktop app and with the Discord command /feedback-role):","🎨 解鎖限定配色（下面可以換）":"🎨 Exclusive color themes unlocked (switch below)","🎨 配色：":"🎨 Colors:","🐞 問題":"🐞 Problem","🐞 回報網站壞了":"🐞 Report a broken site","👍 稱讚":"👍 Praise","💡 建議":"💡 Suggestion","💬 其他":"💬 Other","💬 意見回饋":"💬 Feedback","📄 影片還沒開始，以下為預估":"📄 Video hasn't started — estimates below","📋 查看這頁連到的其他網站（封鎖廣告）":"📋 See other sites this page connects to (block ads)","📋 複製我的黑名單":"📋 Copy my blocklist","📱 這台裝置不能直接存檔，選一種方式：":"📱 This device can't save files directly — pick one:","📺 廣告中，以下為預估":"📺 Ad playing — estimates below","📺 廣告播放中":"📺 Ad playing","🔎 尋找影片中":"🔎 Looking for the video","🔎 讀取中":"🔎 Reading","🔧 診斷":"🔧 Diagnose","🔧 診斷（複製給開發者）":"🔧 Diagnose (copy for the developer)","🖥 送到電腦版":"🖥 Send to Desktop","🖥 送到電腦版中…":"🖥 Sending to Desktop…","🖥 電腦版：已送出，等電腦版回應…":"🖥 Desktop: sent, waiting for the desktop app…","🖥 電腦版：已送出，請到電腦版「① 下載影片」看進度":"🖥 Desktop: sent — check progress in the desktop app","🖥 電腦版：連不上了（可能已關閉）":"🖥 Desktop: can't connect (maybe closed)","🖥 電腦版：需要重新配對":"🖥 Desktop: needs pairing again","🖧 交給節點":"🖧 Send to node","🖧 交給節點中…":"🖧 Sending to node…","🚨 老闆鍵要跳到的網頁…":"🚨 Panic key destination…","🥇 金牌支持者":"🥇 Gold supporter","🥈 銀牌支持者":"🥈 Silver supporter","🥉 銅牌支持者":"🥉 Bronze supporter","🧪 搶先試用新功能":"🧪 Try new features early","🧪 解鎖搶先試用":"🧪 Early access unlocked","🩺 狀態檢查":"🩺 Health check","檢查影片檔中…":"Checking the video file…","老闆鍵（Esc 快速按兩下；手機：三指點一下或快速點兩下盾牌 → 靜音、暫停、跳到安全網頁）":"Panic key (press Esc twice; on phones: tap with three fingers or double-tap the shield → mute, pause, jump to a safe page)","手機不能下載這個畫質（要用電腦版）":"This quality can't be downloaded on a phone (needs the desktop app)","📱 手機模式（自動／開／關）":"📱 Phone mode (auto / on / off)","📱 手機模式：":"📱 Phone mode: ","\n（重新整理網頁後生效）":"\n(takes effect after reloading the page)","自動":"auto","開":"on","關":"off","🚨 老闆鍵：跳走／蓋假畫面":"🚨 Panic key: jump away / cover screen","🚨 老闆鍵改成「蓋假畫面」：影片暫停、蓋上一份假文件；再用同一個方法按一次就回來，從原本的秒數繼續":"🚨 Panic key set to \"cover screen\": the video pauses under a fake document; do the same gesture again to come back where you left off","🚨 老闆鍵改成「跳走」：直接跳到安全網頁":"🚨 Panic key set to \"jump away\": go straight to the safe page","切出去自動暫停（切到別的分頁、App 或關螢幕時，影片暫停）":"Pause when leaving (pause the video when you switch tabs or apps, or turn off the screen)","影片一開始先靜音（自己按才有聲音）":"Start videos muted (sound only when you turn it on)","這部影片":"This video","🧠 這是腳本自己學會找到的；按播放後會再核對一次":"🧠 The script found these by itself; they are checked again once you press play","網站改版時自己學（播一次就學會）":"Learn by itself when a site changes (play one video once)","⚠ 正在下載的可能是別部影片，請取消後重新打開這個面板再選一次":"⚠ The file being downloaded may be a different video. Cancel, open this panel again and pick again"},"patterns":[["已經抓好 {a}/{b} 段：再按一次「⬇ 下載」選同一個畫質，會接著抓。還是不行就重新整理網頁，或改用「🖥 送到電腦版」","{a}/{b} segments are already downloaded: press \"⬇ Download\" again and pick the same quality to continue. If that fails, reload the page or use \"🖥 Send to Desktop\""],["第 {a} 段下載失敗（{b}）","Segment {a} failed ({b})"],["{a}（{b}）","{a} ({b})"],["{a}（{b}）{c}","{a} ({b}) {c}"],["{a}：{b}","{a}: {b}"],["{a}，{b}","{a}, {b}"],["{a}、{b}","{a}, {b}"],["{a}「{b}」","{a} \"{b}\""],["{a} 秒","{a} s"],["{a} 分 {b} 秒","{a} min {b} s"],["{a} 分","{a} min"],["卡頓 {a} 次（共 {b} 秒）","stalled {a} times ({b} s total)"],["❌ 載入失敗：{a}","❌ Failed to load: {a}"],["🛡 已攔截 {a} 次","🛡 Blocked {a}"],["省下 {a} 個廣告請求","saved {a} ad requests"],["原因：{a}","Reason: {a}"],["🔍 檢查這 {a} 個是不是廣告","🔍 Check whether these {a} are ads"],["建議封鎖 {a} 個（紅字），確認後按「封鎖」","Suggest blocking {a} (in red); press \"Block\" to confirm"],["擋 {a}","blocked {a}"],["載入 {a}{b}","loaded {a}{b}"],["載入 {a}","loaded {a}"],["{a} 是這個網站自己的影片／圖片伺服器，封鎖後影片可能播不了。\n確定要封鎖嗎？","{a} is this site's own video/image server; blocking it may break videos.\nBlock it anyway?"],["我的黑名單：{a} 個網域｜封鎖後重新整理網頁生效","My blocklist: {a} domains | takes effect after reloading the page"],["我的黑名單：{a} 個網域","My blocklist: {a} domains"],["封鎖後重新整理網頁生效","takes effect after reloading the page"],["開始播放：約 {a}","Starts playing: about {a}"],["依你過去 {a} 次校正","corrected from your last {a} plays"],["實際開始播放：{a}","Actually started: {a}"],["預估 {a}","estimated {a}"],["網速：{a} Mbps（{b}）","Speed: {a} Mbps ({b})"],["影片長度：{a}","Length: {a}"],["畫質：{a}","Quality: {a}"],["整部載完：約 {a}","Full load: about {a}"],["{a} {b}｜建議最高 {c}","{a} {b} | best suggested {c}"],["建議最高 {a}","best suggested {a}"],["🚫 已擋 {a} 個廣告請求，網速留給影片","🚫 Blocked {a} ad requests — bandwidth goes to the video"],["以 720p、{a} Mbps 估算整部載完時間","Full load time estimated at 720p, {a} Mbps"],["第 {a} 段下載失敗","Segment {a} failed to download"],["電腦版 v{a} 太舊，","Desktop app v{a} is too old: "],["電腦版 v{a} 太舊，{b}","Desktop app v{a} is too old: {b}"],["請到這裡下載最新的 VideoHelper.exe：{a}","download the latest VideoHelper.exe here: {a}"],["電腦版回應錯誤（{a}）","Desktop app error ({a})"],["🖥 電腦版：{a}{b}","🖥 Desktop: {a}{b}"],["🖥 電腦版：{a}","🖥 Desktop: {a}"],["🖧 已交給節點（任務 {a}）\n到電腦版「⚙ 進階設定 → 📋 節點任務」看進度；影片位址有時效，請在 30 分鐘內派出去","🖧 Sent to node (task {a})\nCheck progress under Nexus in the desktop app; the video address expires, so it must be dispatched within 30 minutes"],["確定要下載嗎？\n\n{a}（{b}）\n{c}｜{d}{e}","Download this?\n\n{a} ({b})\n{c} | {d}{e}"],["以 {a} Mbps（{b}）估算","estimated at {a} Mbps ({b})"],["{a}%{b}｜剩約 {c}","{a}%{b} | about {c} left"],["剩約 {a}","about {a} left"],["下載中，已等 {a} 秒（這台裝置看不到進度）","Downloading, waited {a} s (this device can't show progress)"],["已下載 {a}","Downloaded {a}"],["{a}/{b} 段","segment {a}/{b}"],["🩺 狀態檢查（{a}）","🩺 Health check ({a})"],["腳本版本：v{a}","Script version: v{a}"],["{a} 網速：{b} Mbps（{c}）","{a} speed: {b} Mbps ({c})"],["記錄了 {a} 次「實際開始播放」的時間","Recorded {a} \"actually started\" times"],["實際約是預估的 {a} 倍，評估框已自動校正","actual is about {a}× the estimate; the box corrects for it automatically"],["功能開關（{a}）","Features ({a})"],["約 {a}","about {a}"],["下載失敗：{a}","Download failed: {a}"],["擋下危險檔案下載：{a}","Blocked a dangerous download: {a}"],["太長了（最多 {a} 字）","Too long (max {a} characters)"],["還差 {a} 個中文字，或 {b} 個英文單字","{b} more English words (or {a} more Chinese characters) needed"],["送不出去（{a}），等一下再試","Couldn't send ({a}) — try again later"],["🎉 謝謝！你的回饋代碼（電腦版或 Discord /回饋者 可以用）：\n{a}\n\n{b}","🎉 Thank you! Your feedback code (works in the desktop app and with the Discord command /feedback-role):\n{a}\n\n{b}"],["\n🎨 解鎖限定配色（下面可以換）","\n🎨 Exclusive color themes unlocked (switch below)"],["\n🧪 解鎖搶先試用","\n🧪 Early access unlocked"],["{a}（回饋 {b} 則）","{a} ({b} feedback)"],["❌ {a}","❌ {a}"],["網站拒絕下載（狀態 {a}{b}）{c}","The site refused the download (status {a}{b}){c}"],["\n伺服器回：{a}","\nServer replied: {a}"],["📱 手機模式：{a}\n（重新整理網頁後生效）","📱 Phone mode: {a}\n(takes effect after reloading the page)"]],"ignore":["跳過","跳过","略過","略过","廣告","广告","[Video Helper] 整理 MP4 失敗，改存分段式","網站：{a}（{b}）","腳本：v{a}｜{b}｜{c}","否","在網頁本身執行：{a}","找到影片：{a} 個｜開啟的功能：{b}","[網站壞了] {a}（腳本 v{b}）","[網址已移除]"]}/*END_I18N_EN*/;
   const vhTr = (() => {
     const D = I18N_EN, CJK = /[㐀-鿿豈-﫿]/;
     const PUNCT = { '：': ': ', '（': ' (', '）': ')', '，': ', ', '。': '. ', '、': ', ', '「': '"', '」': '"', '『': '"', '』': '"',
@@ -449,7 +449,8 @@
   function fmt(sec) {
     if (!isFinite(sec) || sec < 0) return '計算中';
     if (sec < 60) return sec.toFixed(1) + ' 秒';
-    return Math.floor(sec / 60) + ' 分 ' + Math.round(sec % 60) + ' 秒';
+    sec = Math.round(sec);                             // 先進位再拆，才不會出現「1 分 60 秒」
+    return Math.floor(sec / 60) + ' 分 ' + sec % 60 + ' 秒';
   }
 
   function fmtSize(bytes) {
@@ -928,7 +929,7 @@
    * 第二層：網站轉接器
    * ================================================================== */
 
-  const ALL = ['security', 'saveData', 'autoSkip', 'videoStatus', 'estimator', 'listLabels', 'download', 'bossKey', 'leavePause', 'startMuted', 'disguise'];
+  const ALL = ['security', 'saveData', 'autoSkip', 'videoStatus', 'estimator', 'listLabels', 'download', 'selfLearn', 'bossKey', 'leavePause', 'startMuted', 'disguise'];
 
   // 只擋廣告、不下載的網站共用的功能清單
   const ADBLOCK_ONLY = ['security', 'saveData', 'hideAds', 'autoSkip', 'videoStatus', 'estimator', 'listLabels', 'bossKey', 'leavePause', 'startMuted', 'disguise'];
@@ -2218,12 +2219,732 @@
     download: {
       label: '一鍵下載（右下角）',
       async run() {
-        if (!site.isVideoPage || !site.isVideoPage()) return;
-        const src = await site.findSources();
+        const known = site.isVideoPage && site.isVideoPage();
+        const learn = selfLearn && active.includes('selfLearn') ? selfLearn : null;
+        if (!known && !(learn && learn.page())) return;        // 網站改版時，isVideoPage 可能也認不出來 → 改看網址
+        let src = null;
+        try { if (known) src = await site.findSources(); } catch (e) { if (!learn) throw e; console.warn('[Video Helper]', 'findSources', e); }
+        if (learn && learn.page()) src = await learn.help(src || { title: document.title, list: [] }, buildDownloadUI);
         if (src && src.list.length) buildDownloadUI(src);
       },
     },
+
+    /* ---------- 自己學會：網站改版、找不到影片時才用（程式在下面 selfLearn，由上面的 download 呼叫）---------- */
+    selfLearn: { label: '網站改版時自己學（播一次就學會）', run() {} },
   };
+
+  /* ---------- 自己學會的核心（v3.31.0）：播得出來，就抓得到 ----------
+   *
+   *   truth()   裁判：現在播的正片是哪個網址
+   *   learn()   拿裁判的答案，反過來找網頁把它藏在哪，寫成「規則」
+   *   run()     在還沒播的網頁套用規則，核對過才給
+   *
+   * 規則是純資料：只有「去哪裡拿」，沒有程式碼、沒有這部影片的網址和標題。
+   * env 由外面給：{ min 正片最短秒數, insecure 測試用, sameSite(host), get(url, {range}) }
+   */
+  function makeLearner(env) {
+    'use strict';
+    const MAX_TEXT = 2e6;
+    const log = [];                                   // 這一頁收到的文字回應（只放在記憶體，離開網頁就沒了）
+    const seen = [];                                  // 瀏覽器載入紀錄裡看到的清單／影片網址
+    let cost = 0;                                     // 我們在網頁裡多花的毫秒
+
+    /* ---------- 記錄網頁收到什麼：只看，不改 ---------- */
+    function note(url, method, body, text) {
+      if (!text || text.length > MAX_TEXT || log.length >= 300) return;
+      try { log.push({ url: new URL(url, location.href).href, method, body: typeof body === 'string' ? body : '', text }); } catch (e) {}
+    }
+    // 別的使用者腳本（例如正式的 Video Helper）自己發的請求不能算：那是它的本事，不是網頁給的線索
+    // 正式腳本也會包住 fetch，所以網頁發的請求一樣會經過它。要看呼叫的路上有沒有「網頁的程式」，全部都是使用者腳本才算它發的
+    const frames = () => ((new Error().stack || '').match(/(?:https?|blob|chrome-extension|moz-extension):[^\s)]+/g) || []).map(x => x.replace(/(:\d+)+$/, ''));
+    const own = new Set(frames());
+    // 呼叫的路上只有自己（不只包 fetch 的這一格）＝ Video Helper 自己發的
+    const byScript = () => { const a = frames(), f = a.filter(x => !own.has(x)); return f.length ? f.every(x => /\.user\.js/.test(x)) : a.length > 3; };
+    function watch(win) {
+      const fetch0 = win.fetch;
+      if (typeof fetch0 === 'function') {
+        win.fetch = function (input, init) {
+          const p = fetch0.apply(this, arguments);
+          const t0 = performance.now();
+          if (byScript()) return p;
+          p.then(r => {
+            try {
+              const type = r.headers.get('content-type') || '';
+              const size = +(r.headers.get('content-length') || 0);
+              if (size > MAX_TEXT || !/json|xml|text|mpegurl|javascript/i.test(type)) return;
+              const url = r.url || (typeof input === 'string' ? input : input.url || String(input));
+              const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+              r.clone().text().then(x => note(url, method, init && init.body, x), () => {});
+            } catch (e) {}
+          }, () => {});
+          cost += performance.now() - t0;
+          return p;                                   // 原封不動交回去
+        };
+      }
+      const XP = win.XMLHttpRequest && win.XMLHttpRequest.prototype;
+      if (XP) {
+        const info = new WeakMap(), open0 = XP.open, send0 = XP.send;
+        XP.open = function (method, url) { info.set(this, { method: String(method).toUpperCase(), url: String(url) }); return open0.apply(this, arguments); };
+        XP.send = function (body) {
+          const i = info.get(this);
+          if (i && !byScript()) {
+            this.addEventListener('load', () => {
+              const t0 = performance.now();
+              try {
+                const rt = this.responseType;
+                const text = rt === '' || rt === 'text' ? this.responseText : rt === 'json' ? JSON.stringify(this.response) : '';
+                if (text && /^\s*[[{<#"]/.test(text)) note(this.responseURL || i.url, i.method, body, text);
+              } catch (e) {}
+              cost += performance.now() - t0;
+            });
+          }
+          return send0.apply(this, arguments);
+        };
+      }
+      try {                                           // 上面沒看到的（例如在 Worker 裡連線），至少知道網址
+        new win.PerformanceObserver(l => {
+          for (const e of l.getEntries()) if (/\.(m3u8|mp4)(\?|$)/i.test(e.name) && !seen.includes(e.name)) { seen.push(e.name); if (seen.length > 30) seen.shift(); }
+        }).observe({ type: 'resource', buffered: true });
+      } catch (e) {}
+    }
+
+    /* ---------- 讀資料（不用 eval） ---------- */
+    // 寬鬆的讀法：吃得下 JSON，也吃得下 {a:'b'} 這種 JS 寫法；看不懂就丟例外
+    function loose(s, start) {
+      let i = start;
+      const ws = () => { while (i < s.length && /\s/.test(s[i])) i++; };
+      const ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
+      const str = q => {
+        let o = ''; i++;
+        while (i < s.length && s[i] !== q) {
+          if (s[i] === '\\') {
+            const c = s[++i];
+            if (c === 'u') { o += String.fromCharCode(parseInt(s.substr(i + 1, 4), 16)); i += 4; }
+            else if (c === 'x') { o += String.fromCharCode(parseInt(s.substr(i + 1, 2), 16)); i += 2; }
+            else o += ESC[c] || c;
+          } else o += s[i];
+          i++;
+        }
+        if (s[i] !== q) throw new Error('bad string');
+        i++;
+        return o;
+      };
+      const WORD = { true: true, false: false, null: null, undefined: null, '!0': true, '!1': false, 'void 0': null };
+      const val = depth => {
+        if (depth > 40) throw new Error('too deep');
+        ws();
+        const c = s[i];
+        if (c === '{') {
+          const o = {}; i++;
+          for (;;) {
+            ws();
+            if (s[i] === '}') { i++; return o; }
+            let k;
+            if (s[i] === '"' || s[i] === "'") k = str(s[i]);
+            else { const m = /^[\w$]+/.exec(s.slice(i, i + 80)); if (!m) throw new Error('bad data'); k = m[0]; i += k.length; }
+            ws();
+            if (s[i++] !== ':') throw new Error('bad data');
+            o[k] = val(depth + 1);
+            ws();
+            if (s[i] === ',') i++; else if (s[i] !== '}') throw new Error('bad data');
+          }
+        }
+        if (c === '[') {
+          const a = []; i++;
+          for (;;) {
+            ws();
+            if (s[i] === ']') { i++; return a; }
+            a.push(val(depth + 1));
+            ws();
+            if (s[i] === ',') i++; else if (s[i] !== ']') throw new Error('bad data');
+          }
+        }
+        if (c === '"' || c === "'") return str(c);
+        const m = /^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null|undefined|!0|!1|void 0)/i.exec(s.slice(i, i + 40));
+        if (!m) throw new Error('bad data');
+        i += m[0].length;
+        return Object.prototype.hasOwnProperty.call(WORD, m[0]) ? WORD[m[0]] : +m[0];
+      };
+      const v = val(0);
+      return [v, i];
+    }
+    const isObj = v => !!v && typeof v === 'object';
+    // 從 { 或 [ 開始，找到對應的結尾（比一個字一個字讀快很多）；找不到回 -1
+    function endOf(s, i) {
+      const re = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[{}[\]]/g;
+      re.lastIndex = i;
+      let depth = 0, m;
+      while ((m = re.exec(s))) {
+        if (m[0] === '{' || m[0] === '[') depth++;
+        else if ((m[0] === '}' || m[0] === ']') && --depth === 0) return re.lastIndex;
+      }
+      return -1;
+    }
+    function parseText(t) {
+      const s = t.trim();
+      if (/^[[{"]/.test(s)) {
+        try { return JSON.parse(s); } catch (e) {}
+        try { return loose(s, 0)[0]; } catch (e) {}
+      }
+      if (/^<(\?xml|[A-Za-z])/.test(s) && !/^<(!doctype|html)/i.test(s)) {
+        const x = new DOMParser().parseFromString(s, 'text/xml');
+        if (!x.querySelector('parsererror')) {
+          const conv = n => {
+            const o = {};
+            for (const a of n.attributes) o['@' + a.name] = a.value;
+            const text = [...n.childNodes].filter(c => c.nodeType === 3 || c.nodeType === 4).map(c => c.nodeValue).join('').trim();
+            if (text) o['#text'] = text;
+            for (const c of n.children) (o[c.tagName] = o[c.tagName] || []).push(conv(c));
+            return o;
+          };
+          return conv(x.documentElement);
+        }
+      }
+      return null;
+    }
+
+    // 網頁上所有「資料來源」：[記號, 值]。script＝JSON 區塊、var＝程式裡的物件、str＝程式裡的字串、attr＝標籤屬性、resp＝連線回應
+    // want：套用規則時只要某一個記號，其他的不用讀，省時間
+    function sources(want) {
+      const out = [], need = k => !want || want.k === k, hit = id => !want || wild(id) === want.id;
+      if (need('script') || need('var') || need('str')) for (const el of document.querySelectorAll('script:not([src])')) {
+        const t = el.textContent;
+        if (t.length < 20 || t.length > 3e6) continue;
+        const id = el.id ? '#' + el.id : '';
+        if (/json/.test(el.type)) {
+          const name = id || 'type=' + el.type;
+          const v = need('script') && hit(name) ? parseText(t) : null;
+          if (v) out.push([{ k: 'script', id: name }, v]);
+          continue;
+        }
+        if (need('var')) vars(t, id, want, hit, out);
+        if (need('str')) {
+          const count = {};
+          for (const q of t.matchAll(/([\w$.]{2,60})\s*[=:(]\s*(?:\[\s*1\s*,\s*|"[^"]{0,40}"\s*,\s*)?("(?:[^"\\]|\\.){8,}"|'(?:[^'\\]|\\.){8,}')/g)) {
+            const k = count[q[1]] = (count[q[1]] || 0) + 1, name = id + q[1] + '~' + k;
+            if (k >= 20 || !hit(name)) continue;
+            try { out.push([{ k: 'str', id: name }, loose(q[2], 0)[0]]); } catch (e) {}
+          }
+        }
+      }
+      if (need('attr')) for (const el of document.querySelectorAll(want ? `[${CSS.escape(want.a)}]` : '*')) {
+        if (el.closest('.vh-ui')) continue;                    // 自己畫的東西不算
+        const nm = el.tagName.toLowerCase() + (el.getAttribute('name') ? `[name="${el.getAttribute('name')}"]`
+          : el.getAttribute('property') ? `[property="${el.getAttribute('property')}"]`
+            : el.id && !/\d{3}/.test(el.id) ? '#' + el.id
+              : /^link$/i.test(el.tagName) ? ['rel', 'as'].filter(k => el.getAttribute(k)).map(k => `[${k}="${el.getAttribute(k)}"]`).join('') : '');   // <link> 每頁數量不一樣，不能只算第幾個
+        if (!hit(nm)) continue;
+        for (const a of el.attributes) {
+          if (a.value.length < 3 || /^(class|style|srcset|on\w+)$/.test(a.name) || (want && a.name !== want.a)) continue;
+          const v = /^\s*[[{]/.test(a.value) ? parseText(a.value) : a.value;
+          if (v != null) out.push([{ k: 'attr', id: nm, a: a.name }, v]);
+        }
+      }
+      if (need('resp')) for (const r of log) { const v = parseText(r.text); if (v != null) out.push([{ k: 'resp', r }, v]); }
+      return out;
+    }
+    // 程式裡的物件：名字 = {…}、名字: […]、名字({…})
+    function vars(t, id, want, hit, out) {
+      const re = /([\w$.[\]'"-]{1,60})\s*[=:(]\s*(?=[[{])/g;
+      const inside = want ? want.id.replace(/^#[^A-Za-z_$]*/, '').split('#')[0] : '';
+      let m, n = 0;
+      while ((m = re.exec(t)) && n < 400) {
+        const start = re.lastIndex, end = endOf(t, start);
+        if (end < 0 || end - start <= 20) continue;
+        const mine = hit(id + m[1]);
+        if (want && !mine && inside && !t.slice(start, end).includes(inside)) { re.lastIndex = end; continue; }   // 裡面沒有要找的名字，整塊跳過
+        const s = t.slice(start, end);
+        let v;
+        try { v = JSON.parse(s); } catch (e) { try { v = loose(s, 0)[0]; } catch (x) { continue; } }              // 不是資料（是程式）：往裡面找
+        re.lastIndex = end; n++;
+        if (mine) out.push([{ k: 'var', id: id + m[1] }, v]);
+      }
+    }
+
+    /* ---------- 小工具 ---------- */
+    const norm = u => { try { const x = new URL(u, location.href); return /^https?:$/.test(x.protocol) ? x : null; } catch (e) { return null; } };
+    const urlish = s => /^(https?:)?\/\/[^\s"'<>]+$|^\/[^\s"'<>]*\.[a-z0-9]{2,5}(\?|$)/i.test(s);
+    const b64 = s => { try { return /^[\w+/=-]{12,}$/.test(s) ? atob(s.replace(/-/g, '+').replace(/_/g, '/')) : ''; } catch (e) { return ''; } };
+    const DEC = {
+      raw: s => s,
+      b64,
+      rb64: s => b64([...s].reverse().join('')),
+      uri: s => { try { return /%/.test(s) ? decodeURIComponent(s) : ''; } catch (e) { return ''; } },
+    };
+    const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 名字裡的影片編號換成 #（flashvars_12345 → flashvars_#）
+    const wild = s => String(s).replace(/[0-9a-f]{8}-[0-9a-f-]{20,}/gi, '#').replace(/\d{4,}/g, '#');
+    const INNER = { url: /https?:(?:\/\/|\\\/\\\/)[^\s"'<>\x00-\x1f]+/, b64url: /https?:\/\/[^\s"'<>\x00-\x1f]+/ };
+    const inner = (s, how) => {
+      const m = (how === 'b64url' ? b64(String(s)) : String(s)).match(INNER[how]);
+      return m ? m[0].replace(/\\\//g, '/') : '';
+    };
+    // 走訪每個字和數字。路徑的一格是字串（欄位名稱），或 {re}（名稱帶編號）、{sub}（字串裡面包著網址）
+    function* leaves(v, p = [], d = 0) {
+      if (typeof v === 'string' || typeof v === 'number') {
+        yield [p, String(v)];
+        if (typeof v === 'string' && v.length > 20) {
+          const a = /^https?:/.test(v) ? '' : inner(v, 'url');
+          if (a && a !== v) yield [p.concat({ sub: 'url' }), a];
+          const b = inner(v, 'b64url');
+          if (b && b !== v && b !== a) yield [p.concat({ sub: 'b64url' }), b];
+        }
+      } else if (isObj(v) && d < 30) for (const k in v) yield* leaves(v[k], p.concat(k), d + 1);
+    }
+    const step = (a, k) => a == null ? a
+      : typeof k !== 'object' ? a[k]
+        : k.sub ? inner(a, k.sub)
+          : !isObj(a) ? undefined
+            : k.by ? only(Object.keys(a).filter(x => String(get(a[x], k.by)) === pageIds()[k.id]), a)
+              : k.id ? a[k.pre + pageIds()[k.id] + k.suf]
+                : only(Object.keys(a).filter(x => wild(x) === k.re), a);
+    // 同一頁可能有好幾部影片的資料：分不出是哪一部就不要，不可以拿第一個
+    const only = (ks, a) => ks.length === 1 ? a[ks[0]] : undefined;
+    const get = (v, p) => p.reduce(step, v);
+    // 把路徑裡跟「這部影片」有關的部分換成「去網頁網址拿編號」：
+    //   鍵就是編號 {"123456": …} → {id, pre, suf}；清單裡有一格寫著編號 [{id: 123456, …}] → {id, by}；其他帶編號的名稱 → {re}
+    const star = (p, root) => {
+      const ids = Object.entries(pageIds()).filter(([, v]) => v.length >= 4 && /\d/.test(v)).sort((a, b) => b[1].length - a[1].length);
+      return p.map((k, i) => {
+        if (typeof k === 'object') return k;
+        for (const [id, v] of ids) if (k.includes(v)) {
+          const [pre, suf] = [k.slice(0, k.indexOf(v)), k.slice(k.indexOf(v) + v.length)];
+          if (wild(pre + suf) === pre + suf) return { id, pre, suf };
+        }
+        const list = root && get(root, p.slice(0, i));
+        if (Array.isArray(list) && list.length > 1 && isObj(list[k])) for (const [q, x] of leaves(list[k])) {
+          if (q.length > 3 || q.some(y => typeof y === 'object' || /\d/.test(y))) continue;
+          const id = (ids.find(([, v]) => v === x) || [])[0];
+          if (id && list.filter(y => String(get(y, q)) === x).length === 1) return { id, by: q };
+        }
+        return wild(k) === k ? k : { re: wild(k) };
+      });
+    };
+    // 同一個人的瀏覽器算出來才一樣的短碼：用來認「這是學的時候那一部」，不存網址
+    const mark = s => { let h = env.salt >>> 0; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; return h; };
+
+    const LADDER = [144, 240, 270, 360, 432, 480, 540, 576, 720, 1080, 1440, 2160];
+    const quality = o => {
+      const s = String(o);
+      if (s.length > 40) return 0;
+      if (/^4k$/i.test(s.trim())) return 2160;
+      for (const m of s.matchAll(/(\d{3,4})/g)) if (LADDER.includes(+m[1])) return +m[1];
+      return 0;
+    };
+    // 這個畫質標籤跟正在播的畫面對得上嗎？（寬銀幕、直式影片的高度不會剛好是 720）
+    const fits = (q, T) => !!q && (!T.h || [T.h, T.w].some(x => x && q >= x * .95 && q <= x * 1.05) || (q >= T.h * .95 && q <= T.h * 1.9));
+
+    /* ---------- 裁判 ---------- */
+    const listDur = t => [...t.matchAll(/#EXTINF:\s*([\d.]+)/g)].reduce((a, m) => a + +m[1], 0);
+    const isMaster = t => /#EXT-X-STREAM-INF/.test(t);
+    const variants = t => new Set([...t.matchAll(/RESOLUTION=(\d+x\d+)/g)].map(m => m[1])).size;
+    function mainVideo() {
+      return [...document.querySelectorAll('video')]
+        .filter(v => isFinite(v.duration) && v.duration > env.min && v.currentTime > 0)
+        .sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || b.duration - a.duration)[0] || null;
+    }
+    async function truth() {
+      const v = mainVideo();
+      if (!v) return null;
+      const T = { dur: v.duration, h: v.videoHeight || 0, w: v.videoWidth || 0 };
+      if (/^https?:/.test(v.currentSrc) && !/\.m3u8(\?|$)/i.test(v.currentSrc)) return { ...T, url: v.currentSrc, kind: 'file' };
+      const near = t => Math.abs(listDur(t) - T.dur) < Math.max(1.5, T.dur * .02);
+      const find = () => log.filter(r => /^\s*#EXTM3U/.test(r.text) && /#EXTINF/.test(r.text) && near(r.text)).pop();
+      let med = find();
+      if (!med) {                                     // 沒看到清單內容（例如在 Worker 裡抓的）→ 自己再讀一次
+        for (const u of seen.filter(x => /\.m3u8(\?|$)/i.test(x) && !log.some(r => r.url === x)).slice(-6)) {
+          const r = await env.get(u);
+          if (r && r.text) note(u, 'GET', '', r.text);
+        }
+        med = find();
+      }
+      if (!med) return null;
+      const path = new URL(med.url).pathname;
+      const mas = log.find(r => isMaster(r.text) && r.text.split(/\r?\n/).some(l => {
+        if (!l.trim() || l.trim()[0] === '#') return false;
+        try { return new URL(l.trim(), r.url).pathname === path; } catch (e) { return false; }
+      }));
+      // 總表裡只有一種畫質（Pornhub 就是這樣）→ 其他畫質要到網頁資料裡找，不能當成「全部都有了」
+      return { ...T, url: (mas || med).url, media: med.url, kind: mas && variants(mas.text) > 1 ? 'master' : 'media' };
+    }
+
+    /* ---------- 學 ---------- */
+    // 網址裡可能是影片編號的部分。用「第幾段」記，不能用長度排序（每部影片的長度都不一樣）
+    const COMMON = /^(videos?|watch|view_video\.php|embed|play|player|media|index\.\w+|[a-z]{2})$/i;
+    function pageIds() {
+      const out = {};
+      const add = (k, v) => {
+        if (!v || v.length < 3 || COMMON.test(v)) return;
+        out[k] = v;
+        (v.match(/[A-Za-z0-9_]*\d[A-Za-z0-9_]*/g) || []).filter(x => x.length >= 3 && x !== v).slice(0, 4).forEach((x, j) => { out[k + '.' + j] = x; });
+      };
+      decodeURIComponent(location.pathname).split('/').filter(Boolean).forEach((v, i) => add('p' + i, v));
+      for (const [k, v] of new URLSearchParams(location.search)) add('q:' + k, v);
+      return out;
+    }
+    // 看起來像權杖、簽章、到期時間的東西：不可以存進規則
+    const SECRET_KEY = /tok|sig|hash|auth|sess|expire|valid|key|hdnea|hmac|jwt|csrf|user|uid|ip$/i;
+    const secret = s => s.length >= 20 && /\d/.test(s) && /[a-z]/i.test(s) || /^\d{10}(\d{3})?$/.test(s) || /^eyJ/.test(s);
+
+    // 把一個請求變成範本：編號挖空（⟦第幾段⟧）、權杖拿掉。改不乾淨就回 null（只能被動等網頁自己發，不能重送）
+    function template(r) {
+      const u = new URL(r.url);
+      let from = null, active = r.method === 'GET' && env.sameSite(u.hostname), known = 0;
+      const ids = Object.entries(pageIds()).sort((a, b) => b[1].length - a[1].length);
+      const state = [];
+      const fill = s => {
+        for (const [k, v] of ids) if (s === v || (v.length >= 5 && s.includes(v))) { known++; return s.split(v).join(`⟦${k}⟧`); }
+        if (s.length >= 4 && s.length < 400 && (/\d/.test(s))) {
+          if (!state.length) for (const [src, v] of sources()) if (src.k !== 'resp') for (const [p, x] of leaves(v)) if (x.length >= 4 && x.length < 400) state.push([src, p, x, v]);
+          const hit = state.find(x => x[2] === s) || state.find(x => x[2].length > s.length && new RegExp(`(^|[=/:_-])${esc(s)}(?=\\D|$)`).test(x[2]) && /^\d{5,}$/.test(s));
+          if (hit && (!from || from.v === s)) {
+            const sub = hit[2] === s ? null : wild(hit[2].slice(0, hit[2].indexOf(s))).slice(-12);
+            from = { v: s, src: { k: hit[0].k, id: wild(hit[0].id), a: hit[0].a }, p: star(hit[1], hit[3]), sub };
+            known++;
+            return '⟦s⟧';
+          }
+        }
+        return null;
+      };
+      const parts = u.pathname.split('/').map(s => {
+        const d = decodeURIComponent(s), f = d && fill(d);
+        if (f) return f;
+        if (secret(d) || /\d{5,}/.test(d)) { active = false; return '*'; }   // 認不出來的編號：不能照抄，會拿到別部影片
+        return d;
+      });
+      const query = [];
+      for (const [k, v] of u.searchParams) {
+        const f = v && fill(v);
+        if (f) query.push([k, f]);
+        else if (secret(v) || (SECRET_KEY.test(k) && v.length > 6)) continue;
+        else if (/^\d{5,}$/.test(v)) active = false;                         // 不知道是什麼的長數字
+        else query.push([k, v]);
+      }
+      if (!known) active = false;                                            // 沒有任何編號：重送只會拿到學的那一部
+      if (from) delete from.v;
+      return { m: r.method, host: u.hostname, path: parts.join('/'), query, active, from };
+    }
+    // 挖空的地方要填這一頁的編號才算同一個請求：頁面也會去要「相關影片」的資料，網址長得一樣
+    function matcher(t, ids) {
+      let miss = false;
+      const put = (s, f) => s.replace(/⟦(.+?)⟧|[^⟦]+/g, (m, k) => {
+        if (k === undefined) return f(m);
+        if (ids[k] == null) { miss = true; return ''; }
+        return f(ids[k]);
+      });
+      const re = new RegExp('^' + t.path.split('/').map(x => x === '*' ? '[^/]+' : put(x, esc)).join('/') + '$');
+      const query = t.query.filter(([, v]) => /⟦/.test(v)).map(([k, v]) => [k, put(v, x => x)]);
+      const loosePath = t.path.includes('*');
+      return { miss, loose: loosePath, put, test: x => { const u = new URL(x.url); return x.method === t.m && u.hostname === t.host && re.test(decodeURIComponent(u.pathname)) && query.every(([k, v]) => u.searchParams.get(k) === v); } };
+    }
+
+    async function learn() {
+      const t0 = performance.now();
+      const T = await truth();
+      if (!T) return { err: 'no-video' };
+      const target = norm(T.url), key = target.origin + target.pathname, tpath = decodeURIComponent(target.pathname);
+      // 網址後面要帶權杖的話，光靠編號拼不出來，不用試「拼網址」那種規則
+      const signed = [...target.searchParams].some(([k, v]) => secret(v) || SECRET_KEY.test(k));
+      const S = sources(), found = [];
+      for (const [src, v] of S) {
+        // 播放之後才出現的 <video src>、<source src> 不能當線索：下一頁還沒播就沒有
+        if (src.k === 'attr' && /^video\b/.test(src.id) && src.a === 'src') continue;
+        for (const [p, s] of leaves(v)) {
+          for (const d in DEC) {
+            const x = DEC[d](s);
+            if (!x || x.length < 4) continue;
+            const depth = p.length + (src.k === 'resp' ? 1 : src.k === 'str' ? 8 : 0) + (d === 'raw' ? 0 : 2);
+            if (urlish(x)) {
+              const n = norm(x);
+              if (n && n.origin + n.pathname === key) found.push({ src, root: v, p, d, how: 'url', cost: depth + (n.href === target.href ? 0 : 20) });
+            } else if (!signed && d === 'raw' && x.length >= 5 && x.length < 300 && /[\d/]/.test(x) && tpath.includes(x)) {
+              const i = tpath.indexOf(x);
+              found.push({ src, root: v, p, d, how: 'part', pre: target.origin + tpath.slice(0, i), suf: tpath.slice(i + x.length), cost: 40 + depth - Math.min(20, x.length / 4) });
+            }
+          }
+        }
+      }
+      if (!found.length) return { err: 'not-found', T, ms: performance.now() - t0 };
+      found.sort((a, b) => a.cost - b.cost);
+      const rules = [];
+      for (const c of found.slice(0, 12)) {
+        const r = { how: c.how, d: c.d, kind: T.kind, p: star(c.p, c.root), not: mark(target.pathname) };
+        if (c.how === 'part') {
+          if ((c.pre + c.suf).split(/[/_.?=&-]/).some(x => secret(x) || /^\d{6,}$/.test(x))) continue;   // 前後還有別的編號：換一部就不對
+          r.pre = c.pre; r.suf = c.suf;
+        }
+        r.src = c.src.k === 'resp' ? { k: 'resp', t: template(c.src.r) } : { k: c.src.k, id: wild(c.src.id), a: c.src.a, n: S.filter(([s]) => s.k === c.src.k && wild(s.id) === wild(c.src.id) && s.a === c.src.a).findIndex(([s]) => s === c.src) };
+        if (T.kind !== 'master') r.sib = siblings(c, T);
+        if (clean(r)) rules.push(r);
+      }
+      return { T, rules: rules.slice(0, 6), ms: performance.now() - t0, err: rules.length ? '' : 'not-clean' };
+    }
+
+    // 找同一層的其他畫質：從最裡面往外找，有「畫質標籤」的那一層才算
+    function siblings(c, T) {
+      let fallback = null;
+      for (let i = c.p.length - 1; i >= 0; i--) {
+        const par = get(c.root, c.p.slice(0, i)), me = c.p[i], tail = c.p.slice(i + 1);
+        if (!isObj(par) || typeof me === 'object') continue;
+        const like = Object.keys(par).filter(k => { const x = get(par[k], tail); return typeof x === 'string' && (c.how === 'part' ? x.length > 3 : urlish(DEC[c.d](x))); });
+        if (like.length < 2) continue;
+        if (Array.isArray(par)) {
+          if (isObj(par[me])) for (const [q, s] of leaves(par[me])) if (!urlish(s) && fits(quality(s), T) && new Set(like.map(k => quality(get(par[k], q)))).size > 1) return { i, qf: star(q) };
+          fallback = { i, qf: null };
+        } else if (fits(quality(me), T)) return { i, key: 1 };
+        else if (!fallback) fallback = { i, key: 1 };
+      }
+      return fallback;
+    }
+
+    // 存之前的最後一關：規則裡不可以有這部影片的編號、標題，也不可以有像權杖的東西
+    function clean(r) {
+      const s = JSON.stringify(r);
+      const words = [...Object.values(pageIds()).filter(x => x.length >= 5 && /\d/.test(x)), document.title.slice(0, 40)].filter(x => x && x.length >= 5);
+      if (words.some(w => s.includes(w))) return false;
+      return !(s.match(/[A-Za-z0-9_-]{20,}/g) || []).some(secret);
+    }
+
+    /* ---------- 用：還沒播的網頁 ---------- */
+    const MEDIA = /^\s*#EXTM3U|^.{4}(ftyp|styp|moov)/s;
+    async function apply(r) {
+      let vals = [];
+      if (r.src.k === 'resp') {
+        const t = r.src.t, ids = pageIds();
+        if (t.from) {                                 // 編號不在網址裡，在網頁資料的某個地方
+          for (const [, v] of sources(t.from.src)) {
+            let x = get(v, t.from.p);
+            if (x == null) continue;
+            x = String(x);
+            if (t.from.sub != null) { const m = new RegExp(esc(t.from.sub).replace(/#/g, '\\d{4,}') + '(\\d{5,})').exec(x); x = m && m[1]; }
+            if (x) { ids.s = x; break; }
+          }
+        }
+        const same = matcher(t, ids), hits = log.filter(same.test);
+        // 有認不出來的編號（*）又不只一個候選 → 分不出哪個是這部影片，寧可不要
+        if (!same.miss && !(same.loose && new Set(hits.map(x => x.url.split('?')[0])).size > 1)) vals = hits.map(x => parseText(x.text));
+        if (!hits.length && t.active && t.m === 'GET' && env.sameSite(t.host)) {      // 網頁還沒去要 → 只對同一個網站、只用 GET 補問一次
+          const u = new URL('https://' + t.host);
+          if (env.insecure) u.protocol = location.protocol, u.port = location.port;
+          u.pathname = t.path.split('/').map(s => encodeURIComponent(same.put(s, x => x))).join('/');
+          for (const [k, v] of t.query) u.searchParams.set(k, same.put(v, x => x));
+          if (!same.miss) { const x = await env.get(u.href); if (x && x.text) vals = [parseText(x.text)]; }
+        }
+      } else {
+        const all = sources(r.src).map(x => x[1]);
+        vals = r.src.n < all.length ? [all[r.src.n]] : [];                            // 同樣的記號有好幾個時，要同一個位置
+      }
+      const make = x => {
+        if (typeof x !== 'string' && typeof x !== 'number') return null;
+        const n = r.how === 'part' ? norm(r.pre + encodeURI(x) + r.suf) : urlish(DEC[r.d](String(x))) ? norm(DEC[r.d](String(x))) : null;
+        return n && mark(n.pathname) !== r.not ? n.href : null;                       // 跟學的那一部一樣＝抓錯了
+      };
+      for (const v of vals) {
+        if (v == null) continue;
+        const out = [];
+        if (r.sib) {
+          const par = get(v, r.p.slice(0, r.sib.i)), tail = r.p.slice(r.sib.i + 1);
+          if (isObj(par)) for (const k in par) {
+            const u = make(get(par[k], tail));
+            if (u && !out.some(o => o.url === u)) out.push({ url: u, height: r.sib.key ? quality(k) : r.sib.qf ? quality(get(par[k], r.sib.qf)) : 0 });
+          }
+        } else { const u = make(get(v, r.p)); if (u) out.push({ url: u, height: 0 }); }
+        if (out.length) return out;
+      }
+      return [];
+    }
+
+    // MP4 檔頭：畫面高度、長度
+    function mp4Info(b) {
+      const u32 = i => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+      const at = name => { for (let i = 4; i < b.length - 100; i++) if (b[i] === name.charCodeAt(0) && b[i + 1] === name.charCodeAt(1) && b[i + 2] === name.charCodeAt(2) && b[i + 3] === name.charCodeAt(3)) return i + 4; return -1; };
+      const o = { height: 0, dur: 0 };
+      const m = at('mvhd');
+      if (m > 0) o.dur = b[m] ? u32(m + 28) / u32(m + 20) : u32(m + 16) / u32(m + 12);
+      const t = at('tkhd');
+      if (t > 0) { const h = u32(t + (b[t] ? 92 : 80)) >>> 16; if (h > 100 && h < 5000) o.height = h; }
+      return o;
+    }
+    // 網頁自己說這部影片多長（沒寫就 0）
+    function pageDur() {
+      const iso = s => { const m = /^PT?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$/.exec(s || ''); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : /^\d+$/.test(s || '') ? +s : 0; };
+      const meta = document.querySelector('meta[property="video:duration"], meta[property="og:duration"], meta[property="og:video:duration"], meta[itemprop="duration"]');
+      let d = meta ? iso(meta.content) : 0;
+      if (!d) for (const s of document.querySelectorAll('script[type="application/ld+json"]')) { const m = s.textContent.match(/"duration"\s*:\s*"([^"]+)"/); if (m && (d = iso(m[1]))) break; }
+      return d;
+    }
+    // 一個網址的長度：清單就把片段加起來，MP4 讀檔頭。讀不到回 0
+    async function durOf(url) {
+      const r = await env.get(url, { range: 400000 });
+      if (!r) return 0;
+      if (/^\s*#EXTM3U/.test(r.text)) {
+        if (!isMaster(r.text)) return listDur(r.text);
+        const l = r.text.split(/\r?\n/).map(x => x.trim()).find(x => x && x[0] !== '#');
+        const q = l && await env.get(new URL(l, url).href);
+        return q ? listDur(q.text) : 0;
+      }
+      return mp4Info(r.bytes).dur;
+    }
+
+    // 套用規則。核對：① 真的抓得到 ② 真的是影片 ③ 不是學的那一部 ④ 網頁有寫長度的話要對得上
+    async function run(rules) {
+      const t0 = performance.now(), want = pageDur();
+      for (let i = 0; i < rules.length; i++) {
+        const list = await apply(rules[i]);
+        const good = [];
+        for (const x of list.slice(0, 12)) {
+          const r = await env.get(x.url, { range: x.height ? 2048 : 400000 });
+          if (!r || !MEDIA.test(r.text.slice(0, 64))) continue;
+          if (!x.height && !/^\s*#EXTM3U/.test(r.text)) x.height = mp4Info(r.bytes).height;
+          x.hls = /^\s*#EXTM3U/.test(r.text);
+          if (isMaster(r.text)) x.master = r.text;
+          good.push(x);
+        }
+        if (!good.length) continue;
+        // 同一部影片的各畫質，長度一定一樣。沒有畫質標籤、或同一個高度出現兩次的時候要查：可能是「好幾部影片」的清單
+        const sib = rules[i].sib;
+        if (good.length > 1 && sib && (!sib.key && !sib.qf || new Set(good.map(x => x.height)).size < good.length)) {
+          const ds = await Promise.all(good.map(x => durOf(x.url)));
+          if (ds.some(d => !d || Math.abs(d - ds[0]) > 1.5)) continue;
+        }
+        if (want > env.min) {
+          const d = await durOf(good[0].url);
+          if (d && Math.abs(d - want) > Math.max(3, want * .03)) return { list: [], bad: 'length', rule: i, ms: performance.now() - t0 };
+        }
+        return { list: good, rule: i, ms: performance.now() - t0 };
+      }
+      return { list: [], ms: performance.now() - t0 };
+    }
+
+    return { watch, truth, learn, run, mainVideo, durOf, isMaster, log, seen, cost: () => cost };
+  }
+
+  /* ---------- 自己學會（v3.31.0，docs/infra/09-自己學會.md）----------
+   * 只有「現在的方法找不到影片」時才會動：
+   *   ① 上次在這個網站學過 → 不用播就先試，核對過才列出來
+   *   ② 沒學過 → 請你按播放，看播放器正在用哪個網址，記下網頁把它藏在哪，下一部就不用先播
+   *   ③ 播放後再跟播放器核對一次；抓到別部影片 → 換成對的、丟掉那條規則；錯兩次就不再用學的，改成每次都先播
+   * 現在的方法找得到的時候：不包 fetch、不讀網頁、不連線、不存東西。
+   * 規則只有「去哪裡拿」，沒有網址、標題、權杖，只存在腳本管理器裡（不放網站的 localStorage）。
+   */
+  const selfLearn = (() => {
+    // 影片頁的網址長相（2026-12-25 在真實網站核對過，SpankBang 除外）。列表頁（例如 XVideos 的 /videos-…）不能算
+    const page = { Pornhub: /^\/view_video\.php/, XVideos: /^\/video[.\d]/, XNXX: /^\/video-\w+\//, xHamster: /^\/videos\/[^/]+-\w+\/?$/, YouPorn: /^\/watch\/\d+/,
+      RedTube: /^\/\d{4,}\/?$/, Tube8: /^\/porn-video\/\d+/, YouJizz: /^\/videos\/[^/]+\.html/, SpankBang: /^\/\w+\/video\// }[site.name];
+    const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
+    if (!page || !IS_TOP || !HAS_GM) return null;            // 只擋廣告的網站沒有這個功能
+    const VER = 1;                                           // 規則的寫法改了就 +1，舊的不用
+    const load = () => { try { const v = gmGetValue('sl_' + site.name); if (!v || v.v !== VER) return { v: VER };
+      if (v.at && Date.now() - v.at > 30 * 864e5) { delete v.bad; delete v.at; } return v; } catch (e) { return { v: VER }; } };
+    const save = v => { try { gmSetValue('sl_' + site.name, v); } catch (e) {} };
+    const okHost = h => h.includes('.') && !/^[\d.]+$/.test(h) && !h.includes(':') && !/(^|\.)(localhost|local|lan|internal|home|arpa)$/i.test(h);
+    // 只用 https、不連內部網路、最多讀 3 MB
+    const get = (url, opt = {}) => new Promise(resolve => {
+      let u, req, done = false;
+      try { u = new URL(url); } catch (e) { return resolve(null); }
+      if (u.protocol !== 'https:' || !okHost(u.hostname)) return resolve(null);
+      const end = v => { if (!done) { done = true; resolve(v); } };
+      req = gmXhr({
+        method: 'GET', url: u.href, responseType: 'arraybuffer', timeout: 15000,
+        headers: { ...FROM_PAGE(), ...(opt.range ? { Range: `bytes=0-${opt.range - 1}` } : {}) },
+        onprogress: e => { if (e.loaded > 3e6) { end(null); try { req.abort(); } catch (x) {} } },
+        onload: r => {
+          if (!(r.status >= 200 && r.status < 300) || !r.response) return end(null);
+          const bytes = new Uint8Array(r.response);
+          end({ bytes, text: [0x7b, 0x5b, 0x22, 0x23, 0x3c, 0x20, 0x0a, 0x0d, 0xef].includes(bytes[0]) ? new TextDecoder().decode(bytes) : String.fromCharCode(...bytes.slice(0, 64)) });
+        },
+        onerror: () => end(null), ontimeout: () => end(null), onabort: () => end(null),
+      });
+    });
+    let L = null, onSeen = null, fixed = null;
+    const start = () => {
+      if (L) return;
+      const st = load();
+      if (!st.salt) { st.salt = crypto.getRandomValues(new Uint32Array(1))[0] || 1; save(st); }
+      L = makeLearner({ min: 120, insecure: false, salt: st.salt, get, sameSite: h => h === HOST || baseOf(h) === HOME });
+      L.watch(PW);
+    };
+    const pathOf = u => { try { return new URL(u, location.href).pathname; } catch (e) { return ''; } };
+    // 變成下載面板看得懂的清單；總表就展開成各個畫質
+    const toList = found => {
+      const out = [];
+      for (const x of found) {
+        const v = x.master ? parseMaster(x.master, x.url).filter(y => y.height) : [];
+        if (v.length) v.forEach(y => out.push({ label: y.height + 'p', height: y.height, kind: 'hls', url: y.url, bw: y.bw, audio: y.audio }));
+        else out.push({ label: x.height ? x.height + 'p' : '這部影片', height: x.height || 0, kind: x.hls ? 'hls' : 'mp4', url: x.url });
+      }
+      const seen = new Set();
+      return out.sort((a, b) => b.height - a.height || (a.kind === 'mp4' ? -1 : 1)).filter(x => !seen.has(x.height) && seen.add(x.height));
+    };
+    // 每一個都要是正在播的這一部，有一個不是就算抓錯；讀不到長度就說不知道
+    async function check(found, T) {
+      let blind = false;
+      for (const x of found) {
+        const ps = [pathOf(x.url), ...(x.master ? parseMaster(x.master, x.url).map(y => pathOf(y.url)) : [])];
+        if (ps.includes(pathOf(T.url)) || (T.media && ps.includes(pathOf(T.media)))) continue;
+        const d = await L.durOf(x.url);
+        if (!d) blind = true; else if (Math.abs(d - T.dur) > 1.5) return 'wrong';
+      }
+      return blind ? '?' : 'ok';
+    }
+    // 等你按播放 → 學 → 把這一部的畫質列出來
+    async function follow(given) {
+      const here = location.pathname + location.search;
+      for (let i = 0; i < 1800; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        if (location.pathname + location.search !== here) return;
+        const v = L.mainVideo();
+        if (!v || v.currentTime < .5) continue;
+        if (v.mediaKeys) return;                             // 有 DRM：不碰
+        const T = await L.truth();
+        if (!T) continue;
+        const st = load(), was = given.length ? await check(given, T) : '';
+        if (was === 'ok') { delete st.bad; delete st.at; save(st); return; }
+        if (was === 'wrong') { st.bad = (st.bad || 0) + 1; st.at = Date.now(); delete st.rules; }   // 記時間：30 天後可以重新學
+        const k = await L.learn();
+        if (k.rules && k.rules.length && !(st.bad >= 2)) st.rules = k.rules;
+        save(st);
+        if (was === '?') return;                             // 沒辦法核對：原本的清單留著
+        // 這一部：用剛學到的規則拿全部畫質；拿到的要包含正在播的那個，不然就只給正在播的
+        let now = k.rules && k.rules.length ? (await L.run(k.rules.map(r => ({ ...r, not: -1 })))).list : [];
+        if (!now.length || await check(now, T) !== 'ok') {
+          const m = await get(T.url, { range: 400000 });
+          now = [{ url: T.url, height: T.h, hls: !!m && /^\s*#EXTM3U/.test(m.text), master: m && L.isMaster(m.text) ? m.text : '' }];
+        }
+        now.forEach(x => { if (!x.height && now.length === 1) x.height = T.h; });
+        fixed = toList(now);
+        if (onSeen) onSeen(was === 'wrong');
+        return;
+      }
+    }
+    return {
+      page: () => page.test(location.pathname),
+      // 上次在這個網站找不到 → 這次從一開始就看網頁收到什麼資料
+      early() { if (load().on) start(); },
+      // show：現在沒東西可以給、連播放器都還沒出現（例如影片下架的網頁）→ 先不放按鈕，播了找到再叫它
+      async help(src, show) {
+        const st = load();
+        if (src.list.some(x => x.url && x.kind !== 'page')) { if (st.on) { delete st.on; save(st); } return src; }
+        if (!st.on) { st.on = 1; save(st); }
+        start();
+        const rules = st.rules && !(st.bad >= 2) && !L.mainVideo() ? st.rules : null;
+        // 最多等 12 秒，不讓「⬇ 下載」一直不出來
+        const given = rules ? await Promise.race([L.run(rules).then(x => x.list, () => []), new Promise(f => setTimeout(() => f([]), 12000))]) : [];
+        follow(given).catch(e => console.warn('[Video Helper]', 'selfLearn', e));
+        const list = toList(given);
+        if (!list.length && !src.list.length && !document.querySelector('video')) {
+          onSeen = () => { onSeen = null; if (fixed && fixed.length) show({ title: src.title, learned: true, list: fixed }); };
+          return src;
+        }
+        return {
+          title: src.title, learned: true,
+          list: list.length ? list : [{ label: '交給電腦版找畫質', height: 0, kind: 'page', url: '', wait: true }],
+          refresh: async () => fixed || (!list.length && src.refresh ? src.refresh() : null),
+          onSeen: f => { onSeen = f; if (src.onSeen) src.onSeen(f); },
+        };
+      },
+    };
+  })();
 
   /* ---------- 下載模組用到的工具 ---------- */
 
@@ -2851,7 +3572,14 @@
       showList();
     });
     // 還沒讀到畫質、面板開著：播放器一載入清單就自動更新
-    if (src.onSeen) src.onSeen(() => { if (src.refresh && !busy && panel.style.display === 'block') showList(); });
+    if (src.onSeen) src.onSeen(wrong => {
+      if (wrong && busy) {                           // 已經在下載了才發現清單是別部影片的：不能不說
+        const w = document.createElement('div');
+        w.style.cssText = 'margin-bottom:6px;font-size:12px;color:#ff9b9b;';
+        w.textContent = '⚠ 正在下載的可能是別部影片，請取消後重新打開這個面板再選一次';
+        panel.prepend(w);
+      } else if (src.refresh && !busy && panel.style.display === 'block') showList();
+    });
 
     async function showList() {
       const my = ++turn;
@@ -2954,6 +3682,12 @@
       note.style.cssText = 'margin-top:8px;font-size:12px;opacity:.7;';
       note.textContent = mbps ? `以 ${mbps.toFixed(1)} Mbps（${speed.source}）估算` : '尚未量到網速，先播一下影片會比較準';
       panel.appendChild(note);
+      if (src.learned && list.some(s => s.kind !== 'page')) {
+        const how = document.createElement('div');
+        how.style.cssText = 'margin-top:4px;font-size:12px;color:#ffd479;';
+        how.textContent = '🧠 這是腳本自己學會找到的；按播放後會再核對一次';
+        panel.appendChild(how);
+      }
       if (!IS_MOBILE && list.some(s => s.wait)) {
         const tip = document.createElement('div');
         tip.style.cssText = 'margin-top:4px;font-size:12px;color:#ffd479;';
@@ -2966,7 +3700,7 @@
 
     async function startDownload(s, bytes) {
       busy = true;
-      const baseName = safeName(src.title) + '_' + s.height + 'p';
+      const baseName = safeName(src.title) + (s.height ? '_' + s.height + 'p' : '');
       panel.innerHTML = `下載中（請勿關閉分頁）：<br><small>${baseName}</small><br><span class="vh-prog">準備中…</span>`;
       const prog = panel.querySelector('.vh-prog');
       const t0 = Date.now();
@@ -3463,6 +4197,7 @@
   }
 
   if (IS_TOP && site.watch && active.includes('download')) { try { site.watch(); } catch (e) { console.warn('[Video Helper]', 'watch', e); } }
+  if (selfLearn && active.includes('download') && active.includes('selfLearn')) { try { selfLearn.early(); } catch (e) { console.warn('[Video Helper]', 'selfLearn', e); } }
 
   // 網頁載入完成後啟動其他功能（只在主頁面）
   function startLate() {
