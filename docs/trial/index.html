@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Video Helper 試用說明</title>
+<style>
+  :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --card:#fff; --line:#e4e3dc; --accent:#c62828; --blue:#1565c0; --tip:#eef5ee; --warn:#fff6e5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151514; --fg:#ecebe6; --muted:#a3a29b; --card:#1f1f1d; --line:#33332f; --accent:#ef5350; --blue:#64b5f6; --tip:#1d2a1f; --warn:#2e2715; }
+  }
+  * { box-sizing:border-box; }
+  figure { margin:14px 0 18px; } figure img { width:100%; border-radius:12px; border:1px solid var(--line); display:block; } figcaption { font-size:.92em; color:var(--muted); margin-top:6px; line-height:1.6; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.75 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 80px; }
+  h1 { font-size:30px; margin:0 0 4px; }
+  h2 { font-size:21px; margin:44px 0 10px; padding-top:12px; border-top:1px solid var(--line); }
+  h3 { font-size:17px; margin:24px 0 6px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  nav { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; }
+  nav a { display:inline-block; margin:2px 12px 2px 0; }
+  a { color:var(--blue); }
+  .parts { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0; }
+  @media (max-width:560px) { .parts { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card .t { display:block; font-size:17px; font-weight:700; margin-bottom:4px; }
+  ol, ul { padding-left:22px; } li { margin:4px 0; }
+  .tip, .warn { border-radius:8px; padding:10px 14px; margin:12px 0; }
+  .tip { background:var(--tip); } .warn { background:var(--warn); }
+  .k { display:inline-block; padding:0 7px; border-radius:5px; font-size:14px; color:#fff; background:var(--accent); white-space:nowrap; }
+  .k.b { background:#1565c0; } .k.g { background:#555; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td, th { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 14px; margin:8px 0; }
+  summary { cursor:pointer; font-weight:600; }
+  footer { margin-top:48px; color:var(--muted); font-size:14px; }
+  code { overflow-wrap:anywhere; }
+  .copybox { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:12px 0; }
+  .copybox pre { margin:0 0 10px; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }
+  .copybox button { font:inherit; font-size:15px; padding:6px 16px; border:0; border-radius:8px; background:#1565c0; color:#fff; cursor:pointer; }
+</style>
+</head>
+<body>
+<main>
+<h1>Video Helper 試用說明</h1>
+<p class="sub">給幫忙試用的朋友。安裝加試用大約 15 分鐘。最後更新：2026-12-25</p>
+
+<p>Video Helper 幫你在影片網站擋廣告、下載影片。免費，不用註冊，沒有使用統計。支援的是成人網站，<b>未滿 18 歲請不要試用</b>。</p>
+<p>想請你幫忙的是：照平常的方式用，<b>卡住或覺得怪的地方告訴我</b>。看不懂說明也算，那是我要改的。</p>
+
+<nav>
+  <a href="#pc">1. 裝在電腦</a><a href="#phone">2. 裝在 Android 手機</a><a href="#try">3. 試這幾件事</a>
+  <a href="#report">4. 怎麼回報</a><a href="#known">5. 已經知道的問題</a><a href="#remove">6. 不想用了</a>
+</nav>
+<p>電腦和手機選一個就好，兩個都裝更好。iPhone 這次先不用測。</p>
+
+<h2 id="pc">1. 裝在電腦（Windows＋Chrome）</h2>
+<ol>
+  <li>到<a href="https://github.com/dadanny1122/video-helper/releases/latest">電腦版下載頁</a>，下載 <b>VideoHelper.exe</b>，打開它</li>
+  <li>出現「Windows 已保護您的電腦」時，按「其他資訊」→「仍要執行」。會跳這個，是因為程式還沒有買數位簽章</li>
+  <li>第一次打開會到「<b>安裝擋廣告</b>」這一頁，從上到下按 3 個「打開」，照旁邊的字做。第 2 個的「<b>允許使用者指令碼</b>」一定要打開，不然不會動</li>
+  <li>打開一個<a href="../manual/#what">支援的網站</a>，左下角有 🛡 盾牌就是裝好了</li>
+</ol>
+
+<h2 id="phone">2. 裝在 Android 手機</h2>
+<p>要 Android 10 以上。</p>
+<ol>
+  <li>用手機打開<a href="https://github.com/dadanny1122/video-helper/releases?q=android-v&amp;expanded=true">Android 版下載頁</a>，在最上面那一版點 <b>VideoHelper-Android-….apk</b></li>
+  <li>打開下載好的檔案。手機說不允許安裝時，照畫面去設定允許，再回來按「安裝」</li>
+  <li>裝完把剛才的權限關掉：設定 → 應用程式 → 特殊應用程式存取權 → 安裝不明應用程式</li>
+  <li>打開 App，按右上角 <b>⋮</b> →「<b>Video Helper 內建版（測試中）：關</b>」，讓它變成「開」，再按 ⋮ →「重新整理」</li>
+  <li>在上面的網址列打開影片網站，左下角有 🛡 盾牌就是裝好了</li>
+</ol>
+<div class="warn"><b>只從上面兩個下載頁下載。</b>別人傳來的 EXE、APK 不要裝，別人給的備份檔也不要匯入。</div>
+
+<h2 id="try">3. 試這幾件事</h2>
+<ol>
+  <li><b>看一部影片</b>：有沒有廣告跑出來？影片能不能正常播？</li>
+  <li><b>下載一部</b>：按右下角 <span class="k">⬇ 下載</span>，選畫質。下載完打開看，畫面和聲音正不正常？</li>
+  <li><b>電腦：送到電腦版下載</b>：在電腦版按「設定」→「🔗 配對瀏覽器」，會出現 6 位數。回網頁按 ⬇ 下載 →「<b>🖥 送到電腦版</b>」，輸入那 6 位數。只有第一次要配對</li>
+  <li><b>手機：下載時關螢幕</b>（Android 14 以上）：等一下再打開，看有沒有繼續下載</li>
+  <li><b>照平常用幾天</b>：有沒有哪個網站怪怪的？有沒有哪一步讓你想放棄？</li>
+</ol>
+
+<h2 id="report">4. 怎麼回報</h2>
+<p>複製下面這段，填好<b>私訊給找你試用的人</b>。不知道的就空著，一次寫一個問題最好。</p>
+<div class="copybox">
+<pre id="tpl">【Video Helper 試用回報】
+用什麼：電腦／Android 手機（型號：　　）
+版本：
+哪個網站：
+我做了什麼：
+發生什麼事：
+每次都會嗎：每次／偶爾／只有一次</pre>
+<button type="button" id="copy">複製</button>
+</div>
+<p><b>版本在哪裡看</b></p>
+<ul>
+  <li>電腦版：「設定」最下面的「版本」</li>
+  <li>Android：⋮ →「關於、更新與隱私…」，最上面那一行</li>
+</ul>
+<p><b>有的話一起附上，會快很多</b></p>
+<table>
+  <tr><th>狀況</th><th>附什麼</th></tr>
+  <tr><td>網頁上的問題（廣告、抓不到影片）</td><td>點 🛡 盾牌 →「<b>🔧 診斷</b>」，會自動複製，貼上就好</td></tr>
+  <tr><td>電腦版下載失敗</td><td>「設定」→「<b>📄 錯誤日誌</b>」打開的那個檔案</td></tr>
+  <tr><td>Android 的 App 自己關掉</td><td>⋮ →「進階…」→「<b>當機紀錄</b>」→「複製」</td></tr>
+</table>
+<div class="warn"><b>傳之前看一下隱私。</b>「🔧 診斷」裡面有你當時在看的網頁和影片位址，只私訊給找你試用的人，不要貼到群組或公開的地方。不想讓人知道看哪一部，就換一部再按。截圖也先把影片畫面和標題裁掉。</div>
+<p><b>不想讓人知道是你寫的</b>：點 🛡 盾牌 →「💬 意見回饋」，寫 16 個字以上送出。只會送類型、內容和版本，但我沒辦法回你。</p>
+<p>覺得哪裡好用也可以說，我才知道哪些不要改掉。</p>
+
+<h2 id="known">5. 已經知道的問題（不用回報）</h2>
+<ul>
+  <li>電腦版下載到一半關掉程式，沒下載完的不會留著。下一版 v1.55.0 會改好</li>
+  <li>Android 10～13 下載時要把 App 留在畫面上，切走或關螢幕可能會中斷</li>
+  <li>說明書裡寫「v0.1.4 起」「v1.55.0 起」的功能還沒發布，現在找不到是正常的</li>
+  <li>MissAV、Jable、Hanime1 這類網站只擋廣告，本來就沒有下載</li>
+</ul>
+<p>其他用法看<a href="../manual/">電腦版說明書</a>和 <a href="../android/">Android 說明書</a>。</p>
+
+<h2 id="remove">6. 不想用了</h2>
+<ul>
+  <li><b>電腦</b>：右下角小圖示按右鍵 →「結束」，刪掉 VideoHelper.exe，再到 Chrome 的擴充功能移除 Violentmonkey（裡面有別的腳本的話，只刪 Video Helper 那一個）</li>
+  <li><b>Android</b>：跟一般 App 一樣移除</li>
+</ul>
+<p>下載好的影片都會留著，不要的話自己刪。隨時可以停，不用說原因。</p>
+
+<footer>謝謝你幫忙試用。想知道程式會連到哪裡、存了什麼：<a href="https://github.com/dadanny1122/video-helper/blob/main/SECURITY.md">電腦版</a>、<a href="../android/privacy.html">Android</a>。</footer>
+</main>
+<script>
+document.getElementById('copy').addEventListener('click', async e => {
+  const b = e.currentTarget, pre = document.getElementById('tpl');
+  try { await navigator.clipboard.writeText(pre.textContent); b.textContent = '已複製'; }
+  catch (err) { getSelection().selectAllChildren(pre); b.textContent = '已選取，請自己按複製'; }
+  setTimeout(() => { b.textContent = '複製'; }, 2500);
+});
+</script>
+</body>
+</html>
