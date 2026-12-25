@@ -51,7 +51,7 @@ class AppUpdate(private val a: Activity, private val prefs: SharedPreferences, p
 
     private fun on() = !prefs.getBoolean(PREF_OFF, false)
 
-    /** 開 App 時：一天最多一次；沒有新版、連不上都不打擾 */
+    /** 開 App 時：一天最多一次（有新版但還沒按按鈕的話，下次打開再問）；沒有新版、連不上都不打擾 */
     fun auto() { if (on() && UpdateRules.due(prefs.getLong(PREF_AT, 0), System.currentTimeMillis())) check(true) }
 
     private fun check(silent: Boolean) {
@@ -74,14 +74,14 @@ class AppUpdate(private val a: Activity, private val prefs: SharedPreferences, p
             UpdateRules.Latest -> { seen(); if (!silent) toast("✅ 目前是最新版 ${BuildConfig.VERSION_NAME}") }
             is UpdateRules.Newer -> {
                 if (silent && DownloadConfirm.busy) return                          // 正在問要不要下載影片 → 下次開 App 再提示
-                seen()
-                if (silent && prefs.getString(PREF_SKIP, "") == r.version) return
+                if (silent && prefs.getString(PREF_SKIP, "") == r.version) { seen(); return }
+                // 按了按鈕才算看過：提示剛跳出來就滑掉 App 的話，下次打開再提示（2026-12-25 v0.1.2 實機：只出現 2 秒，使用者沒看到）
                 AlertDialog.Builder(a).setTitle("有新版 v${r.version}")
                     .setMessage("目前是 v${BuildConfig.VERSION_NAME}。新版包含瀏覽器的安全修正，建議更新。\n\n" +
                         "會用手機的瀏覽器打開 GitHub 發布頁，下載 APK 後直接安裝，設定和下載清單都會保留。\n只從這個發布頁下載，別人傳給你的檔案不要裝。")
-                    .setPositiveButton("打開下載頁") { _, _ -> browse(UpdateRules.page(r.version)) }
-                    .setNeutralButton("略過這一版") { _, _ -> prefs.edit().putString(PREF_SKIP, r.version).apply() }
-                    .setNegativeButton("稍後", null).show()
+                    .setPositiveButton("打開下載頁") { _, _ -> seen(); browse(UpdateRules.page(r.version)) }
+                    .setNeutralButton("略過這一版") { _, _ -> prefs.edit().putString(PREF_SKIP, r.version).apply(); seen() }
+                    .setNegativeButton("稍後") { _, _ -> seen() }.show()
             }
         }
     }

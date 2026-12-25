@@ -13,7 +13,7 @@ A1～A4 擋廣告（真實資源類型）：測試頁用 8 種方式載入已知
    腳本只擋得到網頁程式發出的請求（寫在 HTML 最前面的會被瀏覽器先載，腳本只能讓它不執行），所以 A2 不要求 8 種全擋。
 R1 舊版 APK 留下的測試擴充會自動移除（P5-1）。
 G1～G8 只用加密連線、打不開的說明頁、網頁程序被收走後重開、全螢幕、清除瀏覽資料（P6-2；真的砍掉網頁程序）。
-U1～U3 新版提示（P5-3）；W1 只連隱私說明列出的主機（P5-3）；K1 當機紀錄（P5-6，真的閃退一次）。
+U1～U5 新版提示（P5-3；U4、U5：沒按按鈕就關掉，下次再提示）；W1 只連隱私說明列出的主機（P5-3）；K1 當機紀錄（P5-6，真的閃退一次）。
 P1～P7 家裡的電腦（P7-1b）：連真的 vh_link.py（這台主機的 127.0.0.1＝模擬器的 10.0.2.2），真的點畫面配對、送影片、看進度、取消配對。
 P13 接著看（P7-3b）：離開 App 前的位置有存到電腦，再打開從那裡開始，也能從頭播。
 P8～P12 看電腦裡的影片（P7-2c）：沒打勾看不到、清單、真的用 MediaPlayer 播、離開 App 就關掉、要過螢幕鎖（模擬器真的設 PIN）。
@@ -724,6 +724,21 @@ def update_case():
     def screen():
         adb('shell', 'uiautomator', 'dump', '/sdcard/vh-ui.xml', check=False)
         return adb('shell', 'cat', '/sdcard/vh-ui.xml', check=False)
+    new, keep = {'vh.test.builtin': 'off', 'vh.test.update': '9.9.9'}, {'vh.test.updateKeep': '1'}      # keep＝不清掉「上次檢查的時間」
+    popup = lambda: wait(lambda: '有新版 v9.9.9' in screen(), 60)  # noqa: E731
+    launch(new)
+    first = popup()
+    time.sleep(2)
+    launch({**new, **keep})                      # 沒按任何按鈕就被關掉（2026-12-25 實機遇到）
+    ok(L + 'U4 提示還沒按就關掉 App：下次打開再提示', bool(first) and bool(popup()) and got() == ['Newer'], str(got()))
+    later = tap_text('稍後', 30)
+    time.sleep(2)
+    launch({**new, **keep})
+    ready = wait(lambda: 'text="⋮"' in screen(), 60)      # App 開好了（內建版關著時不會記 ready-gate，不能等那個）
+    time.sleep(5)
+    asked, shown = got(), '有新版' in screen()
+    ok(L + 'U5 按了「稍後」：一天內不再檢查', bool(later) and bool(ready) and asked == [] and not shown,
+       json.dumps({'按到稍後': bool(later), 'App 開好了': bool(ready), '又檢查了': asked, '又提示了': shown}, ensure_ascii=False))
     launch({'vh.test.builtin': 'off', 'vh.test.update': '9.9.9'})
     x = wait(lambda: (lambda u: u if '有新版 v9.9.9' in u else None)(screen()), 60) or ''
     ok(L + 'U1 有新版：開 App 就提示，按「略過這一版」', bool(x) and got() == ['Newer'] and tap_text('略過這一版', 30), str(got()))
