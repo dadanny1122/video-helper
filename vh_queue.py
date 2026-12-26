@@ -20,9 +20,10 @@ DENIED = (401, 403, 404, 410)   # 下載到一半出現這些：幾乎都是影�
 
 
 def write_json(path, obj):
-    """先寫 .tmp、確定進硬碟，再換掉：寫到一半停電，原本的檔案還在"""
+    """先寫 .tmp、確定進硬碟，再換掉：寫到一半停電，原本的檔案還在。
+    errors="replace"：片名裡壞掉的字元（半個表情符號）變成 ?，不會害整份檔案都存不了"""
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", errors="replace") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
         f.flush()
         os.fsync(f.fileno())

@@ -520,7 +520,7 @@ CLOSE_CHOICES = ["下載中才詢問", "一律縮到系統匣", "直接結束"]
 def write_json(path, data):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", errors="replace") as f:      # 片名裡壞掉的字元變成 ?，不會整份存不了
         json.dump(data, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
 
@@ -1105,7 +1105,7 @@ class Bridge:
                 pass
 
             def send(self, code, obj):
-                body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                body = json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -1821,7 +1821,7 @@ def decision_log(**ev):
     try:
         p = os.path.join(data_dir(), "decisions.jsonl")
         ev = {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), **ev}
-        with open(p, "a", encoding="utf-8") as f:
+        with open(p, "a", encoding="utf-8", errors="replace") as f:
             f.write(json.dumps(ev, ensure_ascii=False) + "\n")
         if os.path.getsize(p) > 400_000:               # 太大就留後半
             lines = open(p, encoding="utf-8").read().splitlines()[-1500:]
@@ -5472,7 +5472,7 @@ class App:
     def _save_notices(self):
         try:
             tmp = self._notices_path() + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8", errors="replace") as f:
                 json.dump(self.notices, f, ensure_ascii=False)
             os.replace(tmp, self._notices_path())
         except Exception:

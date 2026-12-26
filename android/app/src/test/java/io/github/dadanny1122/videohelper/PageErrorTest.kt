@@ -42,4 +42,13 @@ class PageErrorTest {
         c.hit(201_000); c.reset()
         assertFalse(c.hit(202_000))
     }
+
+    @Test
+    fun saysOfflineOnlyWhenThePhoneHasNoNetwork() {
+        for (w in listOf(PageError.Why.NETWORK, PageError.Why.HOST, PageError.Why.TIMEOUT)) {
+            assertEquals(PageError.Why.OFFLINE, PageError.refine(w, false))
+            assertEquals(w, PageError.refine(w, true))
+        }
+        for (w in listOf(PageError.Why.CERT, PageError.Why.HTTPS_ONLY, PageError.Why.HARMFUL)) assertEquals(w, PageError.refine(w, false))
+    }
 }

@@ -1,5 +1,6 @@
 """v1.48.0 五個新功能的測試（vh_extras.py，不用視窗）：python3 -I .github/extras_test.py"""
 # ruff: noqa: E501
+import json
 import os
 import sys
 import tempfile
@@ -7,6 +8,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import vh_extras as VX  # noqa: E402
+import vh_queue as VQ  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")         # python -I 不看 PYTHONIOENCODING；Windows 預設 cp1252 印不出中文
 
@@ -59,6 +61,17 @@ L.add("https://www.pornhub.com/view_video.php", "B")
 ok(len(L.items) == 2 and L.items[0]["title"] == "B", "新的在前")
 L2 = VX.LaterList(os.path.join(d, "later.json"), key)
 ok(len(L2.items) == 2, "存檔讀得回來")
+for name, save in (("稍後清單", lambda p: VX.LaterList(p, key).add("https://www.xvideos.com/video2/b", "好\ud83d片")),
+                   ("佇列和紀錄", lambda p: VQ.write_json(p, [{"title": "好\ud83d片"}]))):
+    p = os.path.join(d, "odd.json")
+    try:
+        save(p)
+        with open(p, encoding="utf-8") as f:
+            ok(json.load(f)[0]["title"] == "好?片", f"{name}：片名有壞掉的字元也存得了")
+    except (UnicodeError, OSError) as e:
+        ok(False, f"{name}：片名有壞掉的字元就存不了（{type(e).__name__}）")
+    if os.path.exists(p):
+        os.remove(p)
 ok(L.remove_key("https://www.xvideos.com/video1/a/") == 1 and len(L.items) == 1, "加入佇列後拿掉")
 for i in range(VX.LATER_MAX + 5):
     L.add(f"https://x.com/{i}")

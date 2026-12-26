@@ -892,7 +892,7 @@ class _Handler(BaseHTTPRequestHandler):
             log.exception("手機連動：內部錯誤")
             status, out = 500, {"error": "INTERNAL"}
             self.close_connection = True
-        raw = out if isinstance(out, bytes) else json.dumps(out, ensure_ascii=False).encode("utf-8")
+        raw = out if isinstance(out, bytes) else json.dumps(out, ensure_ascii=False).encode("utf-8", "replace")     # 片名可能有壞掉的字元
         self.send_response(status)
         self.send_header("Content-Type", "application/octet-stream" if isinstance(out, bytes) else "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
