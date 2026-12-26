@@ -1,6 +1,8 @@
 # 12 Gradle 相依核對（P6-2b）
 
-- 狀態：2026-12-25 工具和流程寫好。**清單本身（`android/gradle/verification-metadata.xml`）要在 GitHub 上產生一次，放進來之前不要合併**：沒有這個檔，Gradle 就不核對。
+- 狀態：2026-12-26 清單放進來了（`android/gradle/verification-metadata.xml`，388 個套件、686 個檔案，在 GitHub 上產生）。沒有這個檔，Gradle 就不核對。
+- 放進來之前核對過：設定沒有放鬆；沒有不固定的版本；okhttp、okio 跟 `deps.lock.json` 一樣；會包進 App 的 55 個檔案，SHA-256 跟 PR #111 那次打包的紀錄全部一樣。PR 上的 `gradle-verify` 還會不用快取、重新下載再比一次。
+- 這時發現並修好：Gradle 對 GeckoView 記的是 `.aar` 和 `.module`，沒有 `.pom`。原本的 `check` 硬要找 `.pom`，會一直失敗；每週更新也因此不會提醒「GeckoView 用的套件換了版本」。假的測試清單以前多寫了 `.pom`，所以沒測出來，已改成跟真的一樣。
 
 ## 1. 擋什麼
 
