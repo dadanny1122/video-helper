@@ -1,0 +1,193 @@
+name: CodeQL
+
+# P6-4（docs/infra/11-CodeQL掃描.md）：GitHub 官方的程式碼掃描，找常見的安全漏洞寫法。
+# 結果在 repo 的 Security → Code scanning。這不是必過檢查，不會擋住合併，也不會發布任何東西。
+#
+# 掃描的工作只有讀取權限；「上傳結果」拆成另一個工作，只用 GitHub 自己的 gh，不跑 Gradle、不跑別人的 action
+# （跟打包流程同一個原則，.github/workflow_rules.py 的 R1、R3）
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**/*.md', '**/*.png', '**/*.jpg']
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', '**/*.png', '**/*.jpg']
+  schedule:
+    - cron: '17 20 * * 0'      # 台灣星期一 04:17：程式沒改，掃描規則也會更新
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # PR 也掃整個專案：結果是我們自己上傳的，不用「只看有改到的行」和「只重掃改過的檔」這兩種省時間的模式
+  CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'
+  CODEQL_OVERLAY_DATABASE_MODE: none
+
+jobs:
+  # Kotlin 要真的編譯才掃得到，比較久 → PR 沒改到 android/ 就跳過
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.f.outputs.android }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -e
+          a=true
+          if [ "$EVENT" = "pull_request" ]; then
+            changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+            if ! grep -qE '^(android/|\.github/workflows/codeql\.yml$)' <<< "$changed"; then a=false; fi
+          fi
+          echo "android=$a" >> "$GITHUB_OUTPUT"
+          echo "::notice title=CodeQL::這次掃不掃 Kotlin：$a"
+
+  # 這三種不用編譯
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python, actions]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          tools: linked              # 用這個版本的 action 指定的 CodeQL（2.27.7），不會自己換版本
+          trap-caching: false
+          # 測試程式不掃：裡面本來就有假網址、舊加密設定、攻擊模擬，只會一直誤報
+          config: |
+            paths-ignore:
+              - '.github/*_test.js'
+              - '.github/*_test.py'
+              - .github/ci_smoke.py
+              - .github/android_ext_desktop.py
+              - .github/fixtures
+              - nexus/tests
+              - android/app/src/geckoDebug
+              - android/app/src/test
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          upload: never              # 這裡沒有上傳權限，交給下面的 upload
+          upload-database: false
+          post-processed-sarif-path: sarif
+      - name: Name the result
+        env:
+          L: ${{ matrix.language }}
+        run: mv sarif/upload.sarif "sarif/$L.sarif"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: codeql-${{ matrix.language }}
+          path: sarif/
+          if-no-files-found: error
+          retention-days: 1          # 只是交給下一個工作
+
+  # 只編譯會放進 App 的 Kotlin，不打包、不簽章。
+  # CodeQL 2.27.7 支援到 Kotlin 2.4.2x；android/build.gradle.kts 升到更新的 Kotlin 之前，要先確認 CodeQL 支援
+  kotlin:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb  # v6.5.0
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          tools: linked
+          trap-caching: false
+          dependency-caching: false
+      # Kotlin 在同一個程式裡編譯：CodeQL 要看得到編譯器才抓得到程式碼
+      - name: Compile Kotlin
+        working-directory: android
+        run: gradle --no-daemon :app:compileGeckoReleaseKotlin -PvhOfficial=true -Pkotlin.compiler.execution.strategy=in-process
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          category: /language:java-kotlin
+          upload: never
+          upload-database: false
+          post-processed-sarif-path: sarif
+      - name: Name the result
+        run: mv sarif/upload.sarif sarif/java-kotlin.sarif
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: codeql-java-kotlin
+          path: sarif/
+          if-no-files-found: error
+          retention-days: 1
+
+  # 唯一有寫入權限的工作（只能寫掃描結果，碰不到程式碼和發布）。
+  # 別人 fork 來的 PR、Dependabot 的 PR 拿不到寫入權限 → 照樣掃，只是不上傳
+  upload:
+    needs: [scan, kotlin]
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      security-events: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: codeql-*
+          path: sarif
+          merge-multiple: true
+      - name: Upload results to code scanning
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(sarif/*.sarif)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error title=CodeQL::沒有任何掃描結果"; exit 1; }
+          bad=0
+          for f in "${files[@]}"; do
+            n=$(jq '[.runs[].results[]] | length' "$f")
+            gzip -9c "$f" | base64 -w0 > s.txt
+            jq -n --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" --rawfile s s.txt \
+              '{commit_sha: $sha, ref: $ref, sarif: $s, tool_name: "CodeQL"}' > body.json
+            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/code-scanning/sarifs" --input body.json -q .id)
+            st=pending
+            for _ in $(seq 1 24); do      # 最多等 2 分鐘，GitHub 說處理完才算數
+              sleep 5
+              st=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/sarifs/$id" -q .processing_status || echo pending)
+              [ "$st" = pending ] || break
+            done
+            if [ "$st" = complete ]; then
+              echo "::notice title=CodeQL::$(basename "$f" .sarif)：$n 項，已上傳"
+            else
+              bad=1
+              echo "::error title=CodeQL::$(basename "$f")：上傳沒有完成（$st）$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/sarifs/$id" -q '.errors // [] | join("；")' || true)"
+            fi
+          done
+          exit "$bad"
