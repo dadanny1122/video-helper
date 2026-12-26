@@ -8,15 +8,15 @@
   "why": ""
  },
  "XNXX": {
-  "status": "ok",
-  "why": "伺服器：xnxx-cdn.com"
+  "status": "blocked",
+  "why": "影片頁找不到 setVideoHLS"
  },
  "YouPorn": {
   "status": "broken",
   "why": "影片頁找不到 mediaDefinition（有：[]）"
  },
  "RedTube": {
-  "status": "blocked",
-  "why": "首頁找不到影片連結"
+  "status": "ok",
+  "why": "有：['mediaDefinitions', 'mediaDefinition', 'playervars', 'videoUrl']｜伺服器：rdtcdn.com"
  }
 }
