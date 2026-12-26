@@ -42,8 +42,11 @@ jobs:
           fi
           python3 -I .github/android_update.py apply "$NEW"
           git checkout -q -b "$b"
+          files=(android/gradle.properties android/CHANGELOG.md)
+          x=android/gradle/verification-metadata.xml        # P6-2b：套件的 SHA-256，apply 已經換好 GeckoView 那幾筆
+          if [ -f "$x" ]; then files+=("$x"); fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "Android：瀏覽器核心 GeckoView 更新到 $NEW" -- android/gradle.properties android/CHANGELOG.md
+            commit -q -m "Android：瀏覽器核心 GeckoView 更新到 $NEW" -- "${files[@]}"
           git push -q origin "HEAD:refs/heads/$b"
           echo "branch=$b" >> "$GITHUB_OUTPUT"
       - name: Open PR (or give a link)
@@ -55,11 +58,13 @@ jobs:
           NEW: ${{ steps.chk.outputs.latest }}
           MAJOR: ${{ steps.chk.outputs.major }}
           APP: ${{ steps.prep.outputs.app }}
+          DEPS: ${{ steps.prep.outputs.deps }}
           B: ${{ steps.prep.outputs.branch }}
         run: |
           {
             echo "GeckoView \`$OLD\` → \`$NEW\`，App 版本 v$APP。"
             if [ "$MAJOR" = "1" ]; then echo; echo "⚠ 這是大版本更新，可能要一起改編譯設定；CI 沒過就先不要合併。"; fi
+            if [ -n "$DEPS" ]; then echo; echo "⚠ GeckoView 用的套件也換了版本：\`$DEPS\`。如果 build 停在「Dependency verification failed」，照 docs/infra/12-Gradle相依核對.md 第 3 節補核對檔。"; fi
             echo
             echo "1. 機器人開的 PR 要你按一次核准，CI 才會跑（PR 下方的核准按鈕）；你自己開的會直接跑"
             echo "2. 等 build、ext-tests、emulator 全部通過，再合併"
