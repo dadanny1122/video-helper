@@ -168,7 +168,7 @@
 </ul>
 <details><summary>想確認 APK 沒被換掉（進階）</summary>
 <p>每一版都用同一把金鑰簽章，手機會自動檢查：簽章不同的 APK 沒辦法蓋掉你裝好的 App。第一次安裝前想自己確認的話，在電腦上用 GitHub 的工具：</p>
-<p><code>gh attestation verify VideoHelper-Android-0.1.2.apk -R dadanny1122/video-helper</code></p>
+<p><code>gh attestation verify VideoHelper-Android-0.1.2.apk -R dadanny1122/video-helper --signer-workflow dadanny1122/video-helper/.github/workflows/android-release.yml --source-ref refs/heads/main --deny-self-hosted-runners</code></p>
 <p>（檔名換成你下載的那一版。）通過就代表這個檔案是從公開的程式碼打包出來的。</p></details>
 
 <footer>有問題到 <a href="https://github.com/dadanny1122/video-helper/issues">GitHub 問題回報</a>。電腦版和瀏覽器腳本看 <a href="../manual/">電腦版說明書</a>。</footer>

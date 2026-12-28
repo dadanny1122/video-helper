@@ -7383,7 +7383,8 @@ class App:
         # 5. 元件和指紋
         box = self._sec_section("🧩 用到的元件和指紋（SHA-256）",
                                 "可以跟 GitHub 發布頁、SECURITY.md 對照。EXE 另外有 GitHub 簽章，"
-                                "用 gh attestation verify VideoHelper.exe -R dadanny1122/video-helper 驗證。")
+                                "用 gh attestation verify VideoHelper.exe -R dadanny1122/video-helper"
+                                " --signer-workflow dadanny1122/video-helper/.github/workflows/build.yml --source-ref refs/heads/main --deny-self-hosted-runners 驗證。")
         self.sec_comp = ttk.Label(box, text="計算中…", justify="left", font=("Consolas", 9))
         self.sec_comp.pack(anchor="w")
         ttk.Button(box, text="打開 GitHub 簽章紀錄", command=lambda: webbrowser.open(

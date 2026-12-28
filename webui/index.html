@@ -308,7 +308,7 @@
       </section>
       <section class="card">
         <div class="card-h"><h3>🧩 用到的元件和指紋（SHA-256）</h3></div>
-        <p class="muted small">可以跟 GitHub 發布頁、SECURITY.md 對照。EXE 另外有 GitHub 簽章：<code>gh attestation verify VideoHelper.exe -R dadanny1122/video-helper</code></p>
+        <p class="muted small">可以跟 GitHub 發布頁、SECURITY.md 對照。EXE 另外有 GitHub 簽章：<code>gh attestation verify VideoHelper.exe -R dadanny1122/video-helper --signer-workflow dadanny1122/video-helper/.github/workflows/build.yml --source-ref refs/heads/main --deny-self-hosted-runners</code></p>
         <div class="verify">
           <button class="accent small" id="sec-verify">🔍 檢查這個 EXE 是不是官方打包的</button>
           <div id="sec-vres" class="res" hidden></div>

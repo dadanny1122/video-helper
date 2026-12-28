@@ -291,7 +291,7 @@ def cmd_meta(apk, libdir, out, cert=None):
 
 🔒 檔案指紋（SHA-256）：`{sha256(apk)}`
 🔑 簽章憑證指紋（每一版都一樣）：`{cert}`
-確認沒被換掉（最可靠）：`gh attestation verify {name} -R {os.environ.get('GITHUB_REPOSITORY', 'dadanny1122/video-helper')}`
+確認沒被換掉（最可靠）：`gh attestation verify {name} -R {os.environ.get('GITHUB_REPOSITORY', 'dadanny1122/video-helper')} --signer-workflow {os.environ.get('GITHUB_REPOSITORY', 'dadanny1122/video-helper')}/.github/workflows/android-release.yml --source-ref refs/heads/main --deny-self-hosted-runners`
 附件：`sbom-android.cdx.json`＝用了哪些套件和版本、`components-android.lock.json`＝每個元件的指紋
 ''')
     notice(f'{len(comps)} 個元件，APK {os.path.getsize(apk) / 1048576:.1f} MB，SHA-256 {sha256(apk)}')
