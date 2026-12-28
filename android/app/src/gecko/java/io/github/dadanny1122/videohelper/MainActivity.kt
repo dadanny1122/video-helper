@@ -571,7 +571,7 @@ class MainActivity : Activity() {
         if (!httpsOnly()) { set(true); return }
         AlertDialog.Builder(this).setTitle("要關掉「只用加密連線」嗎？")
             .setMessage("關掉後，沒有加密的網站也打得開，但同一個網路上的人看得到、也改得了你看的內容。\n支援的影片網站都有加密，平常不需要關。")
-            .setPositiveButton("關掉") { _, _ -> set(false) }.setNegativeButton("不要", null).show()
+            .setPositiveButton("關掉") { _, _ -> set(false) }.setNegativeButton("不要", null).showGuarded()
     }
 
     private fun pickTab() {
@@ -694,7 +694,7 @@ class MainActivity : Activity() {
                     .setPositiveButton("安裝") { _, _ -> r.complete(WebExtension.PermissionPromptResponse(true, false, false)) }
                     .setNegativeButton("取消") { _, _ -> r.complete(WebExtension.PermissionPromptResponse(false, false, false)) }
                     .setOnCancelListener { r.complete(WebExtension.PermissionPromptResponse(false, false, false)) }
-                    .show()
+                    .showGuarded()
             }
             return r
         }
@@ -707,7 +707,7 @@ class MainActivity : Activity() {
                     .setPositiveButton("同意並更新") { _, _ -> r.complete(AllowOrDeny.ALLOW) }
                     .setNegativeButton("不要") { _, _ -> r.complete(AllowOrDeny.DENY) }
                     .setOnCancelListener { r.complete(AllowOrDeny.DENY) }
-                    .show()
+                    .showGuarded()
             }
             return r
         }

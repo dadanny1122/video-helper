@@ -4,6 +4,11 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.DialogInterface
 
+/** 同意了就放寬權限的確認框用這個顯示：按鈕被別的 App 蓋住時不收點擊 */
+fun AlertDialog.Builder.showGuarded(): AlertDialog = show().also {
+    it.getButton(DialogInterface.BUTTON_POSITIVE)?.filterTouchesWhenObscured = true
+}
+
 /**
  * 原生下載確認畫面（P2-5c，docs/mobile/03 §4.2 第 10 條、Q2）：每次下載都要使用者在這裡按「下載」。
  * 網頁畫不出這個畫面，也點不到它：
