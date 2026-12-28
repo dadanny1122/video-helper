@@ -136,7 +136,7 @@ class LaterList:
             self.items = []
 
     def add(self, url, title="", site=""):
-        """回傳 True＝新加入；False＝已經在清單裡（標題有新的就更新）"""
+        """回傳 True＝新加入；False＝已經在清單裡（標題有新的就更新）。存不進硬碟丟 OSError，當作沒加入"""
         k = self.key_fn(url)
         with self.lock:
             for r in self.items:
@@ -145,10 +145,13 @@ class LaterList:
                         r["title"] = title
                         self._save()
                     return False
+            before = list(self.items)
             self.items.insert(0, {"url": url, "title": str(title or "")[:200], "site": site,
                                   "time": datetime.now().strftime("%Y-%m-%d %H:%M")})
             del self.items[LATER_MAX:]
-            self._save()
+            if not self._save():
+                self.items = before
+                raise OSError("稍後清單存不進硬碟")
             return True
 
     def remove_key(self, url):
@@ -170,8 +173,10 @@ class LaterList:
         self.version += 1
         try:
             VQ.write_json(self.path, self.items)
+            return True
         except OSError:
             log.exception("儲存稍後清單失敗")
+            return False
 
 
 def later_open_url(url):

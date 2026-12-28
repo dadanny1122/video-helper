@@ -1209,7 +1209,10 @@ class Bridge:
                         return self.send(400, {"error": "只接受支援下載的 9 個網站的影片網址"})
                     if not bridge.rate_ok():
                         return self.send(429, {"error": "太頻繁了，等一分鐘再試"})
-                    added = bridge.on_later(url, str(data.get("title") or "")[:200])
+                    try:
+                        added = bridge.on_later(url, str(data.get("title") or "")[:200])
+                    except OSError:                      # 沒寫進硬碟就不能說收到了
+                        return self.send(503, {"error": "電腦版存不進硬碟（可能滿了），這部沒有加入。清出空間後再送一次"})
                     return self.send(200, {"ok": True, "added": bool(added)})
                 if self.path == "/node":            # V3.1：交給節點下載（瀏覽器把影片真正的位址一起給）
                     if not bridge.token_ok(self.headers.get("X-VH-Token")):
@@ -4573,7 +4576,7 @@ class App:
             self.reading.add(k)
             media = {"url": x["media"], "referer": x["url"], "title": x["title"]} if x["media"] else None
             self.remote[k] = {"status": "讀取中", "progress": 0, "title": x["title"] or x["url"], "error": "",
-                              "phone": x["src"] not in ("", VB.BROWSER)}
+                              "phone": x["src"] != VB.BROWSER}          # 空的＝配對取消了，不知道誰送的：照手機算（權限比較小）
             self.q.put(("remote_enqueue", (k, x["url"], x["height"], media)))
 
     def remote_settled(self, ticket):

@@ -517,6 +517,7 @@ pc = Pc(home)
 ok(pid not in inbox_text(home) and page("keep") in inbox_text(home), "還沒讀取就取消配對：手機的資料刪掉，影片還留著")
 if "繼續" in pc.app.btn_pause.cget("text"):
     pc.app.toggle_pause()
+ok([r.get("phone") for r in pc.app.remote.values()] == [True], "不知道是誰送的，照手機算（權限比較小）")
 pc.run(lambda: pc.done("keep"), 5)
 ok(len(pc.done("keep")) == 1 and not inbox_text(home), "按繼續照樣下載，做完就全部刪掉")
 pc.close()
@@ -743,8 +744,17 @@ hd = logging.Handler()
 hd.emit = lambda r: logs.append(r.getMessage())
 a.log.addHandler(hd)
 with Full("open"):
-    ll.add(page("later2"), "稍後2")
+    try:
+        said = ll.add(page("later2"), "稍後2")
+    except OSError:
+        said = "OSError"
 a.log.removeHandler(hd)
+ok(said == "OSError" and len(ll.items) == 1 and ll.add(page("later2"), "稍後2") is True, "稍後清單存不進去：不會說加入了，空出來之後再加得進去")
+pc = Pc(fresh())
+with Full("open", "later.json"):
+    st = pc.web("POST", "/later", {"url": page("later3"), "title": "稍後3"})
+ok(st[0] == 503 and "硬碟" in st[1].get("error", "") and pc.web("POST", "/later", {"url": page("later3")})[1].get("added") is True, f"瀏覽器按「稍後下載」：存不進硬碟就說沒加入 {st}")
+pc.close()
 ok(any("稍後" in x for x in logs) and not any("later2" in x for x in logs), "稍後清單存不進去：日誌有記（不含網址）")
 
 # ---------- 8. 真的把程式強制關掉 ----------
