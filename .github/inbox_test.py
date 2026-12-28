@@ -561,6 +561,13 @@ for where in ("open", "fsync", "replace"):
     pc.close()
     home = fresh()
     pc = Pc(home)
+pc.read_gate.clear()
+with Full("fsync"):
+    pc.send(PHONE, "refused")
+pc.send(PHONE, "after")
+ok(page("after") in inbox_text(home) and page("refused") not in inbox_text(home), "說過沒收下的，之後也不會偷偷存進去")
+pc.close()
+pc = Pc(home := fresh())
 with Full("open", "queue.json"):                                 # 收件匣存得進去，佇列存不進去
     r1 = pc.send(PHONE, "half")
     pc.run(lambda: page("half") in pc.pulls)

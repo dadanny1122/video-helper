@@ -1010,6 +1010,8 @@
   ["硬碟空間不足：至少要 {a}，只剩 {b}", "Not enough disk space: needs at least {a}, only {b} left"],
   ["下載不完整（接起來是 {a}/{b}）", "Incomplete download (joined size {a}/{b})"],
   ["🔗 接著下載：{a}（已經有 {b}%）", "🔗 Resuming: {a} ({b}% already there)"],
+  ["上次有 {a} 部還沒下載完、{b} 部剛收到還沒讀取，按「繼續」就接著做", "From last time: {a} unfinished downloads and {b} received but not read yet — press Resume to continue"],
+  ["還有 {a} 部剛收到、還沒讀取，按「繼續」就開始讀取", "{a} received but not read yet — press Resume to start"],
   ["上次有 {a} 部還沒下載完，按「繼續」就接著下載", "{a} unfinished downloads from last time — press Resume to continue"],
   ["還在下載，確定要離開嗎？\n已下載的部分會保留，下次打開按「繼續」就從這裡接著下載。\n排隊中的 {a} 部也會留著。", "Still downloading — quit anyway?\nWhat was downloaded is kept; press Resume next time to continue from here.\nThe {a} queued videos are kept too."],
   ["還在下載，確定要離開嗎？\n已下載的部分會保留，下次打開按「繼續」就從這裡接著下載。{a}", "Still downloading — quit anyway?\nWhat was downloaded is kept; press Resume next time to continue from here.{a}"],
