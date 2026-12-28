@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var view: GeckoView
     private val tabs = mutableListOf<GeckoSession>()
     private val pageUrl = mutableMapOf<GeckoSession, String>()      // 每個分頁真正載入的網址（不是網址列打的字）
+    private val failed = mutableMapOf<GeckoSession, String>()       // 打不開、正要換成說明頁的網址
     private val canBack = mutableMapOf<GeckoSession, Boolean>()
     private var current: GeckoSession? = null
     // P6-2：網頁程序被系統收走或當掉 → 記著狀態，回到那個分頁時重開
@@ -184,15 +185,19 @@ class MainActivity : Activity() {
     // ---------- 分頁 ----------
     private fun configure(s: GeckoSession) {
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
-            // 下載用的導覽（已確認、要交給 onExternalResponse 的影片網址）不要顯示在網址列：網址含使用者 IP 參數（P2-5-0 §2-1）
-            override fun onPageStart(session: GeckoSession, url: String) {
-                if (session === current && !url.startsWith("data:") && NativeBridge.gateOrNull()?.isDownloadNavigation(url) != true) shell.url.setText(url)
-            }
+            // 網址列不在「開始載入」時換字：網頁導去不回應或 204 的網址，網址列會是別的網站、畫面還是它自己的
             override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) { states[session] = sessionState }
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            // 下載用的導覽（已確認、要交給 onExternalResponse 的影片網址）不要顯示在網址列：網址含使用者 IP 參數（P2-5-0 §2-1）
             override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-                if (url == null || url.startsWith("data:") || NativeBridge.gateOrNull()?.isDownloadNavigation(url) == true) return
+                if (url?.startsWith("data:") == true) {     // 畫面真的換成「打不開」說明頁了，網址列才顯示打不開的網址
+                    val bad = failed.remove(session)
+                    if (bad != null && session === current) shell.url.setText(bad)
+                    return
+                }
+                if (url == null || NativeBridge.gateOrNull()?.isDownloadNavigation(url) == true) return
+                failed.remove(session)
                 pageUrl[session] = url
                 if (session === current) shell.url.setText(url)
             }
@@ -201,6 +206,7 @@ class MainActivity : Activity() {
                 if (uri == null || NativeBridge.gateOrNull()?.isDownloadNavigation(uri) == true) return null
                 val why = PageError.refine(whyFailed(error), connected())
                 Metrics.log("load-error", JSONObject().put("why", why.name).put("code", error.code))
+                failed[session] = uri
                 return GeckoResult.fromValue(PageError.page(why, uri, error.code))
             }
         }
@@ -313,7 +319,7 @@ class MainActivity : Activity() {
 
     private fun closeTab(s: GeckoSession) {
         if (s === current) setFull(false)
-        tabs.remove(s); pageUrl.remove(s); canBack.remove(s); states.remove(s); dead.remove(s); loops.remove(s); s.close()
+        tabs.remove(s); pageUrl.remove(s); failed.remove(s); canBack.remove(s); states.remove(s); dead.remove(s); loops.remove(s); s.close()
         if (current === s) { if (tabs.isEmpty()) newTab(Shell.HOME) else show(tabs.last()) }
     }
 
@@ -534,7 +540,7 @@ class MainActivity : Activity() {
     private fun clearNow() {
         setFull(false)
         val old = tabs.toList()
-        tabs.clear(); pageUrl.clear(); canBack.clear(); states.clear(); dead.clear(); loops.clear(); current = null
+        tabs.clear(); pageUrl.clear(); failed.clear(); canBack.clear(); states.clear(); dead.clear(); loops.clear(); current = null
         view.releaseSession()
         old.forEach { runCatching { it.close() } }
         clearThen { good -> newTab(Shell.HOME); toast(if (good) "✅ 已清除瀏覽資料" else "❌ 沒有清除成功，請再試一次") }

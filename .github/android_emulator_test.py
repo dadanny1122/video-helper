@@ -95,6 +95,7 @@ P62_PAGE = b"""<!doctype html><html><head><meta charset="utf-8"><meta name="view
 })();
 </script></body></html>"""
 P62 = {}                                     # c → [{'ck':…, 'ls':…}, …]：每載入一次多一筆
+NOCONTENT = []                               # /vh-test/nocontent 被打開的時間
 PLAIN_URLS = []                              # 沒加密送出來的完整請求（只有測試網址）
 REPORTS = {}
 # P5-3：App 和瀏覽器核心自己會連的地方，要跟 docs/android/privacy.html 一致（android_release.py selftest 會核對）。多連了別的主機就不通過
@@ -192,6 +193,9 @@ class Site(http.server.BaseHTTPRequestHandler):
             return self.reply(204)
         if path.startswith('/vh-test/p62'):
             return self.reply(200, P62_PAGE, 'text/html; charset=utf-8')
+        if path.startswith('/vh-test/nocontent'):     # 204：瀏覽器不換頁
+            NOCONTENT.append(time.time())
+            return self.reply(204)
         if path.startswith('/vh-test/report'):
             q = dict(x.split('=', 1) for x in path.split('?', 1)[1].split('&') if '=' in x)
             rec = {'ui': int(q.get('ui', -1)), 'ms': int(q.get('ms', -1)), 'host': host, 't': time.time()}
@@ -938,6 +942,11 @@ def p62_case():
 
     def j(**kv):
         return json.dumps(kv, ensure_ascii=False)
+
+    def bar():
+        """網址列現在的字"""
+        m = re.search(r'text="([^"]*)"[^>]*class="android\.widget\.EditText"', ui())
+        return m.group(1) if m else ''
     adb('shell', 'wm', 'size', '1080x2400')
     adb('shell', 'wm', 'density', '400')
 
@@ -950,6 +959,17 @@ def p62_case():
         e = wait(lambda: got('load-error'), 60) or []
         leak = [u for u in PLAIN_URLS if 'vhsecret' in u]
         ok(L + 'G2 網站沒有 https：擋下來並顯示說明頁，網址沒有外洩', bool(e) and not leak and 'nohttps.example.org' in TLS['refused'], j(error=e, leak=leak, 試過連線='nohttps.example.org' in TLS['refused']))
+        shown = wait(lambda: (lambda b: b if 'nohttps.example.org' in b and 'vh-test/p62' not in b else None)(bar()), 20)
+        ok(L + 'G9 網址列：打不開的說明頁顯示打不開的那個網址', bool(shown), j(網址列=bar()))
+
+    NOCONTENT.clear()
+    launch(off, url('G10', f"{MODE['scheme']}://www.pornhub.com/vh-test/nocontent"))
+    first = seen('G10')
+    hit = wait(lambda: NOCONTENT, 60)
+    time.sleep(3)
+    shown = bar()
+    ok(L + 'G10 網址列：沒有換頁的網址（204）不顯示，還是目前這一頁',
+       bool(first) and bool(hit) and 'c=G10' in shown and '/vh-test/nocontent' not in shown, j(網址列=shown, 有打開204=bool(hit)))
 
     launch(off, url('G3'))
     first = seen('G3')
