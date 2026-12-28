@@ -9,6 +9,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -18,6 +19,10 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
+
+import vh_queue as VQ
+
+log = logging.getLogger("video_helper")
 
 # ======================================================================
 # 1. 密碼鎖
@@ -163,13 +168,10 @@ class LaterList:
 
     def _save(self):
         self.version += 1
-        tmp = self.path + ".tmp"
         try:
-            with open(tmp, "w", encoding="utf-8", errors="replace") as f:       # 片名裡壞掉的字元變成 ?，不會整份存不了
-                json.dump(self.items, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, self.path)
+            VQ.write_json(self.path, self.items)
         except OSError:
-            pass
+            log.exception("儲存稍後清單失敗")
 
 
 def later_open_url(url):

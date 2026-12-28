@@ -205,11 +205,10 @@ class Pc:
         stats["root"] = root
         with builtins.open(root + ".mp4.part", "w") as f:
             f.write("x")
-        qf = os.path.join(self.home, "queue.json")
         end = time.time() + 5                                    # 真的下載要好幾秒，這時檔名早就存好了
         while time.time() < end and not POWER.off:
             on_progress(300, 1000, 1000, 1)
-            if not self.app.settings["keep_history"] or os.path.exists(qf) and os.path.basename(root) in builtins.open(qf, encoding="utf-8").read():
+            if not self.app.settings["keep_history"] or any(t["root"] == root for t in json.loads(self.app.qstore._last or "[]")):
                 break
             time.sleep(.02)
         while not self.gate.wait(.02):

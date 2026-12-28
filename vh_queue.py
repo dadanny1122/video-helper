@@ -146,6 +146,10 @@ def pack(t, status):
     media = _clean_media(f.get("media"))
     if media:
         d["fmt"]["media"] = media
+    ks = t.get("tickets")                       # 收件匣（vh_inbox.py）的哪幾筆變成這個任務；不是送來的就沒有這一欄
+    ks = [k for k in ks if isinstance(k, str) and re.fullmatch(r"[0-9a-f]{16}", k)][:50] if isinstance(ks, list) else []
+    if ks:
+        d["tickets"] = ks
     return d
 
 
@@ -169,6 +173,7 @@ class QueueStore:
     def __init__(self, path):
         self.path = path
         self._last = None
+        self.ok = True                  # 硬碟上的跟最後一次 save 的一樣
 
     def load(self, statuses, now=None):
         """回傳 (任務清單, 太舊或壞掉而丟掉的筆數)"""
@@ -189,6 +194,7 @@ class QueueStore:
     def save(self, rows):
         """rows：pack() 過的；跟上次一樣就不寫硬碟。沒有任務就把檔案刪掉（不留網址）"""
         key = json.dumps(rows, ensure_ascii=False, sort_keys=True)
+        self.ok = True
         if key == self._last:
             return False
         try:
@@ -201,5 +207,6 @@ class QueueStore:
             self._last = key
             return True
         except OSError:
+            self.ok = False
             log.exception("儲存佇列失敗")
             return False
