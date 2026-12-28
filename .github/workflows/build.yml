@@ -53,9 +53,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FFMPEG_TAG: n7.1
+  FFMPEG_TAG: n7.1.6
   # tag 可以被改指到別的地方，所以認 commit；換版本時兩個一起改（git ls-remote https://github.com/FFmpeg/FFmpeg.git 'refs/tags/<tag>^{}'）
-  FFMPEG_COMMIT: b08d7969c550a804a59511c7b83f2dd8cc0499b8
+  FFMPEG_COMMIT: bfc1195a2bc9b3d88cd4d1fddfb23193a6ef08ee
 
 jobs:
   # 1. 在 Linux 上編 Windows 版的迷你 ffmpeg（只會接檔、換包裝，約 2 MB）。每次都從官方原始碼重編，不用快取
