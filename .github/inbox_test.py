@@ -13,11 +13,30 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+OUTSIDE = []                                                     # 想連到這台電腦以外的地方：全部擋下、記起來，最後要是 0
+
+
+def _only_here(fn, where):
+    def run(*x, **k):
+        host = where(*x)
+        if host is not None and host not in ("127.0.0.1", "localhost", b"127.0.0.1", "0.0.0.0"):
+            OUTSIDE.append(str(host))
+            raise OSError(f"測試不准連外面：{host}")
+        return fn(*x, **k)
+    return run
+
+
+for _k in ("connect", "connect_ex"):                             # 要在載入程式之前換掉
+    setattr(socket.socket, _k, _only_here(getattr(socket.socket, _k), lambda s, addr: addr[0] if s.type == socket.SOCK_STREAM and isinstance(addr, tuple) else None))
+    # UDP 的 connect 不算：那是問「平常用哪張網卡」，不會送出任何東西（vh_link.lan_addresses、nexus）
+socket.getaddrinfo = _only_here(socket.getaddrinfo, lambda host, *x: None if host == socket.gethostname() else host)       # 查自己的名字不算
 
 CHILD = len(sys.argv) > 2 and sys.argv[1] == "--child"           # 給「程式被強制關掉」用的分身
 os.environ["VIDEO_HELPER_HOME"] = LOGS = sys.argv[2] if CHILD else tempfile.mkdtemp()     # 日誌只有一份，放第一個資料夾
@@ -32,6 +51,16 @@ import vh_queue as VQ  # noqa: E402
 import video_helper_app as a  # noqa: E402
 
 a.check_update = lambda q: None                                  # 不連外面
+
+
+def too_early(url, *x, **k):
+    """程式一打開（測試還沒換成假的）就自己去讀網頁或下載：不可以"""
+    EARLY.append(url)
+    raise RuntimeError("還沒按繼續就連網")
+
+
+EARLY = []
+a.analyze_url = a.analyze_media = a.run_download = too_early
 a.BRIDGE_PORTS = P.free_ports()
 LINK_PORTS = P.free_ports()
 _serve = a.ThreadingHTTPServer.serve_forever
@@ -352,6 +381,8 @@ def child():
     pc = Pc(sys.argv[2])
     pc.app.bridge.rate_ok = lambda: True
     (pc.gate if sys.argv[7] == "pull" else pc.read_gate).clear()
+    if OUTSIDE or EARLY:
+        sys.exit("分身想連外面")
     print("READY", pc.app.link.port, pc.app.bridge.port, flush=True)
     while True:
         pc.app.root.update()
@@ -410,7 +441,7 @@ ok(st == 200 and d["status"] == a.PAUSED, f"瀏覽器送的也查得到 {st} {d.
 again = pc.send(PHONE, "aa", jid)
 ok(again[1].get("ticket") == r1[1]["ticket"], "重開後手機用同一個 id 重送：認得，是同一筆")
 pc.run(sec=.6)
-ok(not pc.reads and not pc.pulls, "重開後不會自己連網")
+ok(not pc.reads and not pc.pulls and not EARLY, "重開後不會自己連網（包括程式一打開的那一刻）")
 ok("還沒讀取 2" in pc.app.qhead.cget("text") and "繼續" in pc.app.btn_pause.cget("text"), "畫面說還有 2 部沒讀取，按鈕是「繼續」")
 if "繼續" in pc.app.btn_pause.cget("text"):
     pc.app.toggle_pause()
@@ -756,7 +787,7 @@ def check(home, acks, ids):
             if st == "gone":
                 return f"回過 ok 的不見了（{n}）"
         pc.run(sec=.05)
-        if pc.reads or pc.pulls:
+        if pc.reads or pc.pulls or EARLY:
             return "沒按繼續就自己連網"
         for n in ("one", "two", "bad3"):                         # 沒收到 ok 的人會再送一次；收到的手機也可能重送
             if n == "two" and n in acks:
@@ -846,6 +877,7 @@ points += every_point("重開後按繼續", unread_home, second_life, 60)
 
 p95 = [latency(60, keep_history=k)[1] for k in (False, True)]
 print(f"   手機送件 p95：不存檔 {p95[0]:.1f} 毫秒、存檔 {p95[1]:.1f} 毫秒")
+ok(not OUTSIDE and not EARLY, f"整個測試對 127.0.0.1 以外的連線：{len(OUTSIDE)} 次 {sorted(set(OUTSIDE))[:3]}")
 print(f"通過 {passed}、失敗 {len(fails)}")
 if not fails:
     print(f"::notice title=收件不遺失::{passed} 項都通過；{points} 個當機點都不遺失、不重複；送件 p95 不存檔 {p95[0]:.0f}、存檔 {p95[1]:.0f} 毫秒", flush=True)
