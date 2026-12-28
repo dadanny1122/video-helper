@@ -62,7 +62,7 @@
 下載的內容僅供個人使用，請勿轉傳或散布。
 
 ## 關於內附的 ffmpeg
-電腦版 EXE 內附的 ffmpeg 是用 `.github/ffmpeg/build.sh` 從 [FFmpeg](https://ffmpeg.org/)（n7.1）原始碼編出來的迷你版，
+電腦版 EXE 內附的 ffmpeg 是用 `.github/ffmpeg/build.sh` 從 [FFmpeg](https://ffmpeg.org/)（n7.1.6）原始碼編出來的迷你版，
 只保留「接檔、換成 MP4 包裝」需要的部分，不會重新壓縮影片。沒有啟用 GPL 元件，以 LGPL v2.1 授權，原始碼見 FFmpeg 官方網站。
 
 ## 致謝

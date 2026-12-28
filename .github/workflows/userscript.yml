@@ -28,6 +28,7 @@ jobs:
   # 腳本檔用 S1 同一套 GitHub 簽章（attest-build-provenance）；不另開 Release（電腦版「檢查更新」看的是最新 Release）
   tag:
     needs: compat
+    if: github.ref == 'refs/heads/main'   # 只有 main 的版本才建 tag、簽章（驗證指令也只認 main）
     runs-on: ubuntu-24.04
     permissions:
       contents: write          # 推 tag（沒有 --force，已存在就失敗，不會覆蓋）

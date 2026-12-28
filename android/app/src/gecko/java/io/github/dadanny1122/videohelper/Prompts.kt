@@ -30,7 +30,7 @@ class Prompts(private val a: Activity) : GeckoSession.PromptDelegate {
 
     override fun onTextPrompt(session: GeckoSession, prompt: TextPrompt): GeckoResult<PromptResponse> {
         val r = GeckoResult<PromptResponse>()
-        val input = EditText(a).apply { setText(prompt.defaultValue ?: "") }
+        val input = EditText(a).apply { filters = arrayOf(android.text.InputFilter.LengthFilter(10000)); setText(prompt.defaultValue ?: "") }
         AlertDialog.Builder(a).setMessage(prompt.message ?: "").setView(input)
             .setPositiveButton("確定") { _, _ -> r.complete(prompt.confirm(input.text.toString())) }
             .setNegativeButton("取消") { _, _ -> r.complete(prompt.dismiss()) }

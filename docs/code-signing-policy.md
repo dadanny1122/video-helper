@@ -24,7 +24,7 @@ This is a one-person project. Changes are written with the help of an AI assista
 2. Dependencies are pinned by version and SHA-256. FFmpeg is compiled from source at a pinned commit. Known vulnerabilities block the release.
 3. Tests run on Windows, including a check that the program only contacts the hosts listed in [SECURITY.md](../SECURITY.md).
 4. Building, attesting and publishing are separate jobs, and each one re-checks the file hashes.
-5. Every release has a build provenance attestation: `gh attestation verify VideoHelper.exe -R dadanny1122/video-helper`
+5. Every release has a build provenance attestation: `gh attestation verify VideoHelper.exe -R dadanny1122/video-helper --signer-workflow dadanny1122/video-helper/.github/workflows/build.yml --source-ref refs/heads/main --deny-self-hosted-runners`
 
 ## What the program does
 

@@ -53,9 +53,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FFMPEG_TAG: n7.1
+  FFMPEG_TAG: n7.1.6
   # tag 可以被改指到別的地方，所以認 commit；換版本時兩個一起改（git ls-remote https://github.com/FFmpeg/FFmpeg.git 'refs/tags/<tag>^{}'）
-  FFMPEG_COMMIT: b08d7969c550a804a59511c7b83f2dd8cc0499b8
+  FFMPEG_COMMIT: bfc1195a2bc9b3d88cd4d1fddfb23193a6ef08ee
 
 jobs:
   # 1. 在 Linux 上編 Windows 版的迷你 ffmpeg（只會接檔、換包裝，約 2 MB）。每次都從官方原始碼重編，不用快取
@@ -401,6 +401,7 @@ jobs:
           if [ "$n" != 5 ] || [ "$m" != 5 ]; then echo "::error title=簽章::檔案數不對（清單 $n、實際 $m，應該都是 5）"; exit 1; fi
           printf '%s\n' "$SUMS" | sha256sum -c --strict -
       - name: Sign build provenance
+        id: prov
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
         with:
           subject-path: |
@@ -411,6 +412,16 @@ jobs:
         with:
           subject-path: release/VideoHelper.exe
           sbom-path: release/sbom.cdx.json
+      # 簽章證明也放上發布頁：沒登入 GitHub 的人可以離線核對（gh attestation verify --bundle）
+      - name: Keep the provenance file
+        env:
+          BUNDLE: ${{ steps.prov.outputs.bundle-path }}
+        run: mkdir provenance && cp "$BUNDLE" provenance/VideoHelper.exe.intoto.jsonl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: provenance
+          path: provenance
+          if-no-files-found: error
 
   # 4. v1.43.0：用剛打包、剛簽好的 EXE 跑一次「🔍 檢查這個 EXE」，GitHub 要查得到簽章紀錄（發布頁這時還沒有，所以只看簽章）
   selfcheck:
@@ -439,7 +450,7 @@ jobs:
             python -c "import json;r=json.load(open('verify.json',encoding='utf-8'));print(r.get('state'),r.get('attestations'),r.get('text'))"
             sleep 10
           done
-          python -c "import json,sys;r=json.load(open('verify.json',encoding='utf-8'));print('::notice title=EXE 自我檢查::'+r['text']+' | 簽章紀錄 '+str(r.get('attestations')));sys.exit(0 if r.get('attestations') else 1)"
+          python -c "import json,sys;r=json.load(open('verify.json',encoding='utf-8'));print('::notice title=EXE 自我檢查::'+r['text']+' | 簽章紀錄 '+str(r.get('attestations')));sys.exit(0 if r.get('state')=='ok' else 1)"
 
   # 5. 發布：唯一能改發布頁的工作。只用 GitHub 自己的 gh 指令，不裝套件、不用第三方 action、不執行 EXE
   publish:
@@ -458,6 +469,10 @@ jobs:
         with:
           name: release-files
           path: release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: provenance
+          path: provenance
       - name: Files are exactly what the build job made
         run: |
           set -e
@@ -476,7 +491,7 @@ jobs:
           cd release
           # S0：tag 一定指向這次打包的 commit（機器人每幾分鐘就 commit 一次，不能用 main）
           gh release create "v$V" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Video Helper v$V" --notes-file release_notes.md --latest \
-            VideoHelper.exe components.lock.json sbom.cdx.json audit.md
+            VideoHelper.exe components.lock.json sbom.cdx.json audit.md ../provenance/VideoHelper.exe.intoto.jsonl
       - name: Check the tag and the published files
         run: |
           set -e

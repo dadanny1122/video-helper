@@ -65,8 +65,14 @@ def _fake_gh(att_code, atts, rel_digest):
     return gh
 
 
-_att = {"bundle": {"dsseEnvelope": {"payload": __import__("base64").b64encode(json.dumps({
-    "predicateType": "https://slsa.dev/provenance/v1", "predicate": {"runDetails": {"metadata": {"invocationId": "https://github.com/x/runs/1"}}}}).encode()).decode()}}}
+def _mkatt(workflow=".github/workflows/build.yml", ref="refs/heads/main"):
+    st = {"predicateType": "https://slsa.dev/provenance/v1", "predicate": {
+        "buildDefinition": {"externalParameters": {"workflow": {"path": workflow, "ref": ref, "repository": "https://github.com/dadanny1122/video-helper"}}},
+        "runDetails": {"metadata": {"invocationId": "https://github.com/x/runs/1"}}}}
+    return {"bundle": {"dsseEnvelope": {"payload": __import__("base64").b64encode(json.dumps(st).encode()).decode()}}}
+
+
+_att = _mkatt()
 ok(a.verify_self(exe=None)["state"] == "not_exe", "一鍵檢查：不是 EXE 就說明")
 r = a.verify_self(_exe, _fake_gh(200, [_att], _sha))
 ok(r["state"] == "ok" and r["run"].endswith("/runs/1"), "有簽章紀錄＋發布頁指紋一樣 → ✅（附打包紀錄）")
@@ -75,6 +81,8 @@ ok(a.verify_self(_exe, _fake_gh(404, [], _sha))["state"] == "bad", "查不到簽
 ok(a.verify_self(_exe, _fake_gh(200, [], _sha))["state"] == "bad", "簽章紀錄是空的 → ❌")
 ok(a.verify_self(_exe, _fake_gh(200, [_att], "0" * 64))["state"] == "warn", "跟發布頁指紋不同 → ⚠")
 ok(a.verify_self(_exe, _fake_gh(403, [], _sha))["state"] == "error", "被限流 → 請稍後再試")
+ok(a.verify_self(_exe, _fake_gh(200, [_mkatt(ref="refs/heads/other")], _sha))["state"] == "bad", "不是從 main 打包的 → ❌")
+ok(a.verify_self(_exe, _fake_gh(200, [_mkatt(workflow=".github/workflows/other.yml")], _sha))["state"] == "bad", "不是 build.yml 打包的 → ❌")
 ok(a.WHISPER_PIN["url"].startswith("https://github.com/ggml-org/whisper.cpp/releases/download/") and len(a.WHISPER_PIN["sha256"]) == 64,
    "whisper.cpp 寫死版本和指紋")
 

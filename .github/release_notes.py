@@ -23,8 +23,8 @@ def body(text, v, sha):
     return (section(text, v) + '\n\n下載 VideoHelper.exe 雙擊即可使用。'
             f'\n\n🔒 檔案指紋（SHA-256）：`{sha}`'
             '\n確認沒被換掉（任選一種）：① `certutil -hashfile VideoHelper.exe SHA256` 結果一模一樣；'
-            '② 驗 GitHub 簽章（最可靠）：`gh attestation verify VideoHelper.exe -R dadanny1122/video-helper`'
-            '\n附件：`sbom.cdx.json`＝用了哪些套件和版本、`audit.md`＝漏洞掃描結果\n')
+            '② 驗 GitHub 簽章（最可靠）：`gh attestation verify VideoHelper.exe -R dadanny1122/video-helper --signer-workflow dadanny1122/video-helper/.github/workflows/build.yml --source-ref refs/heads/main --deny-self-hosted-runners`'
+            '\n附件：`sbom.cdx.json`＝用了哪些套件和版本、`audit.md`＝漏洞掃描結果、`VideoHelper.exe.intoto.jsonl`＝簽章證明\n')
 
 
 def selftest():

@@ -177,7 +177,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
     }
 
     private fun askAddress() {
-        val e = EditText(a).apply { hint = "例：192.168.1.5"; inputType = InputType.TYPE_CLASS_PHONE; setSingleLine() }
+        val e = EditText(a).apply { hint = "例：192.168.1.5"; inputType = InputType.TYPE_CLASS_PHONE; setSingleLine(); filters = arrayOf(android.text.InputFilter.LengthFilter(64)) }
         AlertDialog.Builder(a).setTitle("電腦的位址").setMessage("寫在電腦的配對畫面上").setView(e)
             .setPositiveButton("連線") { _, _ ->
                 val p = PcProto.address(e.text.toString())
@@ -218,7 +218,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
         AlertDialog.Builder(a).setTitle("電腦有沒有顯示「配對完成」？").setCancelable(false)
             .setMessage("看一下電腦的畫面。\n\n有顯示才按「有」。沒有的話按「沒有」：可能有人在同一個 Wi-Fi 冒充你的電腦。")
             .setPositiveButton("有") { _, _ -> PcHome.accept(a, p.info()); NativeBridge.note("已配對家裡的電腦"); if (open()) draw() }
-            .setNegativeButton("沒有") { _, _ -> pairing = null; PcHome.io.execute { PcHome.forget(a, p.info()) }; if (open()) drawNew("沒有配對。請確認電腦是你自己的，再試一次") }.show()
+            .setNegativeButton("沒有") { _, _ -> pairing = null; PcHome.io.execute { PcHome.forget(a, p.info()) }; if (open()) drawNew("沒有配對。請確認電腦是你自己的，再試一次") }.showGuarded()
     }
 
     // ---------- 配對好了 ----------

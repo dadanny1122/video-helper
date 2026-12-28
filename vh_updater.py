@@ -129,7 +129,7 @@ def verify(path, rel, gh, repo, lock_bytes):
     sha = sha256_file(path)
     if sha != want["sha256"]:
         return "① 檔案指紋跟發布頁不一樣（可能下載壞了或被改過）"
-    # ② GitHub 打包簽章紀錄：要有本 repo build.yml 對這個指紋的 provenance
+    # ② GitHub 打包簽章紀錄：要有本 repo 的 build.yml 在 main 上對這個指紋的 provenance
     code, data = gh(f"https://api.github.com/repos/{repo}/attestations/sha256:{sha}")
     if code in (403, 429):
         return "② GitHub 暫時限制查詢次數，查不到打包紀錄，請過一陣子再試"
@@ -140,6 +140,7 @@ def verify(path, rel, gh, repo, lock_bytes):
         info = attest_info(att)
         if ("provenance" in info.get("type", "") or "slsa" in info.get("type", "")) \
                 and info.get("workflow", "").endswith(".github/workflows/build.yml") \
+                and info.get("ref") == "refs/heads/main" \
                 and info.get("repo", "").rstrip("/").lower().endswith(repo.lower()):
             ok = True
             break
@@ -165,7 +166,8 @@ def attest_info(att):
         st = json.loads(base64.b64decode(env.get("payload") or ""))
         pred = st.get("predicate") or {}
         wf = ((pred.get("buildDefinition") or {}).get("externalParameters") or {}).get("workflow") or {}
-        return {"type": st.get("predicateType", ""), "workflow": wf.get("path", ""), "repo": wf.get("repository", "")}
+        return {"type": st.get("predicateType", ""), "workflow": wf.get("path", ""), "repo": wf.get("repository", ""),
+                "ref": wf.get("ref", "")}
     except Exception:
         return {}
 

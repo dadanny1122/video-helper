@@ -317,6 +317,7 @@ class LinkServer:
         self.udp = None
         self.conns = {}                     # 編號 → [socket, ip, 期限, 手機編號]
         self.nonces = {}                    # 手機編號 → {nonce: 時間}
+        self.born = time.monotonic()        # nonces 只記得住這一次啟動以後的
         self.jobs = {}                      # 手機編號 → {ticket: {"id", "at"}}
         self.pair_until, self.pair_starts, self.pair_fails, self.sessions = 0.0, 0, 0, {}
         self.pair_note = ""
@@ -743,7 +744,8 @@ class LinkServer:
         except (InvalidSignature, binascii.Error, ValueError):
             raise LinkError(401, "BAD_SIGNATURE") from None
         now = int(time.time() * 1000)
-        if abs(now - int(ts)) > SKEW_MS:
+        since = now - int((time.monotonic() - self.born) * 1000)  # 這次啟動的時間（照現在的時鐘算）
+        if abs(now - int(ts)) > SKEW_MS or int(ts) < since:     # 啟動前簽的不收：用過沒用過已經不記得了
             raise LinkError(401, "CLOCK", now=now)            # 手機時間不準：照電腦的時間再送一次
         with self.lock:
             phones = self.phones()

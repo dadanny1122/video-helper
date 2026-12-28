@@ -3,7 +3,7 @@
 // @name:en      Video Helper
 // @name:zh-TW   Video Helper
 // @namespace    https://github.com/dadanny1122/video-helper
-// @version      3.31.1
+// @version      3.31.2
 // @description  安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:zh-TW 安全防護（擋彈窗、跳轉、危險下載）、省流模式（廣告不下載）、影片狀態、隱藏廣告、自動略過廣告、載入時間評估、一鍵下載
 // @description:en Blocks pop-ups, forced redirects and dangerous downloads; stops ad networks from loading (saves bandwidth); hides and skips video ads; shows playback status and load-time estimates; one-click download with quality picker on supported sites. English and Traditional Chinese interface (follows your browser language; switch with the 🌐 button in the shield panel).
@@ -200,21 +200,30 @@
   const HOME = baseOf(HOST);
 
   // ---- 設定（存在暴力猴裡，所有網站共用）----
-  // 主要存在暴力猴裡（所有網站共用），同時在網站的 localStorage 留一份備份
-  // 祕密（配對密碼）只存在暴力猴裡：網站的 localStorage 網站自己和廣告都讀得到
-  const isSecret = k => k === 'bridgeToken' || k === 'fb_tokens';   // 不用 Set.has：網站可以把它換掉騙腳本；回饋代碼也不放網站的 localStorage
+  // 網站的 localStorage 網站自己和它載入的廣告程式都讀得到，而暴力猴裡的資料是所有網站合在一起的
+  // （例如每個網站的載入速度紀錄）→ 能同步讀暴力猴的時候，一律不抄到網站裡、也不讀網站裡的。
+  // 不能同步讀的管理器（例如 Greasemonkey 4）才用 localStorage：那時讀寫的本來就只有這一站自己的資料。
+  // 祕密（配對密碼、回饋代碼）任何情況都不放網站的 localStorage
+  const isSecret = k => k === 'bridgeToken' || k === 'fb_tokens';   // 不用 Set.has：網站可以把它換掉騙腳本
+  const SITE_STORE = typeof GM_getValue !== 'function';
+  if (!SITE_STORE) {
+    // 清掉舊版抄進網站的備份
+    for (const k of ['vqSamples', 'userBlock', 'settings', 'bossUrl', 'bossMode', 'speed', 'estPos', 'mobile_mode', 'lang', 'beta', 'bridgePort', 'fb_theme', 'fb_pub', 'vh_health']) {
+      try { localStorage.removeItem('vh_' + k); } catch (e) {}
+    }
+  }
   try { localStorage.removeItem('vh_bridgeToken'); } catch (e) {}   // 清掉舊版留下的
   const store = {
     get(k, d) {
       try { const v = gmGetValue(k); if (v !== undefined) return v; } catch (e) {}
-      if (!isSecret(k)) {
+      if (SITE_STORE && !isSecret(k)) {
         try { const b = localStorage.getItem('vh_' + k); if (b !== null) return JSON.parse(b); } catch (e) {}
       }
       return d;
     },
     set(k, v) {
       try { gmSetValue(k, v); } catch (e) {}
-      if (!isSecret(k)) { try { localStorage.setItem('vh_' + k, JSON.stringify(v)); } catch (e) {} }
+      if (SITE_STORE && !isSecret(k)) { try { localStorage.setItem('vh_' + k, JSON.stringify(v)); } catch (e) {} }
     },
   };
   const settings = store.get('settings', {});

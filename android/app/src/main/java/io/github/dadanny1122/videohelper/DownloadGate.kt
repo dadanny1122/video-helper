@@ -15,7 +15,8 @@ class DownloadGate(private val sites: UrlGuard.Sites, private val now: () -> Lon
         const val APPROVAL_MS = 60_000L
         const val MIN_BYTES = 64 * 1024L                       // 比這小的「影片」幾乎一定是錯誤頁或假檔（213 B 問題）
         private val OCTET = setOf("application/octet-stream", "binary/octet-stream")
-        private val BAD = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f]")
+        // 後面那幾段是文字方向控制字元：可以讓「…apk」顯示成「…mp4」（跟 DownloadPolicy 拿掉的是同一組）
+        private val BAD = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]")
 
         /** Content-Disposition 的檔名（filename*=UTF-8'' 優先）→ 網址最後一段 → fallback；去掉不能用的字元、最多 120 字 */
         fun fileName(contentDisposition: String?, uri: String, fallback: String = "download.bin"): String {

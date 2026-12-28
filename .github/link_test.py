@@ -301,6 +301,24 @@ def t_pair_limits():
     s.stop()
 
 
+def t_replay_after_restart():
+    st, folder = Settings(link_phones={}), tempfile.mkdtemp()
+    s = make(st, folder)
+    p = Phone(s.port).pair(s)
+    body = json.dumps({"id": secrets.token_hex(16), "url": PAGE}).encode()
+    h = p.sign("POST", "/v1/jobs", body)
+    ok(p.raw("POST", "/v1/jobs", body, h)[0] == 200, "（對照）重開前正常的請求會過")
+    s.stop()
+    time.sleep(0.05)
+    s = make(st, folder)
+    p.port = s.port
+    r = p.raw("POST", "/v1/jobs", body, h)[1]
+    ok(r.get("error") == "CLOCK", "電腦版重開後，重開前簽的請求不能原封不動再送")
+    p.offset = r["now"] - int(time.time() * 1000)
+    ok(p.call("GET", "/v1/jobs")[0] == 200, "重開後手機重新簽就能用")
+    s.stop()
+
+
 def t_forge():
     s = make()
     p = Phone(s.port).pair(s)
@@ -882,7 +900,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--serve"]:
         serve(sys.argv[2])
         sys.exit(0)
-    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
+    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_replay_after_restart, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
                t_watch, t_seen, t_public_network):
         print(fn.__name__)
         fn()

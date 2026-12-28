@@ -3,7 +3,7 @@
 1. 原始碼：遠端除錯、console 輸出、about:config、設定檔都由 TestHooks 決定，release 的 TestHooks 是關的
 2. assets：只有內建的 Video Helper，沒有測試擴充、測試影片
 3. 程式（dex）：沒有測試用的 intent 名稱、舊的驗證擴充
-4. manifest：不能 debuggable、不准明文連線；我們自己的元件只有主畫面對外開放
+4. manifest：不能 debuggable、不准明文連線、換手機時不搬資料；我們自己的元件只有主畫面對外開放
 用法：python3 -I .github/android_release_check.py <release.apk>
       python3 -I .github/android_release_check.py --expect-debug <debug.apk>   反向確認：debug 版每一類都要抓得到
 """
@@ -57,6 +57,8 @@ def manifest_problems(xml):
         out.append('manifest：debuggable')
     if app.get(A + 'usesCleartextTraffic') != 'false':
         out.append('manifest：沒有禁止明文連線')
+    if not app.get(A + 'dataExtractionRules'):
+        out.append('manifest：沒有排除換手機時的資料搬移')
     exported = [e.get(A + 'name') for e in app if e.get(A + 'exported') == 'true']
     ours = [n for n in exported if n and (n.startswith(PKG) or n.startswith('.'))]
     if [n.split('.')[-1] for n in ours] != ['MainActivity']:

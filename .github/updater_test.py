@@ -27,9 +27,10 @@ def ok(c, m):
         fails += 1
 
 
-def att(workflow=".github/workflows/build.yml", repo="https://github.com/" + REPO, typ="https://slsa.dev/provenance/v1"):
+def att(workflow=".github/workflows/build.yml", repo="https://github.com/" + REPO, typ="https://slsa.dev/provenance/v1",
+        ref="refs/heads/main"):
     st = {"predicateType": typ, "predicate": {"buildDefinition": {"externalParameters": {
-        "workflow": {"path": workflow, "repository": repo}}}}}
+        "workflow": {"path": workflow, "repository": repo, "ref": ref}}}}}
     return {"bundle": {"dsseEnvelope": {"payload": base64.b64encode(json.dumps(st).encode()).decode()}}}
 
 
@@ -122,6 +123,7 @@ except U.UpdateError:
 ok(U.verify(dest, rel, gh_ok([att()]), REPO, lock) is None, "三關都過")
 ok((U.verify(dest, rel, gh_ok([att(workflow=".github/workflows/evil.yml")]), REPO, lock) or "").startswith("②"), "② 不是 build.yml 打包的 → 不換")
 ok((U.verify(dest, rel, gh_ok([att(repo="https://github.com/someone/fork")]), REPO, lock) or "").startswith("②"), "② 別人的 repo 打包的 → 不換")
+ok((U.verify(dest, rel, gh_ok([att(ref="refs/heads/other")]), REPO, lock) or "").startswith("②"), "② 不是從 main 打包的 → 不換")
 ok((U.verify(dest, rel, gh_ok([]), REPO, lock) or "").startswith("②"), "② 沒有簽章紀錄 → 不換")
 ok((U.verify(dest, rel, gh_ok(None), REPO, lock) or "").startswith("②"), "② 查不到（404）→ 不換")
 ok((U.verify(dest, rel, gh_ok([att(typ="https://cyclonedx.org/bom")]), REPO, lock) or "").startswith("②"), "② 只有 SBOM 沒有打包紀錄 → 不換")
