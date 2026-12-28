@@ -143,3 +143,8 @@ Master 算整檔 SHA-256：對 → 搬進下載資料夾（檔名重新清理、
 
 - 心跳 `resources` 可多 `named`：節點自己宣告的資源 `{"gpu": 1, "pysam": 1}`（名字小寫英數 `. _ -`、最多 16 種、數量 1～1024；節點小視窗「自訂資源」設定，存在 `named_resources`）。跟 1.4 一樣**只送給 Master ≥ 1.5**（`NAMED_MIN_PROTOCOL`）。
 - 任務 manifest `requirements.resources`（選填，同樣格式）：排程只派給「宣告數量 − 正在跑的任務佔掉的」還夠的節點，不夠的排除原因 `resource`。沒寫這個欄位的任務跟以前完全一樣（舊節點照樣收）。
+
+# Nexus 0.9.0（M1：自動核對；協定還是 1.5，格式沒變）
+
+- 心跳 `running` 的意思變寬：執行中＋做完了但回報還沒送到＋傳回中（最多 64 個）。Master 連續兩次沒看到，就判定任務不見了（`NODE_LOST_TASK`，規則見 [12](12-自動核對與故障模擬.md)）。
+- 節點會用**同一個 `event_id` 和 `seq`** 補送結束類的事件，可能隔好幾天；回 200（含 `duplicate`、`stale`）或 `TASK_NOT_FOUND`、`TASK_NOT_ASSIGNED`、`INVALID_TRANSITION`、`EVENT_OUT_OF_ORDER`、`SCHEMA_INVALID`、`PAYLOAD_TOO_LARGE` 就不再送，其他錯誤會再試。

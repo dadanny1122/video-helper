@@ -163,3 +163,57 @@ def test_finished_then_killed_while_master_is_down(m, nodes, tmp_path):
     assert wait_for(lambda: st(m, t2["task_id"]) == "SUCCEEDED", 60), m.tasks.get(t2["task_id"])
     assert n.runs(t2["task_id"]) == 1
     assert wait_for(lambda: t2["task_id"] not in open(box, encoding="utf-8").read(), 10)
+
+
+@pytest.fixture
+def agent(m, tmp_path):
+    """同一個程序裡的節點（可以直接看它的狀態）"""
+    from nexus.core.config import Config
+    from nexus.worker.agent import WorkerAgent
+    from nexus.worker.credstore import CredStore
+    os.environ["VH_NEXUS_ROOT"] = str(tmp_path / "pc-in")
+    c = Config("worker")
+    c["download_dir"] = str(tmp_path / "pc-in" / "dl")
+    a = WorkerAgent(c, CredStore(str(tmp_path / "pc-in" / "identity")), heartbeat_seconds=1, poll_seconds=0.3)
+    a.executor.poll_wait = 1
+    a.start()
+    a.pair(m.url, m.registry.pair.new(), "pc-in")
+    m.registry.approve(a.store.state["device_id"], "owner", "ok")
+    assert wait_for(lambda: m.registry.tr.capabilities(a.store.state["device_id"]))
+    yield a
+    a.stop(disconnect=False)
+
+
+def test_waiting_report_is_listed_but_does_not_take_a_slot(m, agent, tmp_path):
+    """Master 收回報一直出錯：任務留在心跳裡（不會被判定不見），但照樣接下一個；好了以後補送，傳回也接得上"""
+    m.dispatcher.incoming.dest_dir = lambda: str(tmp_path / "recv")
+    real, broken = m.dispatcher.event, [True]
+
+    def event(dev, task_id, body):
+        if broken[0] and body["type"] == "UPLOADING":
+            raise NexusError("INTERNAL_ERROR")
+        return real(dev, task_id, body)
+    m.dispatcher.event = event
+    t = m.tasks.create("test.file", {"size_mb": 1, "return_to_master": True})
+    did = agent.store.state["device_id"]
+    assert wait_for(lambda: agent.executor.outbox.task_ids() == [t["task_id"]] and not agent.executor.running_ids(), 40)
+    assert wait_for(lambda: m.registry.last_running.get(did) == [t["task_id"]])
+    t2 = m.tasks.create("test.echo", {"text": "插隊"})
+    assert agent.executor.check({**m.dispatcher._offer_msg(t2, dict(attempt_id="a", lease_id="l", lease_expires_at=""))}) == ""
+    time.sleep(6)                                                    # 比寬限（4 秒）＋兩次心跳久
+    assert st(m, t["task_id"]) == "RUNNING"
+    broken[0] = False
+    assert wait_for(lambda: st(m, t["task_id"]) == "SUCCEEDED", 90), m.tasks.get(t["task_id"])
+    assert m.tasks.get(t["task_id"])["attempt_count"] == 1 and json.loads(m.tasks.get(t["task_id"])["result_json"])["returned"]
+    assert wait_for(lambda: st(m, t2["task_id"]) == "SUCCEEDED", 30)
+
+
+def test_pairing_again_drops_reports_of_the_old_identity(m, agent):
+    box = agent.executor.outbox
+    old = agent.store.state["device_id"]
+    ev = {"event_id": "e", "task_id": "t", "attempt_id": "a", "seq": 1, "type": "SUCCEEDED", "data": {}}
+    agent.executor._stop.set()                                       # 先不要補送
+    assert box.add(old, ev)
+    agent.pair(m.url, m.registry.pair.new(), "pc-in")
+    assert box.task_ids() == [] and agent.store.state["device_id"] != old
+    assert not box.add(old, ev) and "SUCCEEDED" not in open(box.path, encoding="utf-8").read()
