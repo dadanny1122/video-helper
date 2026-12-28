@@ -74,6 +74,12 @@ class DownloadGateTest {
         assertEquals("download.bin", DownloadGate.fileName(null, "blob:https://www.pornhub.com/123"))
         assertEquals("download.bin", DownloadGate.fileName("attachment; filename=\"...\"", "https://x/"))
         assertEquals(120, DownloadGate.fileName("attachment; filename=\"" + "x".repeat(300) + "\"", "https://x/").length)
+        // 文字方向控制字元可以讓「…apk」看起來像「…mp4」，一律換掉
+        for (c in "\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069") {
+            val enc = java.net.URLEncoder.encode(c.toString(), "UTF-8")
+            assertEquals("a_4pm.apk", DownloadGate.fileName("attachment; filename*=UTF-8''a${enc}4pm.apk", "https://x/y"))
+            assertEquals("a_4pm.apk", DownloadGate.fileName(null, "https://x/a${enc}4pm.apk"))
+        }
     }
     @Test fun sourceTextNeverFullUrl() {
         assertEquals("ev.phncdn.com", DownloadGate.sourceText("https://ev.phncdn.com/v/240P.mp4?ip=1.2.3.4"))
