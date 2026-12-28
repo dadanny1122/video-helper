@@ -22,6 +22,7 @@ on:
       - '.github/userscript_mobile_test.js'
       - '.github/userscript_later_test.js'
       - '.github/userscript_feedback_test.js'
+      - '.github/userscript_storage_test.js'
       - '.github/selflearn_test.js'
       - '.github/feedback_test.*'
       - '.github/feedback/**'
@@ -81,6 +82,8 @@ jobs:
         run: node .github/userscript_report_test.js video-helper.user.js
       - name: Download-later test (only page URL and title are sent)
         run: node .github/userscript_later_test.js video-helper.user.js
+      - name: Storage test (no cross-site data in page localStorage)
+        run: node .github/userscript_storage_test.js video-helper.user.js
       - name: Self-learn test (site redesign, wrong video, nothing private stored)
         run: node .github/selflearn_test.js video-helper.user.js
       - name: Feedback tests (word rule, Worker, script dialog)
