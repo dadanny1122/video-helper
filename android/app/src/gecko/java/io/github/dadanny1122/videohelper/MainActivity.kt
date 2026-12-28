@@ -46,6 +46,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 「最近使用」不留畫面縮圖（自己截圖不受影響）
+        if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         TestHooks.beforeStart(this, prefs, PREF_VH)     // P2-8：只有 debug 版有作用（模擬器 CI）
         val rt = runtime(this)
         shell = Shell(this, { current?.loadUri(it) }) { anchor -> showMenu(anchor) }
