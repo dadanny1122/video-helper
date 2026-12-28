@@ -5,6 +5,7 @@ Worker 端任務執行（06-V2 §8）：長輪詢 inbox → 自己再檢查一�
   ・video.download（V3）：交給 nexus.sandbox.runner 在沙箱子程序裡跑；沙箱不能用就不宣稱支援
   ・自己也守執行時間上限（逾時就停、回報 TIMED_OUT）；收到取消就停、回報 CANCELLED
   ・事件送失敗會用同一個 event_id 重送（Master 會去重）
+  ・M1：做完、失敗、取消、開始傳回——送出前先存硬碟（nexus.worker.outbox），送不出去就由補送執行緒接手，節點重開也會送
   ・V4 傳回：下載完 → 回報 UPLOADING（附檔案清單）→ nexus.worker.uploader 分段傳 → SUCCEEDED → Master 驗證成功才刪節點這份
     傳回不佔「同時下載」名額；節點關掉不算失敗（Master 等它回來，inbox 會提醒接著傳）
 """
@@ -21,6 +22,7 @@ from nexus.core.config import mode_dir, worker_profile
 from nexus.core.errors import NexusError
 from nexus.tasks import adapters, manifest
 from nexus.worker.client import NexusClient
+from nexus.worker.outbox import DURABLE, Outbox
 
 log = logging.getLogger("nexus.worker.exec")
 
@@ -249,6 +251,11 @@ class Executor:
         self._thread = None
         self._client = None
         self._client_key = None
+        # M1：還沒送到 Master 的回報，跟這個節點的設定檔放一起（每個 profile 各自一份）
+        cfg_path = getattr(getattr(agent, "cfg", None), "path", None)
+        self.outbox = Outbox(os.path.join(os.path.dirname(cfg_path) if cfg_path else mode_dir("worker"), "outbox.json"),
+                             getattr(getattr(agent, "store", None), "state", {}).get("device_id"))
+        self._out_thread = None
 
     # ---- 對外 ----
     def refresh_versions(self):
@@ -264,6 +271,8 @@ class Executor:
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="nexus-exec", daemon=True)
         self._thread.start()
+        self._out_thread = threading.Thread(target=self._outbox_loop, name="nexus-outbox", daemon=True)
+        self._out_thread.start()
 
     def stop(self, cancel_running=True):
         self._stop.set()
@@ -271,12 +280,22 @@ class Executor:
             self.cancel_all()
         if self._client:
             self._client.close()
-        if self._thread:
-            self._thread.join(timeout=3)
+        for th in (self._thread, self._out_thread):
+            if th:
+                th.join(timeout=3)
 
     def running_ids(self) -> list[str]:
         with self.lock:
             return list(self.running)
+
+    def reported_ids(self) -> list[str]:
+        """
+        心跳要報給 Master 的「還在我手上」：執行中＋回報還沒送到＋傳回中。Master 連續兩次沒看到就會判定任務不見了（M1）。
+        一定要先看 running 再看 outbox：任務是「先存進 outbox、才離開 running」，反過來看會有空檔。
+        """
+        with self.lock:
+            run, up = list(self.running), list(self.uploads)
+        return list(dict.fromkeys(run + self.outbox.task_ids() + up))[:64]       # 協定上限 64；傳回中的排最後（只影響取消中的任務）
 
     def summary(self) -> list[dict]:
         with self.lock:
@@ -336,6 +355,35 @@ class Executor:
                 self._stop.wait(min(30, backoff))
                 backoff *= 2
 
+    def _outbox_loop(self):
+        """補送：自己一條執行緒、一條連線，不擋拿任務和取消。連不上 Master 時心跳是 RECONNECTING，這時也要試（Master 可能剛開）"""
+        c = None
+        while not self._stop.is_set():
+            ev = None
+            if self.agent.state in ("ACTIVE", "RECONNECTING") and self.agent.store.has_credential():
+                ev = self.outbox.due()
+            if ev is None or self._stop.is_set():            # 關閉中不送新的（留在硬碟，下次開再送）
+                if ev:
+                    self.outbox.settle(ev["event_id"], ConnectionError("節點關閉中"))
+                if c:
+                    c.close()                                # 沒東西送就不佔著 Master 的連線；憑證更新後也會用新的
+                    c = None
+                self._stop.wait(1)
+                continue
+            err = None
+            try:
+                c = c or self._new_client()
+                c.task_event(ev["task_id"], ev["attempt_id"], ev["seq"], ev["type"], ev["data"], event_id=ev["event_id"])
+            except Exception as e:
+                err = e
+                if not isinstance(e, NexusError) and c:
+                    c.close()
+                    c = None
+            if self.outbox.settle(ev["event_id"], err) and err is None:
+                log.info("補送成功：任務 %s %s", ev["task_id"][:8], ev["type"])
+        if c:
+            c.close()
+
     def _handle(self, m: dict):
         if m.get("kind") == "cancel":
             with self.lock:
@@ -383,7 +431,7 @@ class Executor:
             return "ADAPTER_UNSUPPORTED"                               # AT-018
         if not self.agent.cfg.get("accept_tasks", True):
             return "NOT_ACCEPTING"
-        if len(self.running_ids()) >= max(1, int(self.agent.cfg.get("max_concurrency", 1) or 1)):
+        if len(self.running_ids()) >= max(1, int(self.agent.cfg.get("max_concurrency", 1) or 1)) or self.outbox.crowded():
             return "FULL"
         res = self.agent.probe.snapshot()
         req = mf["requirements"]
@@ -399,29 +447,40 @@ class Executor:
     def _sender(self, task_id: str, attempt_id: str, entry: dict, start_seq: int = 0):
         seq = [start_seq]
         conn = [None]
+        did = self.agent.store.state["device_id"]                # 任務是這個身分接的；中途重新配對就不存（新身分不能替它回報）
 
         def send(etype, data=None):
+            """回傳 Master 的回覆；送不出去回 {}（DURABLE 的已經存著，補送執行緒會接手）"""
             seq[0] += 1
             eid = str(uuid.uuid4())
+            kept = etype in DURABLE and self.outbox.add(did, {"event_id": eid, "task_id": task_id, "attempt_id": attempt_id,
+                                                              "seq": seq[0], "type": etype, "data": data})
+            err = None
             for i in range(5):                                   # 同一個 event_id 重送，Master 會去重
                 try:
                     if conn[0] is None:
                         conn[0] = self._new_client()
                     r = conn[0].task_event(task_id, attempt_id, seq[0], etype, data, event_id=eid)
+                    if kept:
+                        self.outbox.settle(eid)
                     if r.get("stop") and etype in ("PREPARING", "RUNNING", "PROGRESS"):
                         entry["cancel"].set()
                     return r
                 except NexusError as e:
+                    err = e
                     if e.code in ("EVENT_OUT_OF_ORDER", "INVALID_TRANSITION", "TASK_NOT_ASSIGNED", "TASK_NOT_FOUND",
                                   "CREDENTIAL_REVOKED", "CREDENTIAL_EXPIRED", "CREDENTIAL_MISMATCH", "DEVICE_NOT_ACTIVE"):
                         entry["cancel"].set()                    # 送不出去也不該再送：停
-                        return {}
+                        break
                     time.sleep(min(5, 0.5 * 2 ** i))
-                except Exception:
+                except Exception as e:
+                    err = e
                     if conn[0]:
                         conn[0].close()
                     conn[0] = None
                     time.sleep(min(5, 0.5 * 2 ** i))
+            if kept and not self.outbox.settle(eid, err):
+                log.info("任務 %s 的 %s 現在送不出去，先存著，之後補送", task_id[:8], etype)
             return {}
 
         def close():
@@ -454,7 +513,8 @@ class Executor:
             if mf["params"].get("return_to_master") and isinstance(result, dict) and result.get("files"):
                 r = send("UPLOADING", {"result": result})
                 if r.get("status") != "UPLOADING":
-                    log.info("Master 不收任務 %s 的傳回（%s）", task_id[:8], r.get("status"))
+                    # 沒送到的話 outbox 會補送；Master 收到後會提醒這台接著傳（_resume_upload）
+                    log.info("任務 %s 先不傳回（Master：%s）", task_id[:8], r.get("status") or "還沒收到")
                     return
                 handed_over[0] = True                   # 名額讓出來：傳回改在 uploads 裡算
                 with self.lock:

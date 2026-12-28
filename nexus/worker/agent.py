@@ -49,12 +49,11 @@ class WorkerAgent:
         self._thread = None
         self._client = None
         self.lock = threading.Lock()
-        # V2：資源回報＋執行中任務（Executor 在 PR6 接上；沒有就回空清單）
+        # V2：資源回報＋執行任務
         from nexus.worker.resources import ResourceProbe
         self.probe = ResourceProbe(self.store.dir)
         from nexus.worker.executor import Executor
         self.executor = Executor(self)
-        self.running_ids = self.executor.running_ids
 
     # ---- 對外 ----
     def _set(self, state, detail=""):
@@ -109,6 +108,7 @@ class WorkerAgent:
                 self._client.close()
                 self._client = None
             self.store.new_identity()
+            self.executor.outbox.bind(None)             # 舊身分還沒送到的回報，新的 Master 不會認得 → 清掉
             key = self.store.ensure_key()
             self.cfg["master_url"], self.cfg["device_name"] = master_url, device_name
             self.cfg.save()
@@ -129,6 +129,7 @@ class WorkerAgent:
                 c.close()
             self.store.save(device_id=r["device_id"], master_url=master_url, registration_token=r["registration_token"],
                             master_ca_fingerprint=r["master_ca_fingerprint"], status="PENDING")
+            self.executor.outbox.bind(r["device_id"])
             self._set("PENDING", "等待 Master 那邊核准")
             self._wake.set()
             return r
@@ -248,7 +249,7 @@ class WorkerAgent:
         return self._client
 
     def capabilities(self) -> dict:
-        running = list(self.running_ids())
+        running = self.executor.reported_ids()
         mc = max(1, min(4, int(self.cfg.get("max_concurrency", 1) or 1)))
         from nexus.worker.executor import sandbox_status
         sb = sandbox_status()
@@ -257,7 +258,8 @@ class WorkerAgent:
         res.update(self._hardening_fields())
         res.update(self._named_fields())
         return {"resources": res, "adapters": dict(self.executor.versions),
-                "max_concurrency": mc, "accepting": bool(self.cfg.get("accept_tasks", True)), "running": running}
+                "max_concurrency": mc, "running": running,
+                "accepting": bool(self.cfg.get("accept_tasks", True)) and not self.executor.outbox.crowded()}
 
     def _hardening_fields(self) -> dict:
         """APEX PR2：強隔離偵測結果。舊 Master（協定 < 1.4）看到不認得的欄位會整份能力丟掉 → 只送給 1.4 以上"""
