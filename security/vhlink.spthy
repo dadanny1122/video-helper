@@ -1,0 +1,158 @@
+theory vhlink
+begin
+
+/*
+ Video Helper「手機連動」配對與簽章協定的正式證明（Tamarin Prover）
+
+ 怎麼跑（Linux／macOS／WSL；tamarin-prover 1.12.0＋Maude 3.5.1）：
+   LC_ALL=C.UTF-8 tamarin-prover --prove security/vhlink.spthy
+   反證加 -D=NOCOMMIT、-D=NOBIND、-D=NOCONFIRM、-D=NONONCE（一次一個），每次約 2～6 秒
+
+ 結果（通過＝證明沒有攻擊；找到攻擊＝工具給出步驟）：
+   版本                                  只配對我的手機  手機只認我的電腦  電腦只聽我的手機  指令不重複
+   完整版                                通過            通過              通過              通過
+   NOCOMMIT  手機不先承諾就送隨機數      找到攻擊        找到攻擊          找到攻擊          通過
+   NOBIND    6 位數沒算進電腦指紋        通過            找到攻擊          通過              通過
+   NOCONFIRM 手機不問電腦有沒有配對完成  通過            找到攻擊          通過              通過
+   NONONCE   電腦不記用過的 nonce        通過            通過              通過              找到攻擊
+ model_works：正常流程真的走得完（不是因為什麼都做不了才「安全」）。
+
+ 對照程式：vh_link.py（_pair_start／_pair_reveal／confirm／authenticate）、
+           PcLink.kt（PcPairing、PcClient）、PcHome.kt（「電腦有沒有顯示配對完成」）
+
+ 假設（對攻擊者放得比現實寬）：
+  - 網路全歸攻擊者：當成沒有 TLS，訊息可看可改；手機看到哪把伺服器公鑰由攻擊者決定
+  - 6 位數是弱雜湊：知道另外三個輸入的話，能湊出第四個，讓號碼變成任何指定值（gS、gP、gNp、gNc）
+  - 電腦不檢查「號碼只能對到一支」，也沒有次數上限
+  - 可信的只有：兩個實體畫面、使用者只打自己手機的號碼、手機私鑰拿不出 Keystore
+
+ 證明不含、另外看的兩件事：
+  - 純靠運氣猜中號碼：冒充者一輪最多 10 個嘗試，使用者每打一次號碼約十萬分之一（10/1,000,000）中招
+    （把號碼縮成 3 位數的實測見 research/break-link 的 pair_attack.py：60/6000，跟理論一致）
+  - 時間：模型裡 nonce 永遠記得。程式記 11 分鐘、只收誤差 5 分鐘內的請求，所以清掉的不會再被收
+    （前提是電腦時鐘沒被往回調）；重開電腦版後不收啟動前簽的請求（手機時鐘比電腦快幾秒，就只剩那幾秒）
+*/
+
+builtins: hashing, signing
+
+functions: sas/4, gS/4, gP/4, gNp/4, gNc/4
+
+equations:
+  sas(h(gS(c, p, n, m)), p, n, m) = c,
+  sas(s, h(gP(c, s, n, m)), n, m) = c,
+  sas(s, p, gNp(c, s, p, m), m) = c,
+  sas(s, p, n, gNc(c, s, p, n)) = c
+
+restriction Equality: "All x y #i. Eq(x, y) @i ==> x = y"
+
+#ifdef NONONCE
+#else
+restriction NonceOnce: "All x #i #j. Once(x) @i & Once(x) @j ==> #i = #j"
+#endif
+
+// ---------- 電腦的長期金鑰 ----------
+#ifdef NOBIND
+rule PC_Identity:
+  [ Fr(~skS) ] --> [ !PC(~skS, 'nobind'), Out(pk(~skS)) ]
+#else
+rule PC_Identity:
+  [ Fr(~skS) ] --> [ !PC(~skS, h(pk(~skS))), Out(pk(~skS)) ]
+#endif
+
+// ---------- 手機開始配對（每次做新金鑰） ----------
+#ifdef NOCOMMIT
+rule Phone_Start:
+  [ Fr(~skP), Fr(~Np), In(srvpk) ]
+  --[ PhoneStart(~skP) ]->
+  [ PhoneWait(~skP, h(srvpk), ~Np), Out(<'start', pk(~skP), ~Np>) ]
+#else
+rule Phone_Start:
+  [ Fr(~skP), Fr(~Np), In(srvpk) ]
+  --[ PhoneStart(~skP) ]->
+  [ PhoneWait(~skP, h(srvpk), ~Np), Out(<'start', pk(~skP), h(<'vhlink-commit', h(pk(~skP)), ~Np>)>) ]
+#endif
+
+// ---------- 電腦收到開始、揭露 ----------
+rule PC_Start:
+  [ !PC(skS, sfp), In(<'start', pub, com>), Fr(~Nc) ]
+  -->
+  [ PCS1(skS, sfp, pub, com, ~Nc), Out(<'nonce', ~Nc>) ]
+
+#ifdef NOCOMMIT
+rule PC_Reveal:
+  [ PCS1(skS, sfp, pub, Np, Nc), In(<'reveal', Np>) ]
+  -->
+  [ PCS2(skS, pub, sas(sfp, h(pub), Np, Nc)) ]
+#else
+rule PC_Reveal:
+  [ PCS1(skS, sfp, pub, com, Nc), In(<'reveal', Np>) ]
+  --[ Eq(com, h(<'vhlink-commit', h(pub), Np>)) ]->
+  [ PCS2(skS, pub, sas(sfp, h(pub), Np, Nc)) ]
+#endif
+
+// ---------- 手機收到電腦的隨機數，畫面顯示號碼 ----------
+#ifdef NOBIND
+rule Phone_ShowCode:
+  let code = sas('nobind', h(pk(skP)), Np, Nc) in
+  [ PhoneWait(skP, S, Np), In(<'nonce', Nc>) ]
+  -->
+  [ Out(<'reveal', Np>), !PhoneShows(skP, code), PhoneAsk(skP, S) ]
+#else
+rule Phone_ShowCode:
+  let code = sas(S, h(pk(skP)), Np, Nc) in
+  [ PhoneWait(skP, S, Np), In(<'nonce', Nc>) ]
+  -->
+  [ Out(<'reveal', Np>), !PhoneShows(skP, code), PhoneAsk(skP, S) ]
+#endif
+
+// ---------- 使用者把自己手機上的號碼打進自己的電腦 ----------
+rule User_Types_PC_Approves:
+  [ !PhoneShows(skP, code), PCS2(skS, pub, code) ]
+  --[ PCPaired(skS, pub, skP) ]->
+  [ !PCKey(skS, pub), PCScreenDone(skP) ]
+
+// ---------- 手機記住電腦 ----------
+#ifdef NOCONFIRM
+rule Phone_Remembers:
+  [ PhoneAsk(skP, S), In('approved') ]
+  --[ PhonePinned(skP, S) ]->
+  [ !PhonePaired(skP, S) ]
+#else
+rule Phone_Remembers:
+  [ PhoneAsk(skP, S), In('approved'), PCScreenDone(skP) ]
+  --[ PhonePinned(skP, S) ]->
+  [ !PhonePaired(skP, S) ]
+#endif
+
+// ---------- 配對後的指令（簽章含電腦指紋、路徑、nonce、內容雜湊） ----------
+rule Phone_Send:
+  [ !PhonePaired(skP, S), Fr(~n), Fr(~body) ]
+  --[ PhoneSent(skP, S, ~body, ~n) ]->
+  [ Out(<'req', h(pk(skP)), ~n, ~body, sign(<'vhlink1', S, 'POST', 'jobs', ~n, h(~body)>, skP)>) ]
+
+rule PC_Exec:
+  [ !PCKey(skS, pub), In(<'req', h(pub), n, body, sig>) ]
+  --[ Eq(verify(sig, <'vhlink1', h(pk(skS)), 'POST', 'jobs', n, h(body)>, pub), true)
+    , Accept(skS, pub, body, n), Once(<skS, pub, n>) ]->
+  [ ]
+
+// ---------- 要證明的事 ----------
+lemma model_works: exists-trace
+  "Ex skS skP S body n #i #j #k.
+     PCPaired(skS, pk(skP), skP) @i & PhonePinned(skP, S) @j & S = h(pk(skS)) & Accept(skS, pk(skP), body, n) @k"
+
+lemma pc_pairs_only_my_phone:
+  "All skS pub skP #i. PCPaired(skS, pub, skP) @i ==> pub = pk(skP)"
+
+lemma phone_trusts_only_my_pc:
+  "All skP S #i. PhonePinned(skP, S) @i
+     ==> (Ex skS #j. PCPaired(skS, pk(skP), skP) @j & S = h(pk(skS)) & #j < #i)"
+
+lemma pc_obeys_only_my_phone:
+  "All skS pub body n #i. Accept(skS, pub, body, n) @i
+     ==> (Ex skP #j. PhoneSent(skP, h(pk(skS)), body, n) @j & pub = pk(skP) & #j < #i)"
+
+lemma no_command_runs_twice:
+  "All skS pub body n #i #j. Accept(skS, pub, body, n) @i & Accept(skS, pub, body, n) @j ==> #i = #j"
+
+end
