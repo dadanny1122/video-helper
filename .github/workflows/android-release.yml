@@ -143,6 +143,7 @@ jobs:
           python3 -I .github/android_release_check.py "dist/$APK"
           python3 -I .github/android_release.py meta "dist/$APK" in/libs dist
       - name: Sign build provenance
+        id: prov
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2.4.0
         with:
           subject-path: |
@@ -153,6 +154,10 @@ jobs:
         with:
           subject-path: dist/${{ env.APK }}
           sbom-path: dist/sbom-android.cdx.json
+      - name: Keep the provenance file (goes on the release page)
+        env:
+          BUNDLE: ${{ steps.prov.outputs.bundle-path }}
+        run: cp "$BUNDLE" "dist/$APK.intoto.jsonl"
       - name: Verify attestation
         run: |
           for i in 1 2 3 4 5 6; do
@@ -180,6 +185,7 @@ jobs:
             dist/SHA256SUMS
             dist/components-android.lock.json
             dist/sbom-android.cdx.json
+            dist/${{ env.APK }}.intoto.jsonl
       - name: Desktop "latest" release is untouched
         if: always() && steps.before.outputs.tag != ''
         env:
