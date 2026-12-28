@@ -1400,7 +1400,8 @@ def _attest_info(att):
         pred = st.get("predicate") or {}
         wf = ((pred.get("buildDefinition") or {}).get("externalParameters") or {}).get("workflow") or {}
         run = ((pred.get("runDetails") or {}).get("metadata") or {}).get("invocationId") or ""
-        return {"type": st.get("predicateType", ""), "workflow": wf.get("path", ""), "repo": wf.get("repository", ""), "run": run}
+        return {"type": st.get("predicateType", ""), "workflow": wf.get("path", ""), "repo": wf.get("repository", ""), "run": run,
+                "ref": wf.get("ref", "")}
     except Exception:
         return {}
 
@@ -1422,7 +1423,9 @@ def verify_self(exe=None, gh=None):
         return dict(r, state="error", text=f"連不到 GitHub（{code}），請稍後再試")
     atts = (data or {}).get("attestations") or []
     infos = [_attest_info(a) for a in atts]
-    prov = [i for i in infos if "provenance" in i.get("type", "") or "slsa" in i.get("type", "")]
+    # 只認本專案 build.yml 在 main 打包的（跟一鍵更新 vh_updater.py 一樣）
+    prov = [i for i in infos if ("provenance" in i.get("type", "") or "slsa" in i.get("type", ""))
+            and i.get("workflow", "").endswith(".github/workflows/build.yml") and i.get("ref") == "refs/heads/main"]
     r["attestations"] = len(atts)
     if prov:
         r["run"] = prov[0].get("run", "")
@@ -1430,7 +1433,7 @@ def verify_self(exe=None, gh=None):
     code2, rel = gh(f"https://api.github.com/repos/{REPO}/releases/tags/v{VERSION}")
     asset = next((a for a in (rel or {}).get("assets", []) if a.get("name") == "VideoHelper.exe"), None) if code2 == 200 else None
     r["release_sha256"] = ((asset or {}).get("digest") or "").removeprefix("sha256:")
-    if not atts:
+    if not prov:
         return dict(r, state="bad", text="❌ GitHub 查不到這個 EXE 的打包紀錄：可能被改過，或不是從官方發布頁下載的。建議重新從發布頁下載。")
     if r["release_sha256"] and r["release_sha256"] != sha:
         return dict(r, state="warn", text=f"⚠ 有打包紀錄，但跟 v{VERSION} 發布頁上的指紋不一樣（可能是同版本重新打包、或發布頁被動過）")
