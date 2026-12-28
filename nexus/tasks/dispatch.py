@@ -8,6 +8,7 @@
   ・所有狀態改變都經 TaskService（同交易寫稽核）
   ・V4 傳回：RUNNING → UPLOADING（結果先驗格式、存下檔名／大小／雜湊）→ 節點分段上傳（nexus.master.incoming）
     → 全部收齊且雜湊對了，節點送 SUCCEEDED → VERIFYING → SUCCEEDED。UPLOADING 時節點離線不判 UNKNOWN，等 24 小時
+  ・M1 自動核對（docs/nexus/12）：節點在線上、連續兩次心跳都說沒有這個任務 → 證實不見了 → LOST，能重試就重派
 """
 import datetime as dt
 import hashlib
@@ -18,6 +19,7 @@ import re
 import threading
 import uuid
 
+from nexus import OUTBOX_MIN_AGENT, version_tuple
 from nexus.core.config import mode_dir
 from nexus.core.errors import NexusError
 from nexus.core.models import parse_utc, utcnow
@@ -40,6 +42,12 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 UPLOAD_EXPIRY_SECONDS = 24 * 3600      # D7：傳回 24 小時沒進展就放棄（檔案留在節點）
 UPLOAD_NUDGE_SECONDS = 60              # 傳回中卻 60 秒沒動靜 → inbox 提醒節點接著傳（節點重開、斷線後）
 FILE_TASKS = ("video.download", "test.file")
+# M1 自動核對：接受任務（或最後一個事件）之後多久，才開始相信心跳說「沒有這個任務」。
+#   節點等 ACK 回覆最多 35 秒（executor.client 的連線逾時），這段時間它可能「等一下才開始」→ 一定要比 35 大
+RECONCILE_GRACE_SECONDS = 45
+# Master 重開後，先等節點把關機期間做完的結果補送過來（節點最多 30 秒試一次），再判斷之前接的任務有沒有逾時
+BOOT_GRACE_SECONDS = 120
+CANCEL_REQUESTED = "CANCEL_REQUESTED"    # UNKNOWN 任務的 error_code：失聯前使用者已經按了取消（節點回來不能重跑它）
 
 
 def wants_return(t: dict) -> bool:
@@ -77,6 +85,7 @@ class Dispatcher:
         self.rate_limit_mbps = lambda: 0
         self.on_returned = None
         self._nudged = {}
+        self.booted_at = _now().replace(microsecond=0)     # 資料庫的時間只到秒，比較時要一樣
 
     # ---------- 背景迴圈：排程＋清查 ----------
     def start(self):
@@ -246,16 +255,21 @@ class Dispatcher:
         st = S(t["status"])
         if st in DONE:
             return t                                  # 已經結束（例如 Master 先判逾時）：晚到的回報只記錄，不改結果
-        if st == S.UNKNOWN and etype in ("RUNNING", "PROGRESS", "UPLOADING", "SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT"):
-            t = self.svc._transition(c, t, S.RUNNING, actor, "節點回來了，繼續回報")       # 規格表：UNKNOWN → RUNNING
+        if st == S.UNKNOWN:
+            cancelled = t["error_code"] == CANCEL_REQUESTED
+            t = self.svc._transition(c, t, S.RUNNING, actor, "節點回來了，繼續回報", error_code=None)       # 規格表：UNKNOWN → RUNNING
             self.tr.update_attempt(c, a["attempt_id"], status=A.RUNNING.value)
-            st = S.RUNNING
+            if cancelled:                             # 失聯前按過取消：接回「取消中」，不能忘記使用者要取消
+                t = self.svc._transition(c, t, S.CANCELLING, actor, "失聯前已經按了取消")
+            st = S(t["status"])
+            if etype in ("PREPARING", "RUNNING"):
+                return t
         if etype == "PREPARING":
             return self.svc._transition(c, t, S.PREPARING, actor)
         if etype == "RUNNING":
             if st == S.ACCEPTED:
                 t = self.svc._transition(c, t, S.PREPARING, actor)
-            if S(t["status"]) == S.CANCELLING:
+            if S(t["status"]) in (S.CANCELLING, S.RUNNING):       # RUNNING：失聯後「準備」先補到，已經接回執行中了
                 return t
             self.tr.update_attempt(c, a["attempt_id"], status=A.RUNNING.value, started_at=utcnow())
             return self.svc._transition(c, t, S.RUNNING, actor)
@@ -293,6 +307,9 @@ class Dispatcher:
             self.timeout_cancels.get(t["assigned_device_id"] or "", {}).pop(t["task_id"], None)
             if st == S.CANCELLING:
                 return self.svc._transition(c, t, S.CANCELLED, actor, "取消時剛好逾時")
+            if st in (S.ACCEPTED, S.PREPARING):       # 前面的「準備／開始」沒送到，只收到補送的逾時
+                t = self.svc._transition(c, t, S.PREPARING, actor) if st == S.ACCEPTED else t
+                t = self.svc._transition(c, t, S.RUNNING, actor)
             t = self.svc._transition(c, t, S.TIMED_OUT, actor, "超過執行時間上限")
             return self.svc._transition(c, t, S.FAILED, actor, "逾時", error_code="TIMED_OUT", error_message="超過執行時間上限")
         if etype == "FAILED":
@@ -488,6 +505,8 @@ class Dispatcher:
             if not a or not a["accepted_at"]:
                 continue
             limit = json.loads(t["manifest_json"])["limits"]["max_runtime_seconds"]
+            if parse_utc(a["accepted_at"]) < self.booted_at and (now - self.booted_at).total_seconds() < BOOT_GRACE_SECONDS:
+                continue                                  # Master 關機期間它可能早就做完了，等它補送
             if (now - parse_utc(a["accepted_at"])).total_seconds() > limit + TIMEOUT_GRACE_SECONDS:
                 self.timeout_cancels.setdefault(a["device_id"], {})[t["task_id"]] = a["attempt_id"]
                 changed += self._guard(lambda c, t=t, a=a: self._timeout(c, t, a))
@@ -502,6 +521,8 @@ class Dispatcher:
             if d["status"] == "ACTIVE" and d["connection_state"] in ("OFFLINE", "DISCONNECTED"):
                 changed += self._lose_tasks(d["device_id"], f"節點{'離線' if d['connection_state'] == 'OFFLINE' else '斷線'}",
                                             include_uploading=False)
+        # 5b) M1 自動核對：節點在線上，卻連續兩次心跳都沒有這個任務 → 真的不見了
+        changed += self._reconcile()
         # 6) V4：傳回 24 小時沒進展 → 失敗（檔案留在節點，可以「重新傳回」）
         for t in self.tr.list_tasks([S.UPLOADING.value]):
             prog = self.incoming.progress(t["task_id"])
@@ -520,6 +541,64 @@ class Dispatcher:
             if t:
                 self.svc.on_change(t)
         return changed
+
+    # ---------- M1 自動核對 ----------
+    def _reconcile(self) -> list:
+        out = []
+        tasks = self.tr.list_tasks([s.value for s in (S.ACCEPTED, S.PREPARING, S.RUNNING, S.CANCELLING, S.UNKNOWN)])
+        for t in tasks:
+            beats = self._idle_beats(t)
+            if beats:
+                out += self._guard(lambda c, t=t, beats=beats: self._lost_on_node(c, t, beats))
+        return [t for t in out if t]
+
+    def _idle_beats(self, t: dict):
+        """這台最近兩次心跳是不是都沒有這個任務；是就回傳較早那次的時間，不是回 None（還沒看寬限）"""
+        beats = list(self.reg.beats.get(t["assigned_device_id"]) or ())
+        if len(beats) < 2 or beats[0][1] >= beats[1][1]:      # 序號沒變大＝節點重開過，或舊心跳晚到 → 再等一次
+            return None
+        return None if any(t["task_id"] in b[2] for b in beats) else beats[0][0]
+
+    def _lost_on_node(self, c, t: dict, first_beat: dt.datetime):
+        """在交易裡再確認一次（中間可能剛好收到回報）→ attempt LOST；取消中的算取消，其他照失敗規則（能重試就重派）"""
+        cur = self.tr.get_task(t["task_id"], c)
+        a = self.tr.get_attempt(cur["current_attempt_id"], c) if cur["current_attempt_id"] else None
+        d = self.reg.repo.get_device(cur["assigned_device_id"], c) if cur["assigned_device_id"] else None
+        if cur["status"] != t["status"] or not a or not a["accepted_at"] or a["attempt_id"] != t["current_attempt_id"] \
+                or not d or d["status"] != "ACTIVE" or d["connection_state"] != "CONNECTED":
+            return None
+        last = c.execute("SELECT MAX(received_at) FROM task_events WHERE attempt_id=?", (a["attempt_id"],)).fetchone()[0]
+        since = max(parse_utc(a["accepted_at"]), parse_utc(last or a["accepted_at"]))
+        if (first_beat - since).total_seconds() < RECONCILE_GRACE_SECONDS:
+            return None                                       # 兩次心跳都要在寬限之後才收到，舊心跳不算
+        st, why = S(cur["status"]), "節點在線上，但連續兩次心跳都沒有這個任務（可能重開過）"
+        cancelled = st == S.CANCELLING or cur["error_code"] == CANCEL_REQUESTED
+        on_node = not cancelled and bool(self.incoming.of_task(cur["task_id"], c))      # 已經下載好、傳回到一半被暫停過
+        if on_node and st == S.UNKNOWN:
+            return None                                       # 檔案在節點上，重新下載反而浪費 → 照舊人工處理
+        self.tr.update_attempt(c, a["attempt_id"], status=A.LOST.value, ended_at=utcnow(), error_code="NODE_LOST_TASK")
+        self.timeout_cancels.get(a["device_id"], {}).pop(cur["task_id"], None)
+        if st == S.UNKNOWN:
+            cur = self.svc._transition(c, cur, S.RECONCILING, "dispatcher", why)
+        if cancelled:
+            self.incoming.discard_task(cur["task_id"], c, status="cancelled")
+            return self.svc._transition(c, cur, S.CANCELLED, "dispatcher", f"取消完成：{why}", error_code=None)
+        keeps = self._keeps_results(c, d, a)
+        if not keeps:
+            why += "；接這個任務的節點版本舊，做完也可能沒回報到，所以不自動重做，請看一下那台有沒有檔案"
+        return self.svc.fail_in_tx(c, cur, "NODE_LOST_TASK", why, "dispatcher", allow_retry=keeps and not on_node)
+
+    @staticmethod
+    def _keeps_results(c, d: dict, a: dict) -> bool:
+        """接這個任務的節點會不會把結果存著補送（會的話「不見了」＝真的沒做完）。接了之後才更新的也算舊版"""
+        seen = [d["agent_version"]]
+        for r in c.execute("SELECT details_json FROM audit_events WHERE resource_type='device' AND resource_id=?"
+                           " AND action='device.version_changed' AND ts>=?", (d["device_id"], a["accepted_at"])):
+            seen.append(json.loads(r[0]).get("previous"))
+        try:
+            return all(version_tuple(v) >= version_tuple(OUTBOX_MIN_AGENT) for v in seen)
+        except ValueError:
+            return False
 
     def _expire_upload(self, c, t):
         cur = self.tr.get_task(t["task_id"], c)
@@ -569,7 +648,8 @@ class Dispatcher:
                                                 current_attempt_id=None)
                 if a:
                     self.tr.update_attempt(c, a["attempt_id"], status=A.LOST.value)
-                return self.svc._transition(c, cur, S.UNKNOWN, "dispatcher", f"{why}，不知道任務有沒有跑完（不會自動重跑）")
+                mark = {"error_code": CANCEL_REQUESTED} if cur["status"] == S.CANCELLING.value else {}
+                return self.svc._transition(c, cur, S.UNKNOWN, "dispatcher", f"{why}，不知道任務有沒有跑完（等它回來再核對）", **mark)
             out += self._guard(fn)
         return out
 

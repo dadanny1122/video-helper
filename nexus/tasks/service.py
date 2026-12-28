@@ -154,7 +154,7 @@ class TaskService:
         return t
 
     def mark_failed(self, task_id: str, actor: str, reason: str) -> dict:
-        """UNKNOWN 的任務：人工確認後標記失敗（不自動重跑；V4 才做自動核對）"""
+        """UNKNOWN 的任務：人工確認後標記失敗（節點回來的話，派送層會自動核對；這是等不到它時的手動出口）"""
         if not reason or not reason.strip():
             raise NexusError("SCHEMA_INVALID", "要填理由")
         with self.db.tx() as c:
@@ -168,10 +168,10 @@ class TaskService:
         return t
 
     # ---------- 失敗與重試（派送層呼叫，在它的交易裡） ----------
-    def fail_in_tx(self, c, t: dict, error_code: str, message: str, actor: str) -> dict:
+    def fail_in_tx(self, c, t: dict, error_code: str, message: str, actor: str, allow_retry: bool = True) -> dict:
         """Attempt 失敗：先到 FAILED；能重試就再回 QUEUED（新 attempt 由排程器建立）"""
         t = self._transition(c, t, S.FAILED, actor, message[:300], error_code=error_code[:64], error_message=message[:1000])
-        if self.should_retry(t, error_code):
+        if allow_retry and self.should_retry(t, error_code):
             wait = self.retry_delay(t, error_code)
             at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=wait)).isoformat(timespec="seconds").replace("+00:00", "Z")
             note = f"，{wait:g} 秒後" if wait > 0 else ""

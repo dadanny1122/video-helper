@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 import uuid
+from collections import deque
 
 from nexus import MIN_AGENT_VERSION, MIN_PEER_PROTOCOL, protocol_compatible, version_tuple
 from nexus.core.enums import (
@@ -65,7 +66,9 @@ class DeviceRegistry:
         self.db, self.repo, self.ca, self.conns, self.cfg = db, repo, ca, connections, config
         from nexus.storage.task_repo import TaskRepo
         self.tr = TaskRepo(db)                 # V2：節點能力
-        self.last_running = {}                 # device_id → 心跳回報的執行中任務（給派送層核對）
+        self.last_running = {}                 # device_id → 心跳回報的執行中任務
+        # M1 自動核對：每台最近兩次心跳 (收到時間, 序號, 還在它手上的任務)。只放記憶體：Master 重開就重新看兩次
+        self.beats = {}
         self.on_device_change = lambda device_id, status: None   # V2：撤銷／暫停時通知派送層（任務改 UNKNOWN）
         self.pair = PairCode()
         self.lock = threading.Lock()           # 管理操作一次一個（樂觀鎖是第二道）
@@ -269,10 +272,13 @@ class DeviceRegistry:
                 self._audit(self.db.conn(), "capabilities.rejected", f"worker:{dev['device_id']}", dev["device_id"], "denied",
                             str(e.details.get("field", "")), correlation_id)
                 self.tr.clear_capabilities(dev["device_id"])
+                self.beats.pop(dev["device_id"], None)          # 看不懂的心跳不能拿來證明「沒在跑」
             if caps:
                 self.tr.upsert_capabilities(dev["device_id"], caps["resources"], caps["adapters"], caps["max_concurrency"],
                                             caps["accepting"])
                 self.last_running[dev["device_id"]] = caps["running"]
+                self.beats.setdefault(dev["device_id"], deque(maxlen=2)).append(
+                    (dt.datetime.now(dt.timezone.utc), sequence, frozenset(caps["running"])))
         was = dev["connection_state"]
         self.repo.touch_seen(dev["device_id"], sequence, ConnectionState.CONNECTED.value)
         if was != ConnectionState.CONNECTED.value:
@@ -281,6 +287,9 @@ class DeviceRegistry:
         if agent_version != dev["agent_version"] or protocol_version != dev["protocol_version"]:
             self.db.conn().execute("UPDATE devices SET agent_version=?, protocol_version=? WHERE device_id=?",
                                    (agent_version, protocol_version, dev["device_id"]))
+        if agent_version != dev["agent_version"]:            # 換版本留紀錄：任務是舊版節點接的，就不能照新版的規則自動重做
+            self._audit(self.db.conn(), "device.version_changed", f"worker:{dev['device_id']}", dev["device_id"], "ok", "",
+                        previous=dev["agent_version"], agent_version=agent_version)
         return {"status": dev["status"], "server_time": utcnow(), "heartbeat_seconds": 10,
                 "renew_recommended": self._renew_recommended(dev["device_id"])}
 
