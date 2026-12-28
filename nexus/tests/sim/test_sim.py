@@ -1,0 +1,103 @@
+"""
+M1 故障模擬（world.py）：
+  ・一批固定種子都不能違反規則；同一個種子結果要一模一樣
+  ・反向測試：把正式程式裡的保護拿掉，模擬器一定要抓得到（抓不到＝模擬器沒用）
+  ・驗收數字：節點被強制關掉又回來，任務多久離開「執行中」；做完時 Master 關 30 秒／10 分鐘
+CI 只跑一小批（全部加起來 60 秒內）；要跑多：python -m nexus.tests.sim.world --seeds 0:2000 --jobs 2
+"""
+import contextlib
+import inspect
+import re
+import textwrap
+
+import pytest
+
+from nexus.tasks import dispatch
+from nexus.tests.sim.world import Violation, finish_while_master_down, percentiles, recovery_time, run_seed
+from nexus.worker.executor import Executor
+from nexus.worker.outbox import Outbox
+
+CI_SEEDS = 60
+
+
+@contextlib.contextmanager
+def without(cls, method, old, new):
+    """改正式程式的原始碼（只在記憶體裡）：old 一定要剛好出現一次，程式改了、保護不見了，這裡就會先失敗"""
+    raw = cls.__dict__[method]
+    src = textwrap.dedent(inspect.getsource(getattr(cls, method)))
+    assert src.count(old) == 1, f"{cls.__name__}.{method} 找不到要拿掉的保護：{old}"
+    scope, code = {}, re.sub(r"^@staticmethod\n", "", src).replace(old, new)
+    exec(compile(code, f"<{method} 拿掉保護>", "exec"), getattr(cls, method).__globals__, scope)
+    setattr(cls, method, staticmethod(scope[method]) if isinstance(raw, staticmethod) else scope[method])
+    try:
+        yield
+    finally:
+        setattr(cls, method, raw)
+
+
+D = dispatch.Dispatcher
+# 名字 → (怎麼拿掉, 已知抓得到的種子)。先試已知的種子（快）；程式或劇本改了對不上，就從 0 開始找
+MUTANTS = {
+    "outbox 不存檔": (lambda: without(Outbox, "_save", "self._unsaved = False", "os.remove(self.path); self._unsaved = False"), (49,)),
+    "心跳不報還沒送到的": (lambda: without(Executor, "reported_ids", "self.outbox.task_ids()", "[]"), (7, 114)),
+    "不看寬限": (lambda: without(D, "_lost_on_node", "< RECONCILE_GRACE_SECONDS", "< 0"), (35, 83)),
+    "只看一次、舊心跳也算": (lambda: without(
+        D, "_idle_beats", "if len(beats) < 2",
+        "if beats:\n        return None if t['task_id'] in beats[-1][2] else _now()\n    if len(beats) < 2"), (35, 47)),
+    "不檢查 attempt 是否過期": (lambda: without(D, "event", 'if t["current_attempt_id"] != a["attempt_id"]:', "if False:"), (80, 100)),
+    "舊節點也自動重試": (lambda: without(D, "_keeps_results", "seen = [", "return True\n    seen = ["), (4, 24)),
+    "不管節點中途更新過版本": (lambda: without(D, "_keeps_results", 'seen.append(json.loads(r[0]).get("previous"))', "pass"), (24,)),
+    "失聯後忘記使用者按過取消": (lambda: without(D, "_lose_tasks", '{"error_code": CANCEL_REQUESTED}', "{}"), (75, 116)),
+}
+
+
+@pytest.mark.parametrize("start", range(0, CI_SEEDS, 20))
+def test_random_faults_never_break_the_rules(start):
+    for seed in range(start, start + 20):
+        run_seed(seed)                                   # 違反會丟 Violation：訊息裡有種子、重跑指令、最後幾步
+
+
+def test_same_seed_same_result():
+    a, b = run_seed(7), run_seed(7)
+    assert a["digest"] == b["digest"] and a["trace"] == b["trace"] and run_seed(8)["digest"] != a["digest"]
+
+
+@pytest.mark.parametrize("name", MUTANTS)
+def test_removing_a_protection_is_caught(name):
+    remove, known = MUTANTS[name]
+    with remove():
+        for seed in (*known, *range(150)):
+            try:
+                run_seed(seed)
+            except Violation as e:
+                assert f"--seed {seed} --trace" in str(e)          # 看得出怎麼重跑
+                break
+        else:
+            pytest.fail(f"拿掉「{name}」，150 個種子都沒抓到")
+    run_seed(seed)                                       # 保護放回去，同一個種子就沒事
+
+
+def test_killed_node_recovery_time():
+    """驗收 1：≤ 75 秒（正式的 10 秒心跳、45 秒寬限；修之前是執行上限 7200＋15 秒）"""
+    p = percentiles([recovery_time(s) for s in range(40)])
+    assert p["max"] <= 75, p
+
+
+def test_before_the_fix_it_took_two_hours(monkeypatch):
+    monkeypatch.setattr(dispatch.Dispatcher, "_reconcile", lambda self: [])
+    assert 7000 < recovery_time(1) < 7300
+
+
+@pytest.mark.parametrize("down", [30, 600])
+@pytest.mark.parametrize("kind", ["test.sleep", "test.file"])
+def test_finish_while_master_is_down(down, kind):
+    """驗收 2。第二種：執行上限很短，Master 回來時早就「超過上限」了，也要先等節點補送，不能直接判逾時"""
+    for seed in range(5):
+        for opts in ({}, {"max_runtime_seconds": 25}):
+            status, runs, _ = finish_while_master_down(seed, down, kind, **opts)
+            assert (status, runs) == ("SUCCEEDED", 1), (seed, opts)
+
+
+def test_without_boot_grace_the_finished_work_is_thrown_away(monkeypatch):
+    monkeypatch.setattr(dispatch, "BOOT_GRACE_SECONDS", 0)
+    assert finish_while_master_down(0, 100, max_runtime_seconds=25)[0] == "FAILED"
