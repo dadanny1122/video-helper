@@ -177,7 +177,7 @@ class PcScreen(private val a: Activity, private val page: () -> String?) {
     }
 
     private fun askAddress() {
-        val e = EditText(a).apply { hint = "例：192.168.1.5"; inputType = InputType.TYPE_CLASS_PHONE; setSingleLine() }
+        val e = EditText(a).apply { hint = "例：192.168.1.5"; inputType = InputType.TYPE_CLASS_PHONE; setSingleLine(); filters = arrayOf(android.text.InputFilter.LengthFilter(64)) }
         AlertDialog.Builder(a).setTitle("電腦的位址").setMessage("寫在電腦的配對畫面上").setView(e)
             .setPositiveButton("連線") { _, _ ->
                 val p = PcProto.address(e.text.toString())

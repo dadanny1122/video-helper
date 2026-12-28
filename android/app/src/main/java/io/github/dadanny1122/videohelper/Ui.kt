@@ -15,6 +15,7 @@ class Shell(val activity: Activity, onGo: (String) -> Unit, onMenu: (View) -> Un
     val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
     val url: EditText = EditText(activity).apply {
         setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        filters = arrayOf(android.text.InputFilter.LengthFilter(8192))   // 輸入長度上限
         imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING   // 打過的網址不讓輸入法記住
         setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); hint = "輸入網址"
         setOnEditorActionListener { _, id, ev ->
