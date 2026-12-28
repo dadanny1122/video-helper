@@ -34,9 +34,11 @@ import video_helper_app as a  # noqa: E402
 a.check_update = lambda q: None                                  # 不連外面
 a.BRIDGE_PORTS = P.free_ports()
 LINK_PORTS = P.free_ports()
+_serve = a.ThreadingHTTPServer.serve_forever
+a.ThreadingHTTPServer.serve_forever = lambda self, poll_interval=.02: _serve(self, poll_interval)      # 關掉時不用每次等半秒（要關幾百次）
 if a.I18N:
     a.I18N.set_lang("zh")
-fails, passed, WINDOWS = [], 0, []                               # 開過的視窗都留著（原因看 resume_test.py）
+fails, passed, WINDOWS, ROOTS = [], 0, [], []                               # 開過的視窗都留著（原因看 resume_test.py）
 SITE = "https://www.xvideos.com/video."
 
 
@@ -164,6 +166,7 @@ class Pc:
         self.out = os.path.join(home, "影片")
         os.makedirs(self.out, exist_ok=True)
         root = tk.Tk()
+        ROOTS.append(root)                                       # 開到一半當掉的，視窗也不能被別的執行緒回收
         after = root.after
         root.after = lambda ms, *x: after(ms if ms == "idle" else min(int(ms), 10) if ms <= 100 else ms, *x)    # 視窗的 0.1 秒縮成 0.01 秒，測試快一點
         root.report_callback_exception = self.broken
@@ -749,7 +752,7 @@ def check(home, acks, ids):
     try:
         js = pc.jobs(PHONE)
         for n, tk_ in acks.items():
-            st = js.get(ids[n], {}).get("status", "gone") if n in ids and n != "two" else pc.web("GET", f"/status?ticket={tk_}")[1].get("status", "gone")
+            st = js.get(ids[n], {}).get("status", "gone") if n != "two" else pc.web("GET", f"/status?ticket={tk_}")[1].get("status", "gone")
             if st == "gone":
                 return f"回過 ok 的不見了（{n}）"
         pc.run(sec=.05)
@@ -787,32 +790,59 @@ def check(home, acks, ids):
         pc.close()
 
 
-step = int(os.environ.get("INBOX_STEP", "1"))                    # 平常每個點都跑；除錯時可以跳著跑
-at, points, broken, unacked = 1, 0, [], 0
-t0 = time.time()
-while True:
-    home, acks = fresh(), {}
-    ids = {"one": secrets.token_hex(16), "bad3": secrets.token_hex(16)}
-    pc = Pc(home)
-    POWER.arm(at)
-    life(pc, acks, ids)
-    hit, names = POWER.off, POWER.names[:]
+def second_life(pc, acks, ids):
+    """重開之後按「繼續」，三部都走到底"""
+    pc.app.toggle_pause()
+    pc.run(lambda: all(settled(pc, n) for n in ids) and not pc.app.queue.next_waiting(), 8)
+
+
+def unread_home(acks, ids):
+    """三部都回過 ok、都還沒讀完就當掉的電腦"""
+    pc = Pc(fresh())
+    pc.read_gate.clear()
+    for n in ids:
+        r = pc.enqueue(n) if n == "two" else pc.send(PHONE, n, ids[n])
+        acks[n] = r[1]["ticket"]
     pc.close()
-    if not hit:
-        total = len(names)
-        break
-    points += 1
-    unacked += len(acks) < 3
-    why = check(home, dict(acks), ids)
-    if why:
-        broken.append(f"第 {at} 點（{names[-1]}）：{why}")
-        if len(broken) <= 12:
-            print("   ✗", broken[-1], flush=True)
-    shutil.rmtree(os.path.dirname(home), ignore_errors=True)
-    at += step
-kinds = sorted({re.sub(r"^inbox|^queue|^history|^settings", "檔案", n) for n in names})
-ok(points > 60 // step and not broken, f"當機點列舉：整條路 {total} 個點，當了 {points} 次，{len(broken)} 次出問題（{time.time() - t0:.0f} 秒）")
-print(f"   點的種類：{'、'.join(kinds)}")
+    return pc.home
+
+
+def every_point(what, prepare, live, least):
+    """從第 1 個點開始，每個點都從頭來一次、當在那裡、重開檢查，直到整條路走完都沒當"""
+    step = int(os.environ.get("INBOX_STEP", "1"))                # 平常每個點都跑；除錯時可以跳著跑
+    at, points, broken, t0 = 1, 0, [], time.time()
+    while True:
+        acks, ids = {}, {"one": secrets.token_hex(16), "two": "", "bad3": secrets.token_hex(16)}
+        home = prepare(acks, ids)
+        pc = None
+        POWER.arm(at)
+        try:
+            pc = Pc(home)                                        # 打開程式的時候也會寫檔，一樣可能當掉
+            live(pc, acks, ids)
+        except Crash:
+            pass
+        hit, names = POWER.off, POWER.names[:]
+        if pc:
+            pc.close()
+        POWER.arm(0)
+        POWER.armed = False
+        if not hit:
+            break
+        points += 1
+        why = check(home, dict(acks), ids)
+        if why:
+            broken.append(f"第 {at} 點（{names[-1]}）：{why}")
+            if len(broken) <= 12:
+                print("   ✗", broken[-1], flush=True)
+        shutil.rmtree(os.path.dirname(home), ignore_errors=True)
+        at += step
+    ok(points >= least // step and not broken, f"當機點列舉（{what}）：整條路 {len(names)} 個點，當了 {points} 次，{len(broken)} 次出問題（{time.time() - t0:.0f} 秒）")
+    print(f"   點的種類：{'、'.join(sorted(set(names)))}")
+    return points
+
+
+points = every_point("收件到下載完", lambda acks, ids: fresh(), life, 60)
+points += every_point("重開後按繼續", unread_home, second_life, 60)
 
 p95 = [latency(60, keep_history=k)[1] for k in (False, True)]
 print(f"   手機送件 p95：不存檔 {p95[0]:.1f} 毫秒、存檔 {p95[1]:.1f} 毫秒")
