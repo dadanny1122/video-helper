@@ -439,7 +439,7 @@ jobs:
             python -c "import json;r=json.load(open('verify.json',encoding='utf-8'));print(r.get('state'),r.get('attestations'),r.get('text'))"
             sleep 10
           done
-          python -c "import json,sys;r=json.load(open('verify.json',encoding='utf-8'));print('::notice title=EXE 自我檢查::'+r['text']+' | 簽章紀錄 '+str(r.get('attestations')));sys.exit(0 if r.get('attestations') else 1)"
+          python -c "import json,sys;r=json.load(open('verify.json',encoding='utf-8'));print('::notice title=EXE 自我檢查::'+r['text']+' | 簽章紀錄 '+str(r.get('attestations')));sys.exit(0 if r.get('state')=='ok' else 1)"
 
   # 5. 發布：唯一能改發布頁的工作。只用 GitHub 自己的 gh 指令，不裝套件、不用第三方 action、不執行 EXE
   publish:
