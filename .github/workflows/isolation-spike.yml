@@ -1,0 +1,103 @@
+# 實驗：下載引擎關進 AppContainer（poc/isolation/README.md）。只在實驗分支跑，不發布任何東西，不合併
+name: Isolation spike
+on:
+  push:
+    branches: ['spike/engine-isolation']
+    paths:
+      - 'poc/isolation/**'
+      - '.github/workflows/isolation-spike.yml'
+
+permissions:
+  contents: read
+
+env:
+  # 跟 build.yml 同一份原始碼
+  FFMPEG_TAG: n7.1.6
+  FFMPEG_COMMIT: bfc1195a2bc9b3d88cd4d1fddfb23193a6ef08ee
+
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: FFmpeg source (pinned commit)
+        run: |
+          set -e
+          git init -q src
+          git -C src fetch -q --depth 1 https://github.com/FFmpeg/FFmpeg.git "$FFMPEG_COMMIT"
+          git -C src checkout -q --detach FETCH_HEAD
+          [ "$(git -C src rev-parse HEAD)" = "$FFMPEG_COMMIT" ]
+      - name: Build minimal ffmpeg for Windows
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64 nasm
+          bash .github/ffmpeg/build.sh src "$PWD/ffmpeg-win" windows
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ffmpeg-win
+          path: ffmpeg-win
+
+  exe:
+    needs: ffmpeg
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: ffmpeg-win
+          path: ffmpeg_bin
+      - run: pip install --require-hashes -r requirements.txt
+      - name: 打包（onefile，跟 VideoHelper.exe 一樣）
+        shell: bash
+        run: |
+          pyinstaller --onefile --console --name iso --paths . --paths poc/isolation \
+            --add-binary "ffmpeg_bin/ffmpeg.exe;ffmpeg" --add-binary "ffmpeg_bin/ffprobe.exe;ffmpeg" \
+            --hidden-import truststore --exclude-module imageio_ffmpeg --exclude-module numpy poc/isolation/iso.py
+          ls -la dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: iso-exe
+          path: dist/iso.exe
+
+  # 兩種 Windows 各 5 次＝連續 10 次都要過
+  test:
+    needs: exe
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        n: [1, 2, 3, 4, 5]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: iso-exe
+          path: iso-exe
+      # CI 平常是系統管理員；用「基本使用者」的權限開，才證明不需要系統管理員。EXE 放在下載資料夾，跟一般人一樣
+      - name: 用一般使用者的權限跑
+        shell: bash
+        env:
+          BASE: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/poc/isolation/fixture
+        run: python poc/isolation/ci_run.py iso-exe/iso.exe "$BASE" result.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: result-${{ matrix.os }}-${{ matrix.n }}
+          path: result.json
+          if-no-files-found: ignore
