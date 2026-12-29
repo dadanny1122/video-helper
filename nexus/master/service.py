@@ -189,6 +189,9 @@ class MasterService:
             raise RuntimeError("Master 沒開")
         return self.dispatcher.retry_return(task_id)
 
+    def can_retry_return(self, t: dict) -> bool:
+        return bool(self.dispatcher) and self.dispatcher.can_retry_return(t)
+
     def devices(self) -> list:
         repo = self._any_repo()
         return repo.list_devices() if repo else []

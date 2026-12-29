@@ -48,6 +48,7 @@ MUTANTS = {
     "舊節點也自動重試": (lambda: without(D, "_keeps_results", "seen = [", "return True\n    seen = ["), (4, 24)),
     "不管節點中途更新過版本": (lambda: without(D, "_keeps_results", 'seen.append(json.loads(r[0]).get("previous"))', "pass"), (814, 963)),
     "失聯後忘記使用者按過取消": (lambda: without(D, "_lose_tasks", '{"error_code": CANCEL_REQUESTED}', "{}"), (75, 116)),
+    "傳回中暫停、恢復後不接回": (lambda: without(D, "_was_returning", "rows = ", "return False\n    rows = "), (10, 19)),
 }
 
 
@@ -55,6 +56,11 @@ MUTANTS = {
 def test_random_faults_never_break_the_rules(start):
     for seed in range(start, start + 20):
         run_seed(seed)                                   # 違反會丟 Violation：訊息裡有種子、重跑指令、最後幾步
+
+
+def test_suspend_while_returning_is_really_exercised():
+    """傳回中被暫停（UPLOADING → UNKNOWN）要真的走得到，不然上面的 0 違反不代表什麼"""
+    assert sum(run_seed(s)["returning_lost"] for s in range(CI_SEEDS)) >= 2
 
 
 def test_same_seed_same_result():

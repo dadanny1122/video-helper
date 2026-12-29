@@ -69,7 +69,7 @@ class DeviceRegistry:
         self.last_running = {}                 # device_id → 心跳回報的執行中任務
         # M1 自動核對：每台最近兩次心跳 (收到時間, 序號, 還在它手上的任務)。只放記憶體：Master 重開就重新看兩次
         self.beats = {}
-        self.on_device_change = lambda device_id, status: None   # V2：撤銷／暫停時通知派送層（任務改 UNKNOWN）
+        self.on_device_change = lambda device_id, status: None   # V2：撤銷／暫停時通知派送層（任務改 UNKNOWN）；恢復時也通知（接回傳回中）
         self.pair = PairCode()
         self.lock = threading.Lock()           # 管理操作一次一個（樂觀鎖是第二道）
 
@@ -197,6 +197,7 @@ class DeviceRegistry:
             if not dev:
                 raise NexusError("NOT_FOUND")
             self._transition(c, dev, DeviceStatus.ACTIVE, actor, "device.resumed", reason)
+        self._notify(device_id, "ACTIVE")
 
     def revoke(self, device_id: str, actor: str, reason: str) -> int:
         """撤銷：裝置 REVOKED、全部憑證 REVOKED、指紋進永久黑名單、關掉活連線。終態，永不復活。"""
