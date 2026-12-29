@@ -133,6 +133,27 @@ def test_at031_worker_restart_resumes(m, agents):
     assert _sha(f["path"]) == f["sha256"]
 
 
+@pytest.mark.parametrize("gap", [0.5, 6])
+def test_suspend_while_returning_then_resume(m, agents, gap):
+    """暫停節點再恢復：自己接著傳，不重新下載、收過的段不重傳"""
+    m.dispatcher.rate_limit_mbps = lambda: 8                   # 1 MB/s
+    writes = []
+    orig = m.dispatcher.incoming.write_chunk
+    m.dispatcher.incoming.write_chunk = lambda row, n, *a: (orig(row, n, *a), writes.append(n))[0]     # 只記收成功的
+    did = agents("pc-s").store.state["device_id"]
+    tid = m.tasks.create("test.file", {"size_mb": 8, "return_to_master": True})["task_id"]
+    assert wait_for(lambda: len(writes) >= 2, 30)
+    m.registry.suspend(did, "owner", "暫停一下")
+    assert st(m, tid) == "UNKNOWN"
+    time.sleep(gap)
+    m.registry.resume(did, "owner", "恢復")
+    assert wait_for(lambda: st(m, tid) == "SUCCEEDED", 60), m.tasks.get(tid)
+    assert m.tasks.get(tid)["attempt_count"] == 1
+    assert writes.count(0) == 1 and writes.count(1) == 1, str(writes)
+    f = json.loads(m.tasks.get(tid)["result_json"])["files"][0]
+    assert _sha(f["path"]) == f["sha256"]
+
+
 def test_at032_master_restart_resumes(m, agents):
     m.dispatcher.rate_limit_mbps = lambda: 16
     agents("pc-m")

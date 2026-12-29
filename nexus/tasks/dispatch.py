@@ -8,6 +8,7 @@
   ・所有狀態改變都經 TaskService（同交易寫稽核）
   ・V4 傳回：RUNNING → UPLOADING（結果先驗格式、存下檔名／大小／雜湊）→ 節點分段上傳（nexus.master.incoming）
     → 全部收齊且雜湊對了，節點送 SUCCEEDED → VERIFYING → SUCCEEDED。UPLOADING 時節點離線不判 UNKNOWN，等 24 小時
+    ；傳回中被暫停 → UNKNOWN，恢復時接回 UPLOADING（檔案在節點上，不重新下載）
   ・M1 自動核對（docs/nexus/12）：節點在線上、連續兩次心跳都說沒有這個任務 → 證實不見了 → LOST，能重試就重派
 """
 import datetime as dt
@@ -86,6 +87,7 @@ class Dispatcher:
         self.rate_limit_mbps = lambda: 0
         self.on_returned = None
         self._nudged = {}
+        self._nudge_now = set()                   # 剛接回傳回中的任務：下一次拿任務就提醒，不等 60 秒
         self.booted_at = _now().replace(microsecond=0)     # 資料庫的時間只到秒，比較時要一樣
         self._swept_at = None
 
@@ -172,8 +174,10 @@ class Dispatcher:
             return None
         now = _now().timestamp()
         last = max(parse_utc(prog["updated_at"]).timestamp(), parse_utc(t["updated_at"]).timestamp())
-        if now - last < UPLOAD_NUDGE_SECONDS or now - self._nudged.get(t["task_id"], 0) < UPLOAD_NUDGE_SECONDS:
+        if t["task_id"] not in self._nudge_now and (
+                now - last < UPLOAD_NUDGE_SECONDS or now - self._nudged.get(t["task_id"], 0) < UPLOAD_NUDGE_SECONDS):
             return None
+        self._nudge_now.discard(t["task_id"])
         self._nudged[t["task_id"]] = now
         a = self.tr.get_attempt(t["current_attempt_id"])
         files = [{"index": r["file_index"], "name": r["name"], "size": r["size"], "sha256": r["sha256"], "path": r["node_path"]}
@@ -264,6 +268,11 @@ class Dispatcher:
         st = S(t["status"])
         if st in DONE:
             return t                                  # 已經結束（例如 Master 先判逾時）：晚到的回報只記錄，不改結果
+        if st == S.UNKNOWN and self._was_returning(c, t, a):
+            t = self._rejoin_return(c, t, a, actor, "節點回來了，接著傳回")
+            st = S.UPLOADING
+            if etype in ("PREPARING", "RUNNING"):
+                return t
         if st == S.UNKNOWN:
             cancelled = t["error_code"] == CANCEL_REQUESTED
             t = self.svc._transition(c, t, S.RUNNING, actor, "節點回來了，繼續回報", error_code=None)       # 規格表：UNKNOWN → RUNNING
@@ -336,6 +345,20 @@ class Dispatcher:
         raise NexusError("INVALID_TRANSITION", details={"from": st.value, "event": etype})
 
     # ---------- V4 傳回 ----------
+    def _was_returning(self, c, t: dict, a: dict) -> bool:
+        """這個「狀態不明」的任務是不是傳回到一半變的：有這台的收件紀錄、還沒放棄、使用者沒按取消"""
+        rows = self.incoming.of_task(t["task_id"], c)
+        return t["error_code"] != CANCEL_REQUESTED and bool(rows) \
+            and all(r["device_id"] == a["device_id"] and r["status"] in ("open", "done") for r in rows)
+
+    def _rejoin_return(self, c, t: dict, a: dict, actor: str, why: str) -> dict:
+        """UNKNOWN → 傳回中（狀態表沒有直接的路，同一個交易裡經過 RUNNING）。已收的分段都還在"""
+        t = self.svc._transition(c, t, S.RUNNING, actor, why, error_code=None)
+        self.tr.update_attempt(c, a["attempt_id"], status=A.RUNNING.value)
+        t = self.svc._transition(c, t, S.UPLOADING, actor, why)
+        self._nudge_now.add(t["task_id"])
+        return t
+
     def _start_upload(self, c, t, a, data, actor):
         st = S(t["status"])
         if not wants_return(t) or t["type"] not in FILE_TASKS:
@@ -429,20 +452,27 @@ class Dispatcher:
         return out
 
     def retry_return(self, task_id: str, actor: str = "owner") -> dict:
-        """「重新傳回」（D7）：傳回失敗／逾時的任務回到 UPLOADING，節點上線就會被提醒接著傳"""
+        """「重新傳回」（D7）：檔案在節點上的失敗任務回到 UPLOADING，節點上線就會被提醒接著傳"""
         with self.svc.db.tx() as c:
             t = self.tr.get_task(task_id, c)
             if not t:
                 raise NexusError("TASK_NOT_FOUND")
-            if t["status"] != S.FAILED.value or t["error_code"] not in ("TRANSFER_FAILED", "TRANSFER_EXPIRED") \
-                    or not self.incoming.of_task(task_id, c) or not t["current_attempt_id"]:
+            if not self.can_retry_return(t, c):
                 raise NexusError("INVALID_TRANSITION", "只有「傳回失敗」的任務可以重新傳回")
             self.incoming.reopen(c, task_id)
             self.tr.update_attempt(c, t["current_attempt_id"], status=A.RUNNING.value, ended_at=None, error_code=None)
             t = self.svc._transition(c, t, S.UPLOADING, actor, "重新傳回", error_code=None, error_message=None)
-        self._nudged.pop(task_id, None)
+        self._nudge_now.add(task_id)
         self.svc.on_change(t)
         return t
+
+    def can_retry_return(self, t: dict, c=None) -> bool:
+        """失敗了、但檔案在節點上而且有收件紀錄（不管失敗原因）"""
+        if t["status"] != S.FAILED.value or not t["current_attempt_id"]:
+            return False
+        a = self.tr.get_attempt(t["current_attempt_id"], c)
+        rows = self.incoming.of_task(t["task_id"], c)
+        return bool(a and rows) and all(r["device_id"] == a["device_id"] == t["assigned_device_id"] for r in rows)
 
     def upload_progress(self, task_id: str) -> dict | None:
         try:
@@ -594,8 +624,9 @@ class Dispatcher:
         st, why = S(cur["status"]), "節點在線上，但連續兩次心跳都沒有這個任務（可能重開過）"
         cancelled = st == S.CANCELLING or cur["error_code"] == CANCEL_REQUESTED
         on_node = not cancelled and bool(self.incoming.of_task(cur["task_id"], c))      # 已經下載好、傳回到一半被暫停過
-        if on_node and st == S.UNKNOWN:
-            return None                                       # 檔案在節點上，重新下載反而浪費 → 照舊人工處理
+        if on_node and st == S.UNKNOWN:                       # 檔案在節點上，重新下載反而浪費 → 接回傳回中
+            return self._rejoin_return(c, cur, a, "dispatcher", "節點在線上，接著傳回") \
+                if self._was_returning(c, cur, a) else None
         self.tr.update_attempt(c, a["attempt_id"], status=A.LOST.value, ended_at=utcnow(), error_code="NODE_LOST_TASK")
         self.timeout_cancels.get(a["device_id"], {}).pop(cur["task_id"], None)
         if st == S.UNKNOWN:
@@ -650,8 +681,24 @@ class Dispatcher:
 
     # ---------- 節點被撤銷／暫停／過期／離線 ----------
     def device_changed(self, device_id: str, status: str):
-        self._lose_tasks(device_id, {"REVOKED": "節點被撤銷", "SUSPENDED": "節點被暫停", "EXPIRED": "節點憑證過期"}.get(status, status))
+        if status == "ACTIVE":                                # 暫停後恢復
+            self._resume_returns(device_id)
+        else:
+            self._lose_tasks(device_id, {"REVOKED": "節點被撤銷", "SUSPENDED": "節點被暫停", "EXPIRED": "節點憑證過期"}.get(status, status))
         self.notify()
+
+    def _resume_returns(self, device_id: str):
+        """傳回到一半被暫停的任務 → 接回傳回中。節點的傳回可能早就停了，沒有人會回報，不能等它"""
+        for t in self.tr.tasks_on_device(device_id, [S.UNKNOWN.value]):
+            def fn(c, t=t):
+                cur = self.tr.get_task(t["task_id"], c)
+                a = self.tr.get_attempt(cur["current_attempt_id"], c) if cur["current_attempt_id"] else None
+                if cur["status"] != S.UNKNOWN.value or not a or not self._was_returning(c, cur, a):
+                    return None
+                return self._rejoin_return(c, cur, a, "dispatcher", "節點恢復了，接著傳回")
+            for changed in self._guard(fn):
+                if changed:
+                    self.svc.on_change(changed)
 
     def _lose_tasks(self, device_id: str, why: str, include_uploading: bool = True) -> list:
         out = []
