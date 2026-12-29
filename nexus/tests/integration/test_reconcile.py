@@ -98,11 +98,15 @@ def master_down(m, seconds):
 
 def test_killed_node_comes_back_and_task_is_redone(m, nodes):
     n = nodes("pc-kill")
+    hold = os.path.join(n.root, "hold")
+    open(hold, "w").close()                                          # 第一次執行停在原地，保證關掉的時候它正在做
     t = m.tasks.create("test.sleep", {"seconds": 4})
-    assert wait_for(lambda: st(m, t["task_id"]) == "RUNNING")
+    # 兩個條件都要等：Master 記成執行中、節點也真的開始做了（Master 比節點早知道，慢機器上中間有空檔）
+    assert wait_for(lambda: st(m, t["task_id"]) == "RUNNING" and n.runs(t["task_id"]) == 1, 90), m.tasks.get(t["task_id"])
     n.kill()
+    os.remove(hold)
     n.start()
-    assert wait_for(lambda: st(m, t["task_id"]) == "SUCCEEDED", 45), m.tasks.get(t["task_id"])
+    assert wait_for(lambda: st(m, t["task_id"]) == "SUCCEEDED", 90), m.tasks.get(t["task_id"])
     d = m.tasks.detail(t["task_id"])
     assert [a["status"] for a in d["attempts"]] == ["LOST", "SUCCEEDED"] and n.runs(t["task_id"]) == 2
     assert d["attempts"][0]["error_code"] == "NODE_LOST_TASK"
