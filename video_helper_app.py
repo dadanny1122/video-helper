@@ -1713,7 +1713,8 @@ ERROR_RULES = (
 
 # Windows 的錯誤訊息跟著系統語言走（中文系統沒有英文關鍵字），所以先看代碼
 WIN_ERRORS = {**dict.fromkeys((10050, 10051, 10052, 10053, 10054, 10061, 10064, 10065), "network"),
-              10060: "timeout", **dict.fromkeys((3, 21, 53), "folder_gone")}
+              10060: "timeout", **dict.fromkeys((3, 21, 53), "folder_gone"),
+              **dict.fromkeys((39, 112), "disk_full")}     # 英文 Windows 的訊息沒有 disk full 這幾個字
 
 
 def classify_error(msg):
@@ -2333,7 +2334,8 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
     except Paused:
         raise                                           # 兩邊都留著，按繼續時接第二次的
     except Cancelled:
-        os.remove(path)                                 # 取消＝這個任務下載的都不要
+        if os.path.exists(path):                        # 取消＝這個任務下載的都不要
+            os.remove(path)
         raise
     except Exception:
         log.exception("重新下載沒成功，保留第一次的檔案：%s", log_url(url))
