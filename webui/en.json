@@ -443,6 +443,8 @@
   "核對模型指紋…": "Checking model fingerprint…",
   "格式不對": "Invalid format",
   "標記失敗": "Mark as failed",
+  "重新傳回": "Send back again",
+  "這台節點已經撤銷，檔案傳不回來了": "This node has been revoked — the file can't be sent back",
   "標題": "Title",
   "標題 [畫質]": "Title [quality]",
   "模型指紋對不上（可能被竄改或下載壞掉），已刪除": "Model fingerprint doesn't match (tampered or corrupted) — deleted",
@@ -582,6 +584,14 @@
   "網站伺服器出錯（5xx）": "Site server error (5xx)",
   "網站拒絕存取（403）": "Access denied by the site (403)",
   "網站自己的": "The site's own",
+  "⚠ 完成": "⚠ Done",
+  "影片長度是 0": "The video length is 0",
+  "影片檔沒有索引（下載到一半就斷了）": "The video file has no index (the download was cut off)",
+  "影片檔缺了後面的部分": "The end of the video file is missing",
+  "拿到的是網頁，不是影片": "Got a web page instead of a video",
+  "檔案是空的": "The file is empty",
+  "影片可能缺一段，重新下載一次…": "The video may be missing a part, downloading it again…",
+  "完成，但": "Done, but",
   "資料夾不見了": "Folder is missing",
   "網路不穩": "Unstable network",
   "網速紀錄": "Speed record",
@@ -1000,6 +1010,22 @@
   "（用快取）": " (cached)"
  },
  "patterns": [
+  [
+   "完成，但影像和聲音的長度差了 {a} 秒，可能不完整",
+   "Done, but video and audio lengths differ by {a} s, it may be incomplete"
+  ],
+  [
+   "完成，但影片只有 {a}（網頁寫 {b}），可能缺一段",
+   "Done, but the video is only {a} long (the page says {b}), a part may be missing"
+  ],
+  [
+   "完成，但 {a}～{b} 可能缺一段",
+   "Done, but {a}–{b} may be missing"
+  ],
+  [
+   "下載不完整（incomplete read）：{a}",
+   "Incomplete download (incomplete read): {a}"
+  ],
   ["📱 從手機加入：{a}（{b}）", "📱 Added from phone: {a} ({b})"],
   ["從手機加入：{a}", "Added from phone: {a}"],
   ["打不開（{a}）", "Could not start ({a})"],

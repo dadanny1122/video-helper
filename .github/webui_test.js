@@ -222,6 +222,14 @@ const ok = (c, msg) => { console.log((c ? '✅ ' : '❌ ') + msg); if (!c) fails
       ok((await page.textContent('#nx-code')) === '123 456' && (await page.textContent('#nx-fp')).startsWith('ab12cd34'), '配對碼、Master 指紋');
       ok(await page.evaluate(() => !window.__pwned), '節點名稱有跳脫');
       await page.screenshot({ path: path.join(out, 'nodes-dark.png') });
+      // 節點撤銷了：「重新傳回」要在、但按不下去
+      const t2 = Object.assign({}, NEXUS.tasks[1]);
+      Object.assign(NEXUS.tasks[1], { status: 'FAILED', text: '傳回失敗（檔案留在節點）', tag: 'bad', retry_revoked: true });
+      const off = page.locator('#nx-tasks .nrow .acts button:disabled', { hasText: '重新傳回' });
+      await off.waitFor({ timeout: 8000 }).catch(() => {});
+      ok(await off.count() === 1 && await page.locator('#nx-tasks button[data-nxt="retry"]').count() === 0, '撤銷的節點：「重新傳回」是灰的、不能按');
+      delete NEXUS.tasks[1].retry_revoked;
+      Object.assign(NEXUS.tasks[1], t2);
       await page.click('#nx-devs button[data-nxdev="approve"]');
       await page.click('#mbox button:has-text("核准")');                     // 沒填理由
       await page.waitForTimeout(200);
