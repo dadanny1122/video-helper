@@ -151,7 +151,7 @@ function rowHtml(t, opts = {}) {
   const k = esc(t.key);
   const btn = [];
   if (t.open) btn.push(`<button title="播放" data-a="play" data-k="${k}">▶</button><button title="打開檔案位置" data-a="reveal" data-k="${k}">📂</button>`);
-  if (opts.hist && !t.open) btn.push(`<button title="重新下載" data-a="redownload" data-k="${k}">↻</button>`);
+  if (opts.hist && (!t.open || t.redo)) btn.push(`<button title="重新下載" data-a="redownload" data-k="${k}">↻</button>`);
   if (t.cancel) btn.push(`<button title="取消下載" data-a="cancel" data-k="${k}">✕</button>`);
   if (t.remove) btn.push(`<button title="從清單移除" data-a="remove" data-k="${k}">🗑</button>`);
   const label = t.st === 'run' ? `${Math.floor(t.progress || 0)}%` : (t.label || ST[t.st] || t.st);
