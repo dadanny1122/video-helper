@@ -11,7 +11,8 @@ Nexus 故障模擬器（M1，docs/nexus/12）：虛擬時間＋固定亂數，�
   Master 重開、主機睡眠（記憶體都在、時間跳過去）、離線超過 5 分鐘、使用者取消、舊版節點、節點更新版本、Master 有一陣子處理回報都出錯、
   傳回到一半暫停節點再恢復、
   上一次開機的程序凍住很久才醒來把舊結果送出去（虛擬機暫停之類）。
-每一步都檢查規則（_check、exec_start、check_report_delay＝回報不可以拖慢任務），故障停止後要在有限時間內全部結束（settle）。違反就丟 Violation，裡面有種子和最後幾步。
+每一步都檢查規則（_check、exec_start、check_report_delay＝回報不可以拖慢任務），
+故障停止後要在有限時間內全部結束（settle）。違反就丟 Violation，裡面有種子和最後幾步。
 
 同一個種子結果完全一樣。單獨重跑（印出全部步驟）：
   python -m nexus.tests.sim.world --seed 123 --trace
@@ -84,7 +85,7 @@ def virtual(world):
                 (outbox_mod.os, "fsync", lambda fd: None),          # 模擬裡「當掉」不會弄丟已寫的檔；真的 fsync 由單元測試測
                 (executor_mod, "time", world.rt.time), (executor_mod, "threading", world.rt.threading),
                 (uploader_mod, "time", world.rt.time),
-                (executor_mod, "RUNNERS", dict(executor_mod.RUNNERS, **{k: world.work for k in ("test.sleep", "test.file")}))]
+                (executor_mod, "RUNNERS", dict(executor_mod.RUNNERS, **{k: world.run_task for k in SIM_ADAPTERS}))]
     old = [(o, n, getattr(o, n)) for o, n, _ in patches]
     env, state, lg = os.environ.get("VH_NEXUS_ROOT"), random.getstate(), logging.getLogger("nexus")
     level = lg.level
@@ -144,6 +145,8 @@ class Node:
         self.w, self.name, self.version = world, f"n{i}", version
         self.device_id = str(uuid.uuid4())
         self.path = os.path.join(world.dir, f"outbox-{i}.json")
+        self.dl = os.path.join(world.dir, f"dl-{i}")             # 下載資料夾：是這台電腦的，重開、更新版本都在
+        os.makedirs(self.dl, exist_ok=True)
         self.epoch, self.up, self.online = 0, False, True
         self.ghost = False                                        # 上一次開機留下來、凍住又醒來的程序（見 World.freeze）
         self.lock = threading.Lock()                              # Executor.reported_ids 會用
@@ -313,7 +316,7 @@ class Node:
             if mf["type"] == "test.sleep":
                 yield from self.send(tid, e, "SUCCEEDED", {"result": {"slept": mf["params"]["seconds"]}})
                 return
-            files = [w.make_file(e["attempt_id"])]
+            files = [w.make_file(self, e["attempt_id"])]
             r = yield from self.send(tid, e, "UPLOADING", {"result": {"files": files}})
             if r.get("status") == "UPLOADING":
                 self.uploads[tid] = e
@@ -326,7 +329,7 @@ class Node:
     def upload(self, tid, e, files):
         """傳回（uploader.py 的簡化版：一個檔、一段）；連不上就一直退避重試"""
         try:
-            data = self.w.file_bytes(files[0]["path"])
+            data = self.w.file_bytes(e["attempt_id"])
             sha, backoff, step, uid = hashlib.sha256(data).hexdigest(), 1, 0, None
             while step < 3:
                 if e["cancel"]:
@@ -439,8 +442,7 @@ class RealNode(Node):
         self.epoch, self.up = self.epoch + 1, True
         self._clear()
         self.cfg = NodeConfig(os.path.join(os.path.dirname(self.path), "worker.json"),
-                              download_dir=os.path.join(os.path.dirname(self.path), "dl"), accept_tasks=True, max_concurrency=1)
-        os.makedirs(self.cfg["download_dir"], exist_ok=True)
+                              download_dir=self.dl, accept_tasks=True, max_concurrency=1)
         self.store = types.SimpleNamespace(state={"device_id": self.device_id, "credential_expires_at": "", "master_url": ""},
                                            has_credential=lambda: True)
         self.probe = types.SimpleNamespace(snapshot=lambda: {"memory_available_mb": 9999, "disk_free_mb": 99999})
@@ -449,6 +451,10 @@ class RealNode(Node):
         self.ex._new_client = lambda timeout=30.0: Client(self, timeout)
         self.ex.start()
         self.w.spawn(self, self.heartbeats())
+
+    def work(self, params, ctx):
+        """任務本身做的事；劇本可以覆寫（例如「這台一定失敗」）"""
+        return self.w.work(params, ctx)
 
     def die(self):
         self.epoch, self.up = self.epoch + 1, False
@@ -545,7 +551,7 @@ class World:
         """
         self.copies += 1
         new = type(n)(self, 100 + self.copies, n.version)
-        new.device_id, new.name, new.online = n.device_id, n.name, n.online
+        new.device_id, new.name, new.online, new.dl = n.device_id, n.name, n.online, n.dl
         if n.keeps and os.path.exists(n.path):
             shutil.copyfile(n.path, new.path)
         self.nodes[self.nodes.index(n)] = new
@@ -569,9 +575,9 @@ class World:
         self.at(seconds, thaw)
 
     # ---- 任務本身做的事（代替 run_sleep／run_test_file；在節點的任務執行緒裡跑） ----
-    def work(self, params, ctx):
+    def run_task(self, params, ctx):
         try:
-            return self._work(params, ctx)
+            return self.rt.current().proc.node.work(params, ctx)
         except (executor_mod.AdapterFailure, executor_mod.Cancelled, executor_mod.TimedOut):
             raise                                                 # 任務正常的結局
         except Exception as e:
@@ -579,7 +585,7 @@ class World:
             self.crash = e
             raise vthreads.Killed from e
 
-    def _work(self, params, ctx):
+    def work(self, params, ctx):
         me = self.rt.current()
         n, tid = me.proc.node, ctx.task_id
         e = n.ex.running[tid]
@@ -612,13 +618,9 @@ class World:
         else:
             self.finished[aid] = (tid, True)                      # 真的做完了（executor 的下一步就是存進 outbox）
         self.moment("finished", n)
-        if "size_mb" not in params:
+        if "seconds" in params:
             return {"slept": params["seconds"]}
-        path = os.path.join(n.cfg["download_dir"], aid + ".mp4")
-        data = self.file_bytes(aid)
-        with open(path, "wb") as f:
-            f.write(data)
-        return {"files": [{"name": aid + ".mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "path": path}]}
+        return {"files": [self.make_file(n, aid)]}
 
     def check_report_delay(self, tid, extra, repeated, elapsed):
         """
@@ -784,12 +786,14 @@ class World:
 
     # ---- 檔案（內容由 attempt 決定，節點重開也算得出來） ----
     @staticmethod
-    def file_bytes(path):
-        return ("檔案 " + path).encode()
+    def file_bytes(attempt_id):
+        return ("檔案 " + attempt_id).encode()
 
-    def make_file(self, attempt_id):
-        p = f"/node/{attempt_id}.mp4"
-        data = self.file_bytes(p)
+    def make_file(self, node, attempt_id):
+        p = os.path.join(node.dl, f"{attempt_id}.mp4")
+        data = self.file_bytes(attempt_id)
+        with open(p, "wb") as f:
+            f.write(data)
         return {"name": f"{attempt_id}.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "path": p}
 
     # ---- 規則 ----
@@ -875,7 +879,7 @@ class World:
     def upgrade(self, n):
         """舊版節點關掉、換成新版再開：同一個身分，換成真的節點程式（舊版沒有 outbox，沒有東西要搬）"""
         new = RealNode(self, self.nodes.index(n), NEXUS_VERSION)
-        new.device_id, new.name, new.online = n.device_id, n.name, n.online
+        new.device_id, new.name, new.online, new.dl = n.device_id, n.name, n.online, n.dl
         self.nodes[self.nodes.index(n)] = new
         return new
 

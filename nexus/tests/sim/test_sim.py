@@ -3,7 +3,8 @@ M1 故障模擬（world.py）：
   ・一批固定種子都不能違反規則；同一個種子結果要一模一樣
   ・反向測試：把正式程式裡的保護拿掉，模擬器一定要抓得到（抓不到＝模擬器沒用）
   ・驗收數字：節點被強制關掉又回來，任務多久離開「執行中」；做完時 Master 關 30 秒／10 分鐘
-CI 只跑一小批（全部加起來 60 秒內）；要跑多：python -m nexus.tests.sim.world --seeds 0:2000 --jobs 2
+節點跑的是正式版的 executor.py／uploader.py（虛擬時間的執行緒，見 vthreads.py）。
+CI 只跑一小批（60 個隨機種子）；要跑多：python -m nexus.tests.sim.world --seeds 0:2000 --jobs 2
 """
 import contextlib
 import inspect
@@ -26,6 +27,14 @@ from nexus.worker.executor import Executor
 from nexus.worker.outbox import Outbox
 
 CI_SEEDS = 60
+_batch = {}
+
+
+def batch_seed(seed):
+    """CI 那批種子，每個只跑一次（下面兩支測試共用）"""
+    if seed not in _batch:
+        _batch[seed] = run_seed(seed)                    # 違反會丟 Violation：訊息裡有種子、重跑指令、最後幾步
+    return _batch[seed]
 
 
 @contextlib.contextmanager
@@ -45,34 +54,35 @@ def without(cls, method, old, new):
 
 D = dispatch.Dispatcher
 # 名字 → (怎麼拿掉, 已知抓得到的種子)。先試已知的種子（快）；程式或劇本改了對不上，就從 0 開始找
+_no_retry_light = 'light = etype == "PROGRESS"'
+_quiet = "quiet_until[0] = time.monotonic() + max(10.0, 10 * (time.monotonic() - t0))"
 MUTANTS = {
-    "outbox 不存檔": (lambda: without(Outbox, "_save", "self._unsaved = False", "os.remove(self.path); self._unsaved = False"), (49,)),
-    "心跳不報還沒送到的": (lambda: without(Executor, "reported_ids", "self.outbox.task_ids()", "[]"), (7, 114)),
-    "不看寬限": (lambda: without(D, "_lost_on_node", "< RECONCILE_GRACE_SECONDS", "< 0"), (35, 83)),
+    "outbox 不存檔": (lambda: without(Outbox, "_save", "self._unsaved = False", "os.remove(self.path); self._unsaved = False"), (19, 29)),
+    "心跳不報還沒送到的": (lambda: without(Executor, "reported_ids", "self.outbox.task_ids()", "[]"), (10, 29)),
+    "不看寬限": (lambda: without(D, "_lost_on_node", "< RECONCILE_GRACE_SECONDS", "< 0"), (4, 27)),
     "只看一次、舊心跳也算": (lambda: without(
         D, "_idle_beats", "if len(beats) < 2",
-        "if beats:\n        return None if t['task_id'] in beats[-1][2] else _now()\n    if len(beats) < 2"), (35, 47)),
-    "不檢查 attempt 是否過期": (lambda: without(D, "event", 'if t["current_attempt_id"] != a["attempt_id"]:', "if False:"), (80, 100)),
-    "舊節點也自動重試": (lambda: without(D, "_keeps_results", "seen = [", "return True\n    seen = ["), (4, 24)),
-    "不管節點中途更新過版本": (lambda: without(D, "_keeps_results", 'seen.append(json.loads(r[0]).get("previous"))', "pass"), (814, 963)),
-    "失聯後忘記使用者按過取消": (lambda: without(D, "_lose_tasks", '{"error_code": CANCEL_REQUESTED}', "{}"), (75, 116)),
-    "傳回中暫停、恢復後不接回": (lambda: without(D, "_was_returning", "rows = ", "return False\n    rows = "), (10, 19)),
+        "if beats:\n        return None if t['task_id'] in beats[-1][2] else _now()\n    if len(beats) < 2"), (29, 50)),
+    "不檢查 attempt 是否過期": (lambda: without(D, "event", 'if t["current_attempt_id"] != a["attempt_id"]:', "if False:"), (144, 202)),
+    "舊節點也自動重試": (lambda: without(D, "_keeps_results", "seen = [", "return True\n    seen = ["), (4, 90)),
+    "不管節點中途更新過版本": (lambda: without(D, "_keeps_results", 'seen.append(json.loads(r[0]).get("previous"))', "pass"), (510, 731)),
+    "失聯後忘記使用者按過取消": (lambda: without(D, "_lose_tasks", '{"error_code": CANCEL_REQUESTED}', "{}"), (416, 417)),
+    "傳回中暫停、恢復後不接回": (lambda: without(D, "_was_returning", "rows = ", "return False\n    rows = "), (10, 12)),
     # 下面兩個改的是節點程式（真的 executor.py）：規則⑦要抓得到
-    "進度回報跟其他回報一樣重試（拿掉 #119）": (lambda: without(Executor, "_sender", 'light = etype == "PROGRESS"', "light = False"), ()),
-    "送不出去不歇一陣（#119 的後半）": (lambda: without(
-        Executor, "_sender", "quiet_until[0] = time.monotonic() + max(10.0, 10 * (time.monotonic() - t0))", "pass"), ()),
+    "進度回報跟其他回報一樣重試（拿掉 #119）": (lambda: without(Executor, "_sender", _no_retry_light, "light = False"), (0, 3)),
+    "送不出去不歇一陣（#119 的後半）": (lambda: without(Executor, "_sender", _quiet, "pass"), (0, 3)),
 }
 
 
 @pytest.mark.parametrize("start", range(0, CI_SEEDS, 20))
 def test_random_faults_never_break_the_rules(start):
     for seed in range(start, start + 20):
-        run_seed(seed)                                   # 違反會丟 Violation：訊息裡有種子、重跑指令、最後幾步
+        batch_seed(seed)
 
 
 def test_suspend_while_returning_is_really_exercised():
     """傳回中被暫停（UPLOADING → UNKNOWN）要真的走得到，不然上面的 0 違反不代表什麼"""
-    assert sum(run_seed(s)["returning_lost"] for s in range(CI_SEEDS)) >= 2
+    assert sum(batch_seed(s)["returning_lost"] for s in range(CI_SEEDS)) >= 2
 
 
 @pytest.mark.parametrize("name", [n for n in MUTANTS if "#119" in n])
