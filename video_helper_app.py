@@ -4935,6 +4935,19 @@ class App:
         self.set_buttons()
 
     def _download_worker(self, task, cancel_event):
+        try:
+            self._download_one(task, cancel_event)
+        except BaseException as e:                      # 整個當掉也要回報，不然那一部永遠停在「下載中」，後面全部卡住
+            log.exception("下載執行緒當掉")
+            m = task.get("live") or {}
+            task["measured"] = m
+            task.update(root=m.get("root") or task.get("root") or "", sig=m.get("sig") or task.get("sig") or "")
+            if cancel_event.is_set():                   # 使用者已經按了暫停／取消：照他的意思
+                self.q.put(("paused" if self.stop_mode == "pause" else "cancelled", task["id"]))
+            else:
+                self.q.put(("download_error", (task["id"], f"下載程式意外中止（{type(e).__name__}）")))
+
+    def _download_one(self, task, cancel_event):
         tid = task["id"]
         mode = self.settings["smart_segments"]
         site = site_of(task["url"])
