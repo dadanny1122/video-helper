@@ -151,7 +151,7 @@ function rowHtml(t, opts = {}) {
   const k = esc(t.key);
   const btn = [];
   if (t.open) btn.push(`<button title="播放" data-a="play" data-k="${k}">▶</button><button title="打開檔案位置" data-a="reveal" data-k="${k}">📂</button>`);
-  if (opts.hist && !t.open) btn.push(`<button title="重新下載" data-a="redownload" data-k="${k}">↻</button>`);
+  if (opts.hist && (!t.open || t.redo)) btn.push(`<button title="重新下載" data-a="redownload" data-k="${k}">↻</button>`);
   if (t.cancel) btn.push(`<button title="取消下載" data-a="cancel" data-k="${k}">✕</button>`);
   if (t.remove) btn.push(`<button title="從清單移除" data-a="remove" data-k="${k}">🗑</button>`);
   const label = t.st === 'run' ? `${Math.floor(t.progress || 0)}%` : (t.label || ST[t.st] || t.st);
@@ -458,7 +458,7 @@ function renderNexusPage() {
       <div class="t2"><span class="badge2 ${esc(t.tag)}">${esc(t.text)}</span><span>節點 ${esc(t.node)}</span><span>嘗試 ${esc(t.tries)}</span><span>${esc(t.created)}</span></div>
       ${t.progress !== null && t.progress !== undefined ? `<div class="bar"><b style="width:${Math.min(100, +t.progress)}%"></b></div>` : ''}</div>
       <div class="acts"><button data-nxt="detail" data-id="${esc(t.id)}">🔍 詳情</button>${t.cancel ? `<button data-nxt="cancel" data-id="${esc(t.id)}">⏹ 取消</button>` : ''}
-      ${t.retry_return ? `<button data-nxt="retry" data-id="${esc(t.id)}">↩ 重新傳回</button>` : ''}${t.fail ? `<button data-nxt="fail" data-id="${esc(t.id)}">✘ 標記失敗</button>` : ''}</div></div>`).join('')
+      ${t.retry_return ? `<button data-nxt="retry" data-id="${esc(t.id)}">↩ 重新傳回</button>` : ''}${t.retry_revoked ? '<button disabled title="這台節點已經撤銷，檔案傳不回來了">↩ 重新傳回</button>' : ''}${t.fail ? `<button data-nxt="fail" data-id="${esc(t.id)}">✘ 標記失敗</button>` : ''}</div></div>`).join('')
     : `<div class="empty">${nxFilter === 'all' ? '還沒有節點任務' : '沒有進行中的任務'}</div>`;
 }
 function nfSwitch() {

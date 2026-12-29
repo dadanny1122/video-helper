@@ -5,6 +5,7 @@ video.download 在節點上的接線（executor.run_video_download → SandboxRu
 import os
 import threading
 import time
+import types
 
 import pytest
 
@@ -71,12 +72,15 @@ def test_success_passes_files_and_video_info_back(fake, ctx, tmp_path):
     assert fake.built == (os.path.join(str(tmp_path), "sandbox"), str(tmp_path / "dl"))
 
 
-def test_cancel_flag_time_left_and_size_limit_reach_the_sandbox(fake, ctx):
+def test_cancel_flag_time_left_and_size_limit_reach_the_sandbox(fake, ctx, monkeypatch):
+    # 時鐘固定住：Windows 的 monotonic 一格約 16 毫秒，同一格裡算 (現在＋60)−現在 會因為浮點捨入變成 60.00000000000006
+    monkeypatch.setattr(executor, "time", types.SimpleNamespace(monotonic=lambda: 1000.0))
+    ctx.deadline = 1000.0 + BUDGET
     fake.result = result("succeeded")
     executor.run_video_download({"url": URL}, ctx)
     assert fake.kwargs["cancel"] is ctx.cancel                           # 同一個旗標，之後按取消沙箱才收得到
     assert fake.kwargs["max_output_bytes"] == LIMIT
-    assert 0 < fake.kwargs["timeout"] <= BUDGET
+    assert fake.kwargs["timeout"] == BUDGET
 
 
 def test_failure_keeps_the_error_code_and_message(fake, ctx):

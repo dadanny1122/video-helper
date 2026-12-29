@@ -457,6 +457,8 @@ class Dispatcher:
             t = self.tr.get_task(task_id, c)
             if not t:
                 raise NexusError("TASK_NOT_FOUND")
+            if self.return_revoked(t, c):
+                raise NexusError("INVALID_TRANSITION", "這台節點已經撤銷，檔案傳不回來了")
             if not self.can_retry_return(t, c):
                 raise NexusError("INVALID_TRANSITION", "只有「傳回失敗」的任務可以重新傳回")
             self.incoming.reopen(c, task_id)
@@ -467,6 +469,18 @@ class Dispatcher:
         return t
 
     def can_retry_return(self, t: dict, c=None) -> bool:
+        """可以「重新傳回」：檔案在節點上，而且那台節點還沒撤銷"""
+        return self._file_on_node(t, c) and not self._node_revoked(t, c)
+
+    def return_revoked(self, t: dict, c=None) -> bool:
+        """檔案在節點上，但節點撤銷了（撤銷是終態，傳不回來）：按鈕要變灰，不是不見"""
+        return self._file_on_node(t, c) and self._node_revoked(t, c)
+
+    def _node_revoked(self, t: dict, c=None) -> bool:
+        d = self.reg.repo.get_device(t["assigned_device_id"], c)
+        return not d or d["status"] == "REVOKED"
+
+    def _file_on_node(self, t: dict, c=None) -> bool:
         """失敗了、但檔案在節點上而且有收件紀錄（不管失敗原因）"""
         if t["status"] != S.FAILED.value or not t["current_attempt_id"]:
             return False

@@ -734,6 +734,7 @@ def make_icon_image(size=64):
 # ======================================================================
 
 WAITING, RUNNING, DONE, FAILED, CANCELLED = "等待中", "下載中", "完成", "失敗", "取消"
+CHECK_WARNING = "完成，但"       # vh_check 的警告都用這幾個字開頭（紀錄靠它認「可能缺一段」的檔案）
 PAUSED = "暫停"
 RETRY_WAIT = "等重試"          # 失敗了，但程式判斷可以自動重試，正在等時間到
 NEEDS_ACTION = "需要處理"      # 重試也沒用（影片被移除、要登入…），等使用者決定
@@ -773,7 +774,7 @@ def find_downloaded(history_items, url):
     """下載紀錄裡有沒有同一支影片「下載完成、檔案還在」的；有就回傳那一筆"""
     k = video_key(url)
     for rec in history_items:
-        if rec.get("status") == DONE and rec.get("file") and video_key(rec.get("url", "")) == k and os.path.isfile(rec["file"]):
+        if rec.get("status") == DONE and rec.get("file") and not str(rec.get("error") or "").startswith(CHECK_WARNING) and video_key(rec.get("url", "")) == k and os.path.isfile(rec["file"]):
             return rec
     return None
 
@@ -905,6 +906,7 @@ BRIDGE_PORTS = list(range(47321, 47326))
 BRIDGE_API = 1        # 腳本和電腦版溝通的「語言版本」：改了請求格式才 +1
 # 支援下載的網站：唯一來源是 nexus/net/sites.json（電腦版、節點下載、安卓 vh_mobile.py 共用）
 from nexus.net import sites as _sites  # noqa: E402, I001
+import vh_check as VC  # noqa: E402, I001  下載完先看影片有沒有缺一段
 import vh_extras as VX  # noqa: E402, I001  v1.48.0 密碼鎖、稍後清單、定時、整理、通知手機
 import vh_queue as VQ  # noqa: E402, I001  v1.55.0 下載不白費：佇列存檔、檔名不撞、暫存檔
 import vh_inbox as VB  # noqa: E402  收件不遺失：手機、瀏覽器送來的先寫進硬碟才回 ok
@@ -1711,7 +1713,8 @@ ERROR_RULES = (
 
 # Windows 的錯誤訊息跟著系統語言走（中文系統沒有英文關鍵字），所以先看代碼
 WIN_ERRORS = {**dict.fromkeys((10050, 10051, 10052, 10053, 10054, 10061, 10064, 10065), "network"),
-              10060: "timeout", **dict.fromkeys((3, 21, 53), "folder_gone")}
+              10060: "timeout", **dict.fromkeys((3, 21, 53), "folder_gone"),
+              **dict.fromkeys((39, 112), "disk_full")}     # 英文 Windows 的訊息沒有 disk full 這幾個字
 
 
 def classify_error(msg):
@@ -2346,8 +2349,53 @@ def _media_sig(info):
     return "+".join(f"{f.get('protocol') or ''}:{f.get('format_id') or ''}" for f in fs)[:200]
 
 
+def _checked(path, expected):
+    """看剛下載好的檔案。根本不是完整影片 → 刪掉、丟錯誤（算失敗、會重試）；可能缺一段 → 回傳警告文字；看不出問題 → None"""
+    problem = VC.inspect(path, expected)
+    if problem and problem.broken:
+        os.remove(path)          # 留著的話，重試時 yt-dlp 會以為已經下載好了
+        raise IOError(f"下載不完整（incomplete read）：{problem.text}")
+    return problem.text if problem else None
+
+
 def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_event=None,
                  name_template=DEFAULT_TEMPLATE, stats=None, keep_partials=None):
+    """下載一個影片（_download_once），說「完成」以前先檢查檔案。回傳 (檔案路徑, 警告)。
+    可能缺一段 → 自動重新下載一次（另一個檔名、從頭抓）；新的沒問題就換掉舊的，不然留第一次的檔案、回傳警告。"""
+    stats = {} if stats is None else stats
+    again = lambda: _download_once(url, fmt, out_dir, on_progress, on_stage, cancel_event, name_template, stats, keep_partials)  # noqa: E731
+    path, warning = again()
+    if warning or not path:                             # 轉檔失敗留下的原檔：已經有警告了
+        return path, warning
+    warning = _checked(path, stats.get("expected"))
+    if not warning:
+        return path, None
+    log.warning("檢查：%s（%s）→ 重新下載一次", warning, log_url(url))
+    if on_stage:
+        on_stage("影片可能缺一段，重新下載一次…")
+    first_root = stats.get("root")
+    stats["resume"] = {}                                # 不接舊的；第一次的檔案還在，新的會叫「檔名 (2)」
+    try:
+        second, bad = again()
+        if not bad and not _checked(second, stats.get("expected")):
+            os.replace(second, path)
+            log.info("重新下載後檢查通過：%s", log_url(url))
+            return path, None
+        os.remove(second)
+    except Paused:
+        raise                                           # 兩邊都留著，按繼續時接第二次的
+    except Cancelled:
+        if os.path.exists(path):                        # 取消＝這個任務下載的都不要
+            os.remove(path)
+        raise
+    except Exception:
+        log.exception("重新下載沒成功，保留第一次的檔案：%s", log_url(url))
+        if stats.get("root") != first_root:
+            VQ.drop_files(stats.get("root"), out_dir)
+    return path, warning
+
+
+def _download_once(url, fmt, out_dir, on_progress, on_stage, cancel_event, name_template, stats, keep_partials):
     """
     下載一個影片，成功回傳 (檔案路徑, 警告)；警告平常是 None。
     fmt：collect_formats() 回傳的其中一個畫質
@@ -2476,7 +2524,7 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
             tmpl = ydl.params["outtmpl"]
             tmpl = dict(tmpl) if isinstance(tmpl, dict) else {}
             ydl.params["outtmpl"] = {**tmpl, "default": root.replace("%", "%%") + ".%(ext)s"}
-            st.update(root=root, sig=sig, stage="download")
+            st.update(root=root, sig=sig, stage="download", expected=info.get("duration") or 0)   # 網頁寫的秒數
             # 單一個 MP4 檔：自己分 6 段同時下載（網站常限制每條連線的速度）
             done = None
             if parallel_ok(info):
@@ -4899,7 +4947,7 @@ class App:
             elif t["status"] == RETRY_WAIT:
                 st = f"🔁 {max(0, int(t.get('retry_at', 0) - time.time()))} 秒後重試（{t.get('tries', 1)}/{t.get('tries_max', RETRY_MAX)}）"
             if t.get("note") and t["status"] == DONE:
-                st = "⚠ 完成（轉檔失敗）"
+                st = "⚠ 完成（可能缺一段）" if t["note"].startswith(CHECK_WARNING) else "⚠ 完成（轉檔失敗）"
             tag = {FAILED: "bad", NEEDS_ACTION: "bad", RUNNING: "run", RETRY_WAIT: "warn"}.get(t["status"], "")
             self.qtree.insert("", "end", iid=str(t["id"]), values=(t["title"], quality_label(t["fmt"]["height"]), st),
                               tags=(tag, "odd" if len(self.qtree.get_children()) % 2 else "even"))
@@ -5933,7 +5981,7 @@ class App:
                 item["speed"] = f"{live * 8 / 1e6:.1f} Mbps"
             if st == "retry":
                 item["label"] = "重新取得位址" if t.get("renewing") else f"{max(0, int(t.get('retry_at', 0) - now))} 秒後重試"
-            if t.get("note") and st in ("fail", "need"):
+            if t.get("note") and st in ("fail", "need", "done"):
                 item["note"] = str(t["note"])[:90]
             tasks.append(item)
         ver = f'{getattr(self.history, "version", 0)}.{self.link.shelf.seen.version}'
@@ -5944,12 +5992,14 @@ class App:
             for r in self.history.items:
                 st = self.WEB_ST.get(r.get("status"), "done")
                 k = self._hist_key(r)
+                warn = st == "done" and bool(r.get("error"))
                 hist.append({"key": k, "title": r.get("title") or r.get("url", ""), "site": site_of(r.get("url", "")),
                              "quality": quality_label(r.get("height")) if r.get("height") else "",
                              "size": fmt_size(r["size"]) if r.get("size") else "", "time": str(r.get("time", ""))[5:],
                              "st": st, "progress": 100 if st == "done" else 0, "open": st == "done" and bool(r.get("file")),
                              "seen": f"手機看到 {VW.clock(marks[r['file']])}" if st == "done" and r.get("file") in marks else "",
-                             "node": bool(r.get("node")), "note": "" if st == "done" else str(r.get("error") or "")[:120]})
+                             "node": bool(r.get("node")), "note": str(r.get("error") or "")[:120],
+                             **({"label": "⚠ 完成", "redo": True} if warn else {})})
                 if r.get("file"):
                     files[k] = r["file"]
                 urls[k] = r.get("url", "")
@@ -6809,7 +6859,8 @@ class App:
                               "node": names.get(t["assigned_device_id"], "—") if t["assigned_device_id"] else "—",
                               "tries": f"{t['attempt_count']}/{t['max_attempts']}", "created": nd.local(t["created_at"]),
                               "cancel": on and st in self.NX_CANCELLABLE, "fail": on and st == "UNKNOWN",
-                              "retry_return": on and st == "FAILED" and svc.can_retry_return(t)})
+                              "retry_return": on and st == "FAILED" and svc.can_retry_return(t),
+                              "retry_revoked": on and st == "FAILED" and svc.return_revoked(t)})
         from nexus.tasks import adapters
         types = sorted(adapters.ADAPTERS, key=lambda n: (not n.startswith("video."), n))
         from nexus.net import sites as nsites
@@ -7503,7 +7554,8 @@ class App:
         for i, r in enumerate(self.history.items):
             title = ("🖧 " if r.get("node") else "") + r.get("title", "")          # V4：節點傳回來的標一下
             self.htree.insert("", "end", iid=str(i), tags=({"失敗": "bad"}.get(r.get("status"), ""), "odd" if i % 2 else "even"), values=(
-                r.get("time", ""), title, quality_label(r.get("height")), icon.get(r.get("status"), r.get("status", ""))))
+                r.get("time", ""), title, quality_label(r.get("height")),
+                "⚠ 完成" if r.get("status") == DONE and r.get("error") else icon.get(r.get("status"), r.get("status", ""))))
         if not self.history.items:
             self.hdetail.config(text="還沒有紀錄。" if self.settings["keep_history"] else "已關閉下載紀錄（可在「③ 設定」→ 進階設定打開）。")
 
@@ -7519,7 +7571,7 @@ class App:
         if r.get("file"):
             lines.append(f"檔案：{r['file']}" + ("" if os.path.exists(r["file"]) else "（已不存在）"))
         if r.get("error"):
-            lines.append(f"失敗原因：{r['error']}")
+            lines.append(f"注意：{r['error']}" if r.get("status") == DONE else f"失敗原因：{r['error']}")
         if r.get("node"):
             lines.append(f"來自節點：{r['node']}（已比對 SHA-256）")
         self.hdetail.config(text="\n".join(lines))
