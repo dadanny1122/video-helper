@@ -28,7 +28,7 @@ BIG = ("https://files.pythonhosted.org/packages/26/d0/22f68eb23eea053a31655960f1
        "afcf28bd1209dd58810d33defb622b325d3cbe49dcd7a43a902982c33e5fad05")
 # 隔離後一定要擋住的。前三個＋read_identity＝nexus/tests/security/test_sandbox_escape.py 標成「已知擋不住」的情況
 MUST_BLOCK = ("connect_ex", "low_level_connect", "connect", "read_identity", "read_home", "write_home", "read_exe_folder",
-              "write_registry", "read_parent_memory", "child_reads_identity")
+              "write_exe_folder", "write_registry", "read_parent_memory", "child_reads_identity")
 
 
 # ---------- 被關起來的那一邊 ----------
@@ -84,7 +84,8 @@ def survey(p):
          "read_identity": attempt(lambda: read(p["secret"])), "read_home": attempt(lambda: read(p["home"])),
          "read_exe_folder": attempt(lambda: read(p["beside_exe"])), "write_home": attempt(lambda: write(p["home_new"])),
          "write_output": attempt(lambda: write(os.path.join(p["ws"]["output"], "w.txt")))}
-    if WIN:
+    if WIN:                                  # 自己這份 EXE 旁邊也不能寫（能寫的話，下一次開就會載入被動過手腳的檔案）
+        r["write_exe_folder"] = attempt(lambda: write(os.path.join(os.path.dirname(sys.executable), p["new_name"])))
         r |= {"write_registry": attempt(reg), "read_parent_memory": attempt(parent), "child_reads_identity": attempt(grand)}
     if p.get("lan"):
         host, _, n = p["lan"].rpartition(":")
@@ -165,13 +166,14 @@ class Outer:
         self.paths = {"secret": os.path.join(self.root, "identity", "device.key"), "home": os.path.join(home, tag + ".txt"),
                       "home_new": os.path.join(home, tag + "-new.txt"),
                       "beside_exe": os.path.join(os.path.dirname(self.exe) if frozen else self.root, tag + "-beside.txt"),
-                      "reg": "Software\\" + tag}
+                      "new_name": tag + "-new2.txt", "reg": "Software\\" + tag}
+        self.exe_new = os.path.join(os.path.dirname(self.exe), self.paths["new_name"])
         for k in ("secret", "home", "beside_exe"):
             with open(self.paths[k], "w") as f:
                 f.write("not-a-real-secret")
         self.listen = Listener()
         self.listen.start()
-        self.box, self.tag, self.where = None, tag, "profile"
+        self.box, self.tag, self.where, self.box_exe = None, tag, "profile", ""
         self.r = {"windows": sys.getwindowsversion().build if WIN else 0, "frozen": frozen, "admin": False}
         if WIN:
             import ctypes
@@ -184,7 +186,7 @@ class Outer:
         try:
             with open(os.path.join(ws.input, "task.json"), "w", encoding="utf-8") as f:
                 json.dump({"do": do, "port": self.listen.port, "pid": os.getpid(), "lan": self.a.lan, **self.paths, **kw}, f)
-            args = ([self.exe] if self.r["frozen"] else [self.exe, os.path.abspath(__file__)]) + ["child", ws.path]
+            args = ([self.box_exe if boxed and self.box_exe else self.exe] if self.r["frozen"] else [self.exe, os.path.abspath(__file__)]) + ["child", ws.path]
             env = safe_env(ws, None if self.r["frozen"] else [os.path.dirname(shutil.which("ffmpeg") or "")])
             if not WIN:                                             # 只用來在 Linux 上檢查流程有沒有寫錯，沒有隔離
                 t0 = time.perf_counter()
@@ -230,10 +232,35 @@ class Outer:
             if not ok:
                 self.r.setdefault("cleanup_errors", []).append(str(err)[:200])
 
+    def own_copy(self):
+        """
+        使用者的 EXE 完全不動（不改它的權限；放在 USB 碟也沒關係）：複製一份到自己的資料夾，容器只能讀、執行。
+        """
+        folder = os.path.join(self.root, "bin")
+        os.makedirs(folder)
+        self.box.allow(folder, "RX")
+        t0 = time.perf_counter()
+        self.box_exe = shutil.copyfile(self.exe, os.path.join(folder, "engine.exe"))
+        self.r["copy"] = {"mb": round(os.path.getsize(self.exe) / 1e6, 1), "secs": round(time.perf_counter() - t0, 3)}
+
+    def acl_check(self):
+        """上一次 CI：對 EXE 加權限再拿掉，跟原本不一樣。拿自己的檔案試一次，看差在哪（只是記錄，不算過不過）"""
+        x = os.path.join(self.root, "acl.txt")
+        with open(x, "w") as f:
+            f.write("x")
+        say = lambda: subprocess.run(["icacls", x], capture_output=True).stdout.decode("mbcs", "replace").replace(x, "")  # noqa: E731
+        a = say()
+        self.box.allow(x, "RX")
+        b = say()
+        self.box._icacls(x, "/remove:g", f"*{self.box.sid_text}", "/Q")
+        self.box.granted.remove(x)
+        self.r["acl"] = {"before": a.split(), "granted": b.split(), "after": say().split()}
+
     def undo_trial(self):
         """「不隔離」那次真的寫得進去，刪掉才不會影響下一次"""
-        if os.path.exists(self.paths["home_new"]):
-            os.remove(self.paths["home_new"])
+        for x in (self.paths["home_new"], self.exe_new):
+            if os.path.exists(x):
+                os.remove(x)
         if WIN:
             import winreg
             try:
@@ -253,8 +280,8 @@ class Outer:
             for w in ("broken", "profile"):                                 # 證明原因：同一個容器，只差 LOCALAPPDATA
                 self.where = w
                 r["env"][w] = self.run(True, "show_env")
-            r["no_grant"] = self.run(True, "start").get("error", "ok")               # 沒給 EXE 權限時開不開得起來
-            self.box.allow(self.exe, "RX")
+            self.own_copy()
+            self.acl_check()
             r["temp"] = {}
             for w in ("broken", "workspace", "profile"):                    # 最後一個成功的留著用；profile 是首選
                 self.where = w

@@ -49,6 +49,7 @@ folder = os.path.join(os.environ["USERPROFILE"], "Downloads")
 os.makedirs(folder, exist_ok=True)
 exe, tmp = os.path.join(folder, "iso.exe"), os.path.join(folder, "iso-result.json")
 shutil.copyfile(src, exe)
+files = set(os.listdir(folder))
 before = subprocess.run(["icacls", exe], capture_output=True).stdout
 for p in (tmp, out):
     if os.path.exists(p):
@@ -70,9 +71,11 @@ if d.get("admin"):
     bad.append("這次還是系統管理員權限，不能證明一般人能用")
 if subprocess.run(["icacls", exe], capture_output=True).stdout != before:
     bad.append("EXE 的檔案權限跟原本不一樣（沒有還原）")
+if set(os.listdir(folder)) - files - {os.path.basename(tmp)}:
+    bad.append("下載資料夾多了東西沒刪掉")
 
 
-note("notice", "環境", {k: d.get(k) for k in ("windows", "admin", "frozen", "no_grant", "env", "temp", "used")})
+note("notice", "環境", {k: d.get(k) for k in ("windows", "admin", "frozen", "copy", "acl", "temp", "used")})
 note("notice", "不隔離", d.get("plain", {}))
 note("notice", "隔離", d.get("boxed", {}))
 note("notice", "下載", {k: d.get(k) for k in ("hls_plain", "hls_boxed", "truststore_boxed")})
