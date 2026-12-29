@@ -45,7 +45,8 @@ LOCKED_OK = ("unlock",)      # 鎖住時只收這些（電腦版那邊也會再�
 SETTING_KEYS = ("default_quality", "rate_limit", "skip_downloaded", "tray_always", "keep_history", "keep_stats",
                 "smart_segments", "filename_template", "close_action", "theme", "log_keep_days", "lang",
                 "auto_download_update", "lock_idle_min", "sched_mode", "sched_start", "sched_end", "sched_day_mbps",
-                "organize", "notify_mode", "fb_theme", "beta_features")
+                "organize", "notify_mode", "fb_theme", "beta_features",
+                "keep_awake", "keep_awake_battery")
 MAX_KEYS = 500
 QUALITIES = ("最高", "2160", "1440", "1080", "720", "480", "360")
 LOAD_TIMEOUT = 25            # 秒：網頁這麼久還沒說「好了」→ 改開舊介面

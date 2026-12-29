@@ -180,6 +180,8 @@ DEFAULT_SETTINGS = {
     "keep_history": True,
     "keep_stats": True,               # 記錄下載統計（只存數字和網站名稱）
     "filename_template": DEFAULT_TEMPLATE,
+    "keep_awake": True,               # 下載、聽寫時不讓電腦睡著（vh_awake.py）
+    "keep_awake_battery": False,      # 用電池時也要
     "close_action": "下載中才詢問",   # 關閉視窗時：下載中才詢問 / 一律縮到系統匣 / 直接結束
     "auto_download_update": False,    # v1.47.0 D1：有新版時先在背景下載好（還是要按才換）
     "fb_tokens": [],                  # v1.49.0 意見回饋拿到的代碼（Worker 簽的；docs/infra/04-…）
@@ -906,6 +908,7 @@ BRIDGE_PORTS = list(range(47321, 47326))
 BRIDGE_API = 1        # 腳本和電腦版溝通的「語言版本」：改了請求格式才 +1
 # 支援下載的網站：唯一來源是 nexus/net/sites.json（電腦版、節點下載、安卓 vh_mobile.py 共用）
 from nexus.net import sites as _sites  # noqa: E402, I001
+import vh_awake as VA  # noqa: E402, I001  下載、聽寫時不讓電腦睡著
 import vh_check as VC  # noqa: E402, I001  下載完先看影片有沒有缺一段
 import vh_extras as VX  # noqa: E402, I001  v1.48.0 密碼鎖、稍後清單、定時、整理、通知手機
 import vh_queue as VQ  # noqa: E402, I001  v1.55.0 下載不白費：佇列存檔、檔名不撞、暫存檔
@@ -3860,6 +3863,8 @@ class App:
         self._web_urls = {}            # 新介面紀錄編號 → 網址
         self.q = queue.Queue()
         self.settings = Settings()
+        self.keeper = VA.Keeper()      # 下載、聽寫時擋睡眠
+        self.sub_thread = None
         if I18N:
             I18N.set_lang(self.settings["lang"])
         global AI_USAGE_HOOK
@@ -3999,6 +4004,7 @@ class App:
         gc.disable()                     # → 關掉自動的，由 poll 固定時間回收
         gc.freeze()                      # 啟動時載入的都是要用到最後的，不用每次重看（回收從 10 毫秒變成幾乎不花時間）
         self.poll()
+        self.awake_tick()
         threading.Thread(target=check_update, args=(self.q,), daemon=True).start()
         if WEB_UNAVAILABLE and not self.web and self.settings["ui"] == "web" and not self.settings["ui_fail_shown"]:
             self.settings["ui_fail_shown"] = True                 # 只講一次（沒有 WebView2 的電腦每次都會退回原本的視窗）
@@ -4109,6 +4115,27 @@ class App:
             except Exception:
                 k = "?"
             d["expose"][k] = d["expose"].get(k, 0) + 1
+
+    def awake_wanted(self):
+        """現在要不要擋睡眠：下載中、馬上要接著下載（含短暫等重試，最長 15 分鐘）、聽寫中"""
+        if self.quitting or not self.settings["keep_awake"] or (not self.settings["keep_awake_battery"] and VA.on_battery()):
+            return False
+        if self.sub_thread and self.sub_thread.is_alive() and not self.sub_cancel.is_set():
+            return True
+        if self.queue.running():          # 執行緒掛了、按了暫停或取消：就算任務還寫「下載中」也放開
+            return bool(self.worker and self.worker.is_alive() and not self.cancel_event.is_set())
+        if self.queue_paused or not self.queue.count(WAITING, RETRY_WAIT):
+            return False
+        return self.sched_override or VX.sched_state(self._sched_cfg())[0]      # 定時下載的時段外：讓電腦睡
+
+    def awake_tick(self):
+        """自己排程，不放在 poll 裡：poll 裡跳出的詢問視窗沒人按時，poll 會停住，這裡照樣要放開"""
+        if not self.quitting:
+            self.root.after(1000, self.awake_tick)
+        try:
+            self.keeper.set(self.awake_wanted())
+        except Exception:
+            log.exception("擋睡眠")
 
     def poll(self):
         try:
@@ -6280,7 +6307,8 @@ class App:
         return {"ok": True, "msg": f"刪除 {n} 筆紀錄（影片檔案不會刪）"}
 
     # ---- v1.38.0 設定頁、安裝擋廣告頁 ----
-    WEB_BOOL_SETTINGS = ("skip_downloaded", "tray_always", "keep_history", "keep_stats", "auto_download_update")
+    WEB_BOOL_SETTINGS = ("skip_downloaded", "tray_always", "keep_history", "keep_stats", "auto_download_update",
+                         "keep_awake", "keep_awake_battery")
 
     def _web_settings(self):
         """設定頁要顯示的值（金鑰本身不送出去，只說有沒有設定）"""
@@ -6298,6 +6326,7 @@ class App:
             "close_action": st["close_action"], "close_choices": CLOSE_CHOICES if pystray else [c for c in CLOSE_CHOICES if "系統匣" not in c],
             "tray_always": bool(st["tray_always"]), "tray_ok": pystray is not None,
             "keep_history": bool(st["keep_history"]), "keep_stats": bool(st["keep_stats"]),
+            "keep_awake": bool(st["keep_awake"]), "keep_awake_battery": bool(st["keep_awake_battery"]),
             "auto_download_update": bool(st["auto_download_update"]), "update_ok": self.upd_ok,
             "bridge": lbl("bridge_lbl"), "bridge_on": bool(self.bridge.server), "paired": len(st["bridge_tokens"] or []),
             "phone": self.phone_state(), "blocklist": lbl("bl_lbl"), "ai": lbl("ai_lbl"), "ai_has_key": bool((st["ai_key"] or "").strip()),
@@ -7337,6 +7366,7 @@ class App:
     def quit_app(self):
         """真的結束：停下下載、存好佇列、收掉系統匣圖示（v1.55.0：半成品留著，下次接著下載）"""
         self.quitting = True
+        self.keeper.set(False)
         keep = bool(self.settings["keep_history"])
         if not keep:                            # 沒有保留紀錄的人：跟以前一樣不留半成品
             for t in self.queue.tasks:
@@ -7940,7 +7970,8 @@ class App:
             todo = [v for v in videos if not (len(videos) > 1 and skip.get() and has_subtitles(v))]
             opts = dict(lang=SUB_LANGS[lang.get()], model=SUB_MODELS[model.get()], key=key if tr.get() else "",
                         fmts=SUB_FORMATS[fmt.get()], dual=bool(tr.get() and dual.get()))
-            threading.Thread(target=self._subtitle_worker, args=(todo, len(videos) - len(todo), opts), daemon=True).start()
+            self.sub_thread = threading.Thread(target=self._subtitle_worker, args=(todo, len(videos) - len(todo), opts), daemon=True)
+            self.sub_thread.start()
         go.config(command=start)
 
     def _subtitle_worker(self, videos, skipped, opts):
@@ -8104,6 +8135,15 @@ class App:
         ttk.Checkbutton(f, text="拖動視窗時比較順（拖動時先顯示一張畫面照片，放開就恢復）", variable=self.snap_var,
                         command=lambda: (self.settings.__setitem__("drag_snapshot", self.snap_var.get()), self.settings.save())).grid(
             row=8, column=0, columnspan=3, sticky="w")
+
+        self.awake_var = tk.BooleanVar(value=bool(self.settings["keep_awake"]))
+        ttk.Checkbutton(f, text="下載、聽寫時不讓電腦睡著（螢幕照常可以關）", variable=self.awake_var,
+                        command=lambda: (self.settings.__setitem__("keep_awake", self.awake_var.get()), self.settings.save())).grid(
+            row=10, column=0, columnspan=3, sticky="w")
+        self.awake_bat_var = tk.BooleanVar(value=bool(self.settings["keep_awake_battery"]))
+        ttk.Checkbutton(f, text="用電池時也要（比較耗電）", variable=self.awake_bat_var,
+                        command=lambda: (self.settings.__setitem__("keep_awake_battery", self.awake_bat_var.get()), self.settings.save())).grid(
+            row=11, column=0, columnspan=3, sticky="w", padx=(24, 0))
 
         # --- 瀏覽器連動 ---
         c = box("瀏覽器連動（在影片網頁按「🖥 送到電腦版」）")
@@ -8352,6 +8392,8 @@ class App:
         self.q_var.set(self.settings["default_quality"])
         self.rate_var.set(str(self.settings["rate_limit_mbps"] or "不限制"))
         self.skip_var.set(bool(self.settings["skip_downloaded"]))
+        self.awake_var.set(bool(self.settings["keep_awake"]))
+        self.awake_bat_var.set(bool(self.settings["keep_awake_battery"]))
         self.smart_var.set(next((k for k, v in SMART_MODES.items() if v == self.settings["smart_segments"]), next(iter(SMART_MODES))))
         self.settings["seg_state"] = dict(self.settings["seg_state"] or {})   # 不要改到預設值那份
         self.segments = SegmentController(self.settings["seg_state"])
