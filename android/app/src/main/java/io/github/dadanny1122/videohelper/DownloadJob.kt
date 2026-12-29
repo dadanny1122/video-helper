@@ -16,6 +16,7 @@ enum class JobState(val code: String) {
  * 停止原因（只有代碼，不含網址，可以寫進安全紀錄）。
  * retry＝使用者可以重試；fallback＝可以改走方案 C（GeckoView 下載）。
  * 被安全檢查擋下的兩個都不行：改走方案 C 等於繞過檢查（09 §6.2）。
+ * 例外 [PRIVATE_IP]：一樣擋、一樣不能改走方案 C，但可以重試（多半是換了網路，重試時會重新檢查）。
  */
 enum class StopReason(val code: String, val retry: Boolean, val fallback: Boolean) {
     NONE("", true, false),
@@ -28,7 +29,8 @@ enum class StopReason(val code: String, val retry: Boolean, val fallback: Boolea
     NO_SPACE("no_space", true, false),
     VERIFY_FAILED("verify_failed", true, false),      // 下載完但影片是壞的：重試會從頭下載
     SAVE_FAILED("save_failed", true, false),          // 影片沒問題，但存不進「下載」：重試不用重新下載
-    BLOCKED("blocked", false, false),                 // 不允許的網域、轉址到內網、DNS 查到非公開 IP
+    BLOCKED("blocked", false, false),                 // 不允許的網域、轉址到內網 IP
+    PRIVATE_IP("private_ip", true, false),            // DNS 查到非公開 IP（VPN、擋廣告 DNS、Wi-Fi 登入頁）：不連，但留著已下載的
     FAKE_FILE("fake_file", false, false),             // 內容不是影片
     CANT_PLAY("cant_play", false, false),             // 這支手機沒有這種影片的解碼器（多半是 AV1），下載了也不能看（P4-4）
     UNSUPPORTED("unsupported", false, false);         // 切片影片有加密、直播、缺片段等，不下載（P4-2）

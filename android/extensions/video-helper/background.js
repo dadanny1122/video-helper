@@ -200,7 +200,8 @@ function installWebRequest() {
 const DL = { askMs: 120000, armMs: 30000, maxRedirects: 5, nativeMs: 5000, perTab: 3 };
 const dls = new Map();                           // id（32 hex，這裡產生）→ 一筆下載
 const randHex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
-const dlName = n => String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').trim().replace(/^\.+/, '').slice(0, 120).trim() || 'video.mp4';
+// 開頭的點和空白要一起拿掉（「. . . 標題」只拿掉第一個點，剩下的還是「.」開頭，App 會拒絕）
+const dlName = n => String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '_').replace(/^[.\s]+/, '').slice(0, 120).trim() || 'video.mp4';
 const DL_TEXT = {
   BUSY: '已經有一個下載在等你確認', RATE: '下載太頻繁，等一分鐘再試', REPLAY: '重複的下載要求', STALE: '要求過期了，再按一次下載',
   NET_OTHER_SITE: '影片不在這個網站的伺服器上', NET_PAGE_NOT_SITE: '這個網站不支援下載', HTTP_STATUS: '網站沒有給檔案（狀態碼不對）',

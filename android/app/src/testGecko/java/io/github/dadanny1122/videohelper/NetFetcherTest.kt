@@ -83,7 +83,7 @@ class NetFetcherTest : MockSite() {
     @Test fun redirectToHostWithPrivateIpBlocked() {
         dns["cv.phncdn.com"] = listOf("10.0.0.5")
         server.enqueue(to("https://cv.phncdn.com/x.mp4"))
-        stop(StopReason.BLOCKED, "NET_PRIVATE_IP") { probe() }
+        stop(StopReason.PRIVATE_IP, "NET_PRIVATE_IP") { probe() }
         assertEquals(1, server.requestCount)
     }
 
@@ -92,8 +92,8 @@ class NetFetcherTest : MockSite() {
         for (ips in listOf(listOf("127.0.0.1"), listOf("10.0.0.1"), listOf("169.254.169.254"), listOf("::1"), listOf("fd00::1"),
             listOf(pub, "192.168.1.1"), listOf("64:ff9b::a00:1"))) {
             dns["ev.phncdn.com"] = ips
-            val e = stop(StopReason.BLOCKED, "NET_PRIVATE_IP") { probe() }
-            assertFalse("$ips", e.reason.fallback || e.reason.retry)
+            val e = stop(StopReason.PRIVATE_IP, "NET_PRIVATE_IP") { probe() }
+            assertFalse("$ips", e.reason.fallback)                          // 不能改走舊方式（那樣就繞過檢查了）
         }
         assertEquals(0, dialed)
     }
@@ -106,7 +106,7 @@ class NetFetcherTest : MockSite() {
         server.enqueue(part().setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)); server.enqueue(part())
         probe(f)
         assertEquals(1, n)
-        stop(StopReason.BLOCKED, "NET_PRIVATE_IP") { probe(f, "https://cv.phncdn.com/v.mp4") }
+        stop(StopReason.PRIVATE_IP, "NET_PRIVATE_IP") { probe(f, "https://cv.phncdn.com/v.mp4") }
         assertEquals(1, server.requestCount)
     }
 

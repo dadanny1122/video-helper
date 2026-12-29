@@ -170,7 +170,8 @@ class HlsDownloader(
             errors.firstOrNull { it is Gone }?.let { throw it }
             // 第一個錯誤才是原因（後面的多半是被切斷）；但安全檢查擋下的一定要報出來
             val stops = errors.map(NetStop::of)
-            (stops.firstOrNull { !it.reason.retry } ?: stops.firstOrNull())?.let { throw it }
+            // 內部位址那個雖然可以重試，也要排在一般網路錯誤前面：報成網路錯誤就會出現「改用舊方式」
+            (stops.firstOrNull { !it.reason.retry } ?: stops.firstOrNull { it.reason == StopReason.PRIVATE_IP } ?: stops.firstOrNull())?.let { throw it }
             if (ctl.stop != null || items.any { !it.file.exists() }) throw stopped()
         }
 
