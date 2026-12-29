@@ -295,12 +295,13 @@ class Host:
         return out
 
     # ---- 視窗 ----
-    def show(self):
+    def show(self, restore=True):
         self.hidden = False
         if self.window:
             try:
                 self.window.show()
-                self.window.restore()
+                if restore:
+                    self.window.restore()
             except Exception:
                 pass
 

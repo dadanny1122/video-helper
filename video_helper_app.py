@@ -39,6 +39,13 @@ if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--update-wat
     _vhu.watchdog(sys.argv[2])
     sys.exit(0)
 
+import vh_single
+from vh_single import data_dir
+
+# 同一個資料夾只開一個視窗（兩個會互相蓋掉設定和紀錄）。放在重的套件載入之前，第二次點很快就結束
+if __name__ == "__main__" and not vh_single.claim(sys.argv):
+    sys.exit(0)
+
 import os
 import re
 import json
@@ -151,18 +158,6 @@ def preview_filename(name, title="影片標題", height=1080, site="Pornhub"):
 # ======================================================================
 # 資料放哪裡
 # ======================================================================
-
-def data_dir():
-    """設定、紀錄、日誌都放這裡（Windows：%APPDATA%\\VideoHelper）"""
-    base = os.environ.get("VIDEO_HELPER_HOME")          # 測試時可以指定別的位置
-    if not base:
-        if sys.platform.startswith("win") and os.environ.get("APPDATA"):
-            base = os.path.join(os.environ["APPDATA"], "VideoHelper")
-        else:
-            base = os.path.join(os.path.expanduser("~"), ".video_helper")
-    os.makedirs(base, exist_ok=True)
-    return base
-
 
 def default_download_dir():
     return os.path.join(os.path.expanduser("~"), "Downloads")
@@ -4016,6 +4011,8 @@ class App:
         except queue.Empty:
             pass
         self._tick = getattr(self, "_tick", 0) + 1
+        if self._tick % 2 == 0 and vh_single.take_show():  # 使用者又點了一次程式：把這個視窗叫出來
+            self.on_second_launch()
         if self._tick % 20 == 0:
             gc.collect(2 if self._tick % 300 == 0 else 1)      # 自動回收關掉了，改在這裡做（原因寫在 gc.disable 那裡）
         if self.web and self._tick % 5 == 0:              # 新介面：每 0.5 秒換一份狀態給網頁
@@ -6309,17 +6306,21 @@ class App:
 
     def _classic_lock_prompt(self):
         """舊介面（WebView2 打不開時）：打開時問密碼，錯 5 次就關掉"""
-        if self.web and not self.web_fallback or not self.lock.locked:
+        if self.web and not self.web_fallback or not self.lock.locked or getattr(self, "_lock_asking", False):
             return
         from tkinter import simpledialog
         self.root.withdraw()
-        for _ in range(VX.WRONG_FREE):
-            pin = simpledialog.askstring("🔒 Video Helper", "請輸入密碼：", show="*", parent=self.root)
-            if pin is None:
-                break
-            if self.lock.try_unlock(self.settings["lock_pin"], pin.strip())[0]:
-                self.root.deiconify()
-                return
+        self._lock_asking = True
+        try:
+            for _ in range(VX.WRONG_FREE):
+                pin = simpledialog.askstring("🔒 Video Helper", "請輸入密碼：", show="*", parent=self.root)
+                if pin is None:
+                    break
+                if self.lock.try_unlock(self.settings["lock_pin"], pin.strip())[0]:
+                    self.root.deiconify()
+                    return
+        finally:
+            self._lock_asking = False
         self.quit_app()
 
     # ---- ⭐ 稍後下載清單 ----
@@ -7372,6 +7373,14 @@ class App:
             self.root.focus_force()
         except Exception:
             pass
+
+    def on_second_launch(self):
+        if self.web and not self.web_fallback:
+            self.web.show(restore=False)          # 還原交給 bring_to_front：原本最大化的不會變小
+        elif not getattr(self, "_lock_asking", False):   # 密碼框已經開著就不要再開一個
+            self.on_show_window(None)
+        vh_single.bring_to_front()
+        self.root.after(300, vh_single.bring_to_front)  # 新介面從系統匣顯示出來要一下子，出現後再拉一次
 
     def on_tray_quit(self, _):
         if self.downloads_active():
