@@ -17,6 +17,15 @@ log = logging.getLogger("video_helper")
 KEEP_DAYS = 30                  # 放超過這麼久沒動的任務就不留了（影片位址早就過期）
 MAX_TASKS = 500
 DENIED = (401, 403, 404, 410)   # 下載到一半出現這些：幾乎都是影片位址過期，重試同一個位址沒有用
+READ_WAIT = 8.0                 # 檔案被防毒、同步軟體鎖住時最多等幾秒
+
+
+class Locked(OSError):
+    """檔案在，可是一直讀不到。不能當成空的：之後一存檔就把原本的內容蓋掉了"""
+
+    def __init__(self, path):
+        super().__init__(f"讀不到 {path}")
+        self.path = path
 
 
 def write_json(path, obj):
@@ -31,24 +40,31 @@ def write_json(path, obj):
 
 
 def read_json(path, kind, default):
-    """讀 JSON；檔案在但內容壞了 → 改名成 .bad 留著（不然下次存檔就把它蓋掉了），回傳 default"""
+    """讀 JSON；檔案在但內容壞了 → 改名成 .bad 留著（不然下次存檔就把它蓋掉了），回傳 default。
+    讀不到（被鎖住）→ 等一下再試，READ_WAIT 秒後還是不行就丟 Locked"""
+    end = time.monotonic() + READ_WAIT
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+        while True:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                break
+            except FileNotFoundError:
+                return default
+            except OSError as e:
+                if time.monotonic() >= end:
+                    log.error("一直讀不到 %s（%s）", os.path.basename(path), type(e).__name__)
+                    raise Locked(path) from e
+                time.sleep(0.2)
         if not isinstance(data, kind):
             raise ValueError("格式不對")
         return data
-    except FileNotFoundError:
-        return default
     except ValueError as e:                     # JSONDecodeError、UnicodeDecodeError 都是 ValueError
         log.error("%s 壞掉了（%s），改名成 .bad 留著", os.path.basename(path), e)
         try:
             os.replace(path, path + ".bad")
         except OSError:
             log.exception("壞掉的檔案改名失敗")
-        return default
-    except OSError:
-        log.exception("讀不到 %s", os.path.basename(path))
         return default
 
 
@@ -164,7 +180,8 @@ def unpack(d, statuses, now):
         return None
     if t["root"] and not inside(t["root"], t["out"]):
         t["root"] = ""
-    if not t["root"] or not own_files(t["root"]):       # 半成品不見了 → 從頭下載
+    # 半成品不見了 → 從頭下載；整個下載資料夾現在不在（隨身碟拔掉）看不出來，先留著
+    if not t["root"] or (os.path.isdir(t["out"]) and not own_files(t["root"])):
         t.update(root="", sig="", progress=0)
     return t
 

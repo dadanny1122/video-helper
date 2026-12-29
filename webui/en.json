@@ -216,6 +216,7 @@
   "加入佇列": "Add to queue",
   "動作": "Action",
   "匯入失敗": "Import failed",
+  "📁 找不到下載資料夾，下載已暫停": "📁 Can't find the download folder, downloads are paused",
   "匯入完成": "Import done",
   "匯入設定": "Import settings",
   "匯出": "Export",
@@ -1782,8 +1783,36 @@
    "Saved to:\n{a}"
   ],
   [
-   "讀不了這個檔案：\n{a}",
-   "Can't read this file:\n{a}"
+   "沒有匯入任何東西：\n{a}",
+   "Nothing was imported:\n{a}"
+  ],
+  [
+   "沒有匯入任何東西：\n寫不進硬碟（可能滿了，或被別的程式鎖住）",
+   "Nothing was imported:\ncan't write to disk (it may be full, or locked by another program)"
+  ],
+  [
+   "備份檔裡這幾個地方的型別不對：{a}",
+   "These entries in the backup have the wrong type: {a}"
+  ],
+  [
+   "正在確認下載資料夾…",
+   "Checking the download folder…"
+  ],
+  [
+   "找不到下載資料夾 {a}",
+   "Can't find the download folder {a}"
+  ],
+  [
+   "找不到下載資料夾 {a}：佇列已暫停，接回去後按「▶ 繼續」",
+   "Can't find the download folder {a}: the queue is paused. Reconnect it, then press ▶ Resume"
+  ],
+  [
+   "📁 找不到下載資料夾 {a}：接回去後按「▶ 繼續」",
+   "📁 Can't find the download folder {a}: reconnect it, then press ▶ Resume"
+  ],
+  [
+   "讀不到 {a}（可能被防毒或同步軟體鎖住）。\n\n為了不蓋掉原本的資料，程式先關閉，什麼都沒有改。等一下再開一次。",
+   "Can't read {a} (antivirus or sync software may be locking it).\n\nTo avoid overwriting your data, the app is closing without changing anything. Open it again in a moment."
   ],
   [
    "已匯入 {a} 項設定{b}。",

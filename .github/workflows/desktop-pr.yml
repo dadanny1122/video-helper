@@ -11,6 +11,7 @@ on:
       - '.github/link_test.py'
       - '.github/link_app_test.py'
       - '.github/inbox_test.py'
+      - '.github/survive_test.py'
       - '.github/workflows/desktop-pr.yml'
 
 permissions:
@@ -36,6 +37,10 @@ jobs:
           python-version: '3.12'
       - name: Install packages (pinned + hash-checked)
         run: pip install --require-hashes --no-deps -r requirements.txt
+      # 下載資料夾不見、資料檔被鎖住、設定型別不對、匯入壞備份：不能打不開、不能蓋掉資料
+      - name: Missing folder / locked file test
+        timeout-minutes: 10
+        run: python .github/survive_test.py
       - name: Phone link test
         timeout-minutes: 8
         run: python .github/link_test.py
