@@ -130,8 +130,9 @@ class LaterList:
         self.lock = threading.Lock()
         self.version = 0
         try:
-            with open(path, encoding="utf-8") as f:
-                self.items = [r for r in json.load(f) if isinstance(r, dict) and isinstance(r.get("url"), str)]
+            self.items = [r for r in VQ.read_json(path, list, []) if isinstance(r, dict) and isinstance(r.get("url"), str)]
+        except VQ.Locked:                      # 被鎖住不能當成空的（下次一加就蓋掉了）：讓程式結束
+            raise
         except Exception:
             self.items = []
 
