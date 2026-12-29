@@ -225,8 +225,8 @@ class HlsDownloaderTest : MockSite() {
 
     @Test fun privateDnsMidwayKeepsSegmentsAndCanRetry() {   // 下載到一半開了 VPN、擋廣告 DNS、遇到 Wi-Fi 登入頁
         server.protocols = listOf(Protocol.HTTP_1_1)
-        val s = site(12) { n, _, r ->
-            if (n == "6.ts") dns["ev.phncdn.com"] = listOf("198.18.0.5")          // 一半的時候，之後再查 DNS 變成內部位址
+        val s = site(12) { n, times, r ->
+            if (n == "6.ts" && times == 1) dns["ev.phncdn.com"] = listOf("198.18.0.5")          // 一半的時候，之後再查 DNS 變成內部位址
             r.setHeader("Connection", "close")                                     // 每個檔開一條新連線（才會再查 DNS）
         }; add()
         val r = run()
