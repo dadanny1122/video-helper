@@ -1357,7 +1357,7 @@
    *   其他的 → 網頁載入完成後才啟動，而且只在主頁面（不在框框裡）
    * ================================================================== */
 
-  const shared = { adShowing: false, dlAllow: new Set() };   // dlAllow：App 內建版確認過、要導過去下載的影片網址（擋自動跳轉放行）
+  const shared = { adShowing: false, mainPaths: new Set(), dlAllow: new Set() };   // dlAllow：App 內建版確認過、要導過去下載的影片網址（擋自動跳轉放行）
 
   const MODULES = {
 
@@ -1943,7 +1943,11 @@
     autoSkip: {
       label: '自動略過影片前廣告',
       run() {
+        // 只看播放器裡面：網頁別處的「廣告」「Skip」跟影片廣告無關
+        const PLAYER = /player|mgp|fluid|video-?js|vjs|video[-_]?(wrap|container|box|holder)|html5video|videoad|video-ad/i;
         const skipWords = ['skip', '跳過', '跳过', '略過', '略过'];
+        // 按鈕要整句就是「跳過廣告」；「Skip menu」「Skip intro」這種不按
+        const SKIP = /^(skip( (this )?(ads?|advert|advertisement))?|skip to( the)? video|(跳過|跳过|略過|略过) ?(此)?(廣告|广告)?)$/;
         const adTexts = ['ad', '廣告', '广告'];
 
         const realClick = el => {
@@ -1957,25 +1961,70 @@
           return !!(a && (isExternal(a.href) || isDangerous(a.href)));
         };
 
-        setInterval(() => {
+        // 這部影片的播放器：往上找名字像播放器、或大小跟影片差不多的外框（不到 body；高出影片很多的是整頁版面）
+        const playerOf = v => {
+          const vr = v.getBoundingClientRect();
+          const maxH = Math.max(vr.height, 200) * 1.5 + 100;
+          let root = null;
+          for (let e = v.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+            const r = e.getBoundingClientRect();
+            if (r.height > maxH) break;
+            const snug = r.width <= vr.width * 1.15 + 8 && r.height <= vr.height * 1.25 + 60;
+            if (!root || snug || PLAYER.test(e.id + ' ' + e.getAttribute('class'))) root = e;
+          }
+          return root;
+        };
+
+        // 按跳過按鈕；回傳播放器裡有沒有廣告字樣
+        const scan = root => {
           let found = false;
-          for (const el of document.querySelectorAll('button, div, span, a')) {
+          for (const el of [root, ...root.querySelectorAll('button, div, span, a')]) {
+            // 先用便宜的 textContent 挑，innerText 每次都要算版面
+            const raw = (el.textContent || '').toLowerCase();
+            if (!skipWords.some(w => raw.includes(w)) && (el.children.length || !adTexts.includes(raw.trim()))) continue;
             if (el.offsetParent === null || el.closest('.vh-ui')) continue;
             const text = (el.innerText || '').trim().toLowerCase();
-            if (!text || text.length > 15) continue;
-            if (skipWords.some(w => text.includes(w)) && !/\d/.test(text) && !isFake(el)) realClick(el);
+            const words = text.replace(/\s+/g, ' ').replace(/^[^a-z一-鿿\d]+|[^a-z一-鿿\d]+$/g, '');
+            if (SKIP.test(words) && !isFake(el)) realClick(el);
             if (el.children.length === 0 && adTexts.includes(text)) found = true;
           }
-          shared.adShowing = found;
+          return found;
+        };
 
-          if (found) {
-            for (const v of document.querySelectorAll('video')) {
-              if (v.duration && v.duration < 120 && v.currentTime < v.duration - 0.5) {
-                v.muted = true;
-                v.currentTime = v.duration;
-              }
+        // 正片的網址（下載功能從網頁讀到的）→ 不管旁邊寫什麼都不跳
+        const isMain = v => {
+          try { return shared.mainPaths.has(new URL(v.currentSrc).pathname); } catch (e) { return false; }
+        };
+
+        const videos = document.getElementsByTagName('video');   // 即時清單：沒有影片的頁面等於什麼都不做
+        const players = new WeakMap();                           // 播放器 → { dirty, ad }
+        const poked = new WeakSet();                             // 剛有播放事件的影片
+        // 播放器有變化（內容改了、影片在播）才重新檢查
+        for (const type of ['loadedmetadata', 'durationchange', 'play', 'playing', 'timeupdate']) {
+          document.addEventListener(type, e => { if (e.target.nodeName === 'VIDEO') poked.add(e.target); }, true);
+        }
+
+        setInterval(() => {
+          let adShowing = false;
+          for (const v of videos) {
+            const root = playerOf(v);
+            if (!root) continue;
+            let p = players.get(root);
+            if (!p) {
+              p = { dirty: true, ad: false };
+              players.set(root, p);
+              new MutationObserver(() => { p.dirty = true; }).observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+            }
+            if (poked.delete(v)) p.dirty = true;
+            if (p.dirty) { p.dirty = false; p.ad = scan(root); }
+            if (!p.ad) continue;
+            adShowing = true;
+            if (v.duration && v.duration < 120 && v.currentTime < v.duration - 0.5 && !isMain(v)) {
+              v.muted = true;
+              v.currentTime = v.duration;
             }
           }
+          shared.adShowing = adShowing;
         }, 300);
       },
     },
@@ -2218,6 +2267,8 @@
 
           for (const el of document.querySelectorAll('span, div, var')) {
             if (el.dataset.vhDone || el.children.length > 0) continue;
+            // 先用便宜的 textContent 挑掉不是時間的，innerText 每次都要算版面
+            if (parseThumbTime((el.textContent || '').trim()) < 60) continue;
             if (el.closest('[class*="player"], [id*="player"], .vh-ui')) continue;
             const sec = parseThumbTime((el.innerText || '').trim());
             if (sec < 60) continue;
@@ -3554,6 +3605,12 @@
   }
 
   function buildDownloadUI(src) {
+    for (const item of src.list) {          // 記下正片網址，自動略過廣告時不能跳它
+      try {
+        const u = new URL(item.url, location.href);
+        if (/^https?:$/.test(u.protocol) && u.pathname.length > 1) shared.mainPaths.add(u.pathname);
+      } catch (e) {}
+    }
     const wrap = document.createElement('div');
     wrap.className = 'vh-ui'; vhWatch(wrap);
     document.body.appendChild(wrap);
