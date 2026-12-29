@@ -281,6 +281,7 @@ object PcText {
         "CLOCK" -> "手機和電腦的時間差太多，請把兩邊都設成自動校正時間"
         "NET_HOST", "NET_BAD_URL", "NET_SCHEME", "NET_IP_LITERAL", "NET_PORT", "NET_USERINFO" -> "電腦只收支援下載的 9 個網站的影片頁"
         "NET_OTHER_SITE" -> "影片位址跟網頁不是同一個網站，電腦沒有收"
+        "DISK_ERROR" -> "電腦存不進硬碟（可能滿了），這部沒有加入。請先清出空間再送一次"
         else -> "電腦的回覆有問題（$c），請確認電腦版是最新版"
     }
 

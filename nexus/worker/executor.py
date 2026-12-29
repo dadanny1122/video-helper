@@ -447,16 +447,23 @@ class Executor:
     def _sender(self, task_id: str, attempt_id: str, entry: dict, start_seq: int = 0):
         seq = [start_seq]
         conn = [None]
+        quiet_until = [0.0]                                      # 進度送不出去時，到這個時間以前先不報
         did = self.agent.store.state["device_id"]                # 任務是這個身分接的；中途重新配對就不存（新身分不能替它回報）
 
         def send(etype, data=None):
             """回傳 Master 的回覆；送不出去回 {}（DURABLE 的已經存著，補送執行緒會接手）"""
+            # 進度只是給人看的，而且是在做事的那條執行緒裡送：重試會把任務本身卡住（10 秒的工作曾經拖到 123 秒，還會吃掉執行上限）
+            # → 只試一次；送不出去就歇「剛才卡住時間的 10 倍」（至少 10 秒），所以最多只慢一成
+            light = etype == "PROGRESS"
+            t0 = time.monotonic()
+            if light and t0 < quiet_until[0]:
+                return {}
             seq[0] += 1
             eid = str(uuid.uuid4())
             kept = etype in DURABLE and self.outbox.add(did, {"event_id": eid, "task_id": task_id, "attempt_id": attempt_id,
                                                               "seq": seq[0], "type": etype, "data": data})
             err = None
-            for i in range(5):                                   # 同一個 event_id 重送，Master 會去重
+            for i in range(1 if light else 5):                   # 同一個 event_id 重送，Master 會去重
                 try:
                     if conn[0] is None:
                         conn[0] = self._new_client()
@@ -472,13 +479,15 @@ class Executor:
                                   "CREDENTIAL_REVOKED", "CREDENTIAL_EXPIRED", "CREDENTIAL_MISMATCH", "DEVICE_NOT_ACTIVE"):
                         entry["cancel"].set()                    # 送不出去也不該再送：停
                         break
-                    time.sleep(min(5, 0.5 * 2 ** i))
                 except Exception as e:
                     err = e
                     if conn[0]:
                         conn[0].close()
                     conn[0] = None
+                if not light:
                     time.sleep(min(5, 0.5 * 2 ** i))
+            if light:
+                quiet_until[0] = time.monotonic() + max(10.0, 10 * (time.monotonic() - t0))
             if kept and not self.outbox.settle(eid, err):
                 log.info("任務 %s 的 %s 現在送不出去，先存著，之後補送", task_id[:8], etype)
             return {}

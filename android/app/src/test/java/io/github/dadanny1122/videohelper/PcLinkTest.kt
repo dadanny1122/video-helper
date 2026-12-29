@@ -67,7 +67,7 @@ class PcLinkTest {
         assertNull(PcText.row("以後才有的狀態", 0.0, "").second)
         assertEquals(1000, PcText.row("running", 999.0, "").second)
         assertEquals(0, PcText.row("running", Double.NaN, "").second)
-        for (c in listOf("CONNECT", "PIN", "NOT_PAIRED", "NOT_PAIRING", "NET_HOST", "NET_OTHER_SITE", "CLOCK", "BAD_ADDRESS")) assertFalse(c, PcText.error(PcError(c)).contains(c))
+        for (c in listOf("CONNECT", "PIN", "NOT_PAIRED", "NOT_PAIRING", "NET_HOST", "NET_OTHER_SITE", "CLOCK", "BAD_ADDRESS", "DISK_ERROR")) assertFalse(c, PcText.error(PcError(c)).contains(c))
         assertTrue(PcText.error(PcError("RATE_LIMITED", 7)).contains("7 秒"))
         assertTrue(PcText.error(PcError("NEW_CODE")).contains("NEW_CODE"))
     }

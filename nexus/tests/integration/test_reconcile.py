@@ -217,3 +217,25 @@ def test_pairing_again_drops_reports_of_the_old_identity(m, agent):
     agent.pair(m.url, m.registry.pair.new(), "pc-in")
     assert box.task_ids() == [] and agent.store.state["device_id"] != old
     assert not box.add(old, ev) and "SUCCEEDED" not in open(box.path, encoding="utf-8").read()
+
+
+def test_master_down_does_not_slow_the_running_task(m, agent):
+    """
+    進度只是給人看的：Master 關著時，不能每報一次進度就卡十幾秒。
+    原本每次進度都重試 5 次（約 13 秒）；影片最多報 20 次，會拖到超過執行上限，好好的任務變成 TIMED_OUT。
+    """
+    t = m.tasks.create("test.sleep", {"seconds": 10})                 # 自己要 10 秒，每秒報一次進度
+    assert wait_for(lambda: st(m, t["task_id"]) == "RUNNING", 30)
+    t0 = time.monotonic()
+    m.dispatcher.stop()
+    m.server.stop()
+    m.db.close()
+    try:
+        assert wait_for(lambda: agent.executor.outbox.task_ids() == [t["task_id"]], 200), "結果一直沒做出來"
+        took = time.monotonic() - t0
+    finally:
+        m.open()
+    print("took", round(took, 1))
+    assert took < 14, f"10 秒的工作花了 {took:.0f} 秒"
+    assert wait_for(lambda: st(m, t["task_id"]) == "SUCCEEDED", 60)    # 結果照樣補送、只做一次
+    assert m.tasks.get(t["task_id"])["attempt_count"] == 1
