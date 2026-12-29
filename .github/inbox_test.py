@@ -569,6 +569,7 @@ pc.send(PHONE, "after")
 ok(page("after") in inbox_text(home) and page("refused") not in inbox_text(home), "說過沒收下的，之後也不會偷偷存進去")
 pc.close()
 pc = Pc(home := fresh())
+pc.gate.clear()                       # 假下載停在完成前：做完的任務本來就會丟掉網址，慢的電腦上會在檢查前就做完
 with Full("open", "queue.json"):                                 # 收件匣存得進去，佇列存不進去
     r1 = pc.send(PHONE, "half")
     pc.run(lambda: page("half") in pc.pulls)
