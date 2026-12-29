@@ -113,6 +113,8 @@ def test_at009_no_ack_lease_expires_requeue_and_late_ack_refused(master, worker_
     assert master.tasks.detail(t["task_id"])["attempts"][0]["status"] == "EXPIRED"
     r = run.ack()
     assert r["start"] is False                                     # 晚到的 ACK → 不准開始
+    assert take(master, w)[0] is None                              # 沒確認 → 這個任務暫時避開那台
+    master.dispatcher.scheduler.forget(t["task_id"])               # 避開時間到了（時間本身由 sim/test_avoid_bad_node.py 測）
     run2, _ = take(master, w)                                      # 重新派：新的 attempt、新的 lease
     assert run2.msg["attempt_id"] != run.msg["attempt_id"] and run2.msg["lease_id"] != run.msg["lease_id"]
     assert run2.ack()["start"] is True

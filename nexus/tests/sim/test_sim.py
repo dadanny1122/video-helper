@@ -46,7 +46,7 @@ MUTANTS = {
         "if beats:\n        return None if t['task_id'] in beats[-1][2] else _now()\n    if len(beats) < 2"), (35, 47)),
     "不檢查 attempt 是否過期": (lambda: without(D, "event", 'if t["current_attempt_id"] != a["attempt_id"]:', "if False:"), (80, 100)),
     "舊節點也自動重試": (lambda: without(D, "_keeps_results", "seen = [", "return True\n    seen = ["), (4, 24)),
-    "不管節點中途更新過版本": (lambda: without(D, "_keeps_results", 'seen.append(json.loads(r[0]).get("previous"))', "pass"), (24,)),
+    "不管節點中途更新過版本": (lambda: without(D, "_keeps_results", 'seen.append(json.loads(r[0]).get("previous"))', "pass"), (814, 963)),
     "失聯後忘記使用者按過取消": (lambda: without(D, "_lose_tasks", '{"error_code": CANCEL_REQUESTED}', "{}"), (75, 116)),
 }
 
