@@ -33,6 +33,7 @@ import uuid
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 
+import vh_inbox
 import vh_watch
 from nexus.master.ratelimit import RateLimiter
 from nexus.net import guard, sites
@@ -304,7 +305,7 @@ class LinkServer:
     on_job(ticket, url, height, media)、get_status(ticket)：跟瀏覽器連動用的一樣，在連線的執行緒裡呼叫"""
 
     def __init__(self, settings, folder, version, on_job, get_status, pc_name=None, addresses=lan_addresses, ports=PORTS,
-                 find_port=FIND_PORT, limits=None, shelf=None):
+                 find_port=FIND_PORT, limits=None, shelf=None, inbox=None):
         self.shelf, self.watching = shelf, {}               # 正在看的：手機編號 → (影片編號, 上次來拿的時間)
         self.settings, self.folder, self.version = settings, folder, version
         self.on_job, self.get_status = on_job, get_status
@@ -318,7 +319,9 @@ class LinkServer:
         self.conns = {}                     # 編號 → [socket, ip, 期限, 手機編號]
         self.nonces = {}                    # 手機編號 → {nonce: 時間}
         self.born = time.monotonic()        # nonces 只記得住這一次啟動以後的
-        self.jobs = {}                      # 手機編號 → {ticket: {"id", "at"}}
+        self.inbox = inbox                  # 收件匣（vh_inbox.py）：寫進硬碟才回 ok
+        self.jobs = inbox.phone_jobs() if inbox else {}     # 手機編號 → {ticket: {"id", "at"}}
+        self.send_lock = threading.Lock()   # 收件一次一筆：同一筆同時來兩次，第二次要等第一次寫進硬碟
         self.pair_until, self.pair_starts, self.pair_fails, self.sessions = 0.0, 0, 0, {}
         self.pair_note = ""
         self._stop = threading.Event()
@@ -340,6 +343,8 @@ class LinkServer:
                 self._save_phones({})
             if self.shelf:
                 self.shelf.seen.keep(phones=self.phones())
+            if self.inbox:
+                self.inbox.keep(self.phones())
             self.ctx = self.identity.tls()
             self._stop = threading.Event()
             for port in self.ports:
@@ -655,6 +660,8 @@ class LinkServer:
             self.nonces.pop(pid, None)
             if self.shelf:
                 self.shelf.seen.keep(phones=phones)
+            if self.inbox:
+                self.inbox.keep(phones)
             socks = [c[0] for k, c in self.conns.items() if c[3] == pid and k is not keep]
         for s in socks:
             self._cut(s)
@@ -780,16 +787,33 @@ class LinkServer:
         bad = check_job(url, media)
         if bad:
             raise LinkError(400, bad)
-        with self.lock:
-            mine = self.jobs.setdefault(pid, OrderedDict())
-            old = next((t for t, j in mine.items() if j["id"] == jid), None)
+        title = (d.get("title") or "")[:300]
+        with self.send_lock:
+            with self.lock:
+                old = next((t for t, j in self.jobs.get(pid, {}).items() if j["id"] == jid), None)
             if old:                                           # Wi-Fi 斷一下手機會重送：同一筆不要加兩次
                 return {"ok": True, "ticket": old}
             ticket = secrets.token_hex(8)
-            mine[ticket] = {"id": jid, "at": int(time.time())}
-            while len(mine) > MAX_JOBS:
-                mine.popitem(last=False)
-        self.on_job(ticket, url, h, {"url": media, "referer": url, "title": (d.get("title") or "")[:300]} if media else None)
+            if self.inbox:                                    # 不能鎖著 self.lock 等硬碟：別的連線會卡住
+                try:
+                    self.inbox.add(ticket, pid, jid, url, h, {"url": media, "title": title} if media else None, title)
+                except vh_inbox.InboxFull:
+                    raise LinkError(429, "RATE_LIMITED", wait=60) from None
+                except OSError as e:
+                    log.error("手機連動：收件匣存不進去（%s），沒有收下", type(e).__name__)
+                    raise LinkError(503, "DISK_ERROR") from None
+            with self.lock:
+                paired = pid in self.phones()
+                if paired:
+                    mine = self.jobs.setdefault(pid, OrderedDict())
+                    mine[ticket] = {"id": jid, "at": int(time.time())}
+                    while len(mine) > MAX_JOBS:
+                        mine.popitem(last=False)
+            if not paired:                                    # 存檔的時候剛好被取消配對
+                if self.inbox:
+                    self.inbox.drop(ticket)
+                raise LinkError(401, "NOT_PAIRED")
+            self.on_job(ticket, url, h, {"url": media, "referer": url, "title": title} if media else None)
         log.info("手機送來：%s", sites.site_name(urllib.parse.urlsplit(url).hostname or "") or "?")
         return {"ok": True, "ticket": ticket}
 

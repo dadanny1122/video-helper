@@ -9,6 +9,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -18,6 +19,10 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
+
+import vh_queue as VQ
+
+log = logging.getLogger("video_helper")
 
 # ======================================================================
 # 1. 密碼鎖
@@ -131,7 +136,7 @@ class LaterList:
             self.items = []
 
     def add(self, url, title="", site=""):
-        """回傳 True＝新加入；False＝已經在清單裡（標題有新的就更新）"""
+        """回傳 True＝新加入；False＝已經在清單裡（標題有新的就更新）。存不進硬碟丟 OSError，當作沒加入"""
         k = self.key_fn(url)
         with self.lock:
             for r in self.items:
@@ -140,10 +145,13 @@ class LaterList:
                         r["title"] = title
                         self._save()
                     return False
+            before = list(self.items)
             self.items.insert(0, {"url": url, "title": str(title or "")[:200], "site": site,
                                   "time": datetime.now().strftime("%Y-%m-%d %H:%M")})
             del self.items[LATER_MAX:]
-            self._save()
+            if not self._save():
+                self.items = before
+                raise OSError(self.path)                 # 原因 _save 已經記了；畫面上的字由呼叫的人決定
             return True
 
     def remove_key(self, url):
@@ -163,13 +171,12 @@ class LaterList:
 
     def _save(self):
         self.version += 1
-        tmp = self.path + ".tmp"
         try:
-            with open(tmp, "w", encoding="utf-8", errors="replace") as f:       # 片名裡壞掉的字元變成 ?，不會整份存不了
-                json.dump(self.items, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, self.path)
+            VQ.write_json(self.path, self.items)
+            return True
         except OSError:
-            pass
+            log.exception("儲存稍後清單失敗")
+            return False
 
 
 def later_open_url(url):

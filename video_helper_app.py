@@ -57,6 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+import functools
 from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -790,6 +791,7 @@ BRIDGE_API = 1        # 腳本和電腦版溝通的「語言版本」：改了�
 from nexus.net import sites as _sites  # noqa: E402, I001
 import vh_extras as VX  # noqa: E402, I001  v1.48.0 密碼鎖、稍後清單、定時、整理、通知手機
 import vh_queue as VQ  # noqa: E402, I001  v1.55.0 下載不白費：佇列存檔、檔名不撞、暫存檔
+import vh_inbox as VB  # noqa: E402  收件不遺失：手機、瀏覽器送來的先寫進硬碟才回 ok
 import vh_watch as VW  # noqa: E402, I001  P7-2 手機看電腦裡的影片
 import vh_link as VL  # noqa: E402, I001  P7-1 手機連動：同一個 Wi-Fi 的手機把影片交給這台電腦
 BRIDGE_HOSTS = _sites.page_hosts()
@@ -1080,11 +1082,17 @@ class Bridge:
         self.settings["bridge_tokens"] = [x for x in (self.settings["bridge_tokens"] or []) if x != h]
         self.settings["bridge_meta"] = {k: v for k, v in (self.settings["bridge_meta"] or {}).items() if k != h}
         self.settings.save()
+        self.unpaired()
 
     def unpair_all(self):
         self.settings["bridge_tokens"] = []
         self.settings["bridge_meta"] = {}
         self.settings.save()
+        self.unpaired()
+
+    @staticmethod
+    def unpaired():
+        """取消配對之後（App 會換成自己的）"""
 
     def rate_ok(self):
         now = time.time()
@@ -1182,7 +1190,13 @@ class Bridge:
                         media = {"url": media, "referer": url,
                                  "title": str(data.get("title") or "")[:300]}
                     ticket = secrets.token_hex(8)
-                    bridge.on_enqueue(ticket, url, h, media or None)
+                    try:
+                        bridge.on_enqueue(ticket, url, h, media or None)
+                    except VB.InboxFull:
+                        return self.send(429, {"error": "電腦版還有很多部沒讀取，等一分鐘再試"})
+                    except OSError as e:                 # 沒寫進硬碟就不能說收到了
+                        log.error("收件匣存不進去（%s），沒有收下", type(e).__name__)
+                        return self.send(503, {"error": "電腦版存不進硬碟（可能滿了），這部沒有加入。清出空間後再送一次"})
                     log.info("瀏覽器送來：%s（%s）", log_url(url), quality_label(h) if h else "預設畫質")
                     return self.send(200, {"ok": True, "ticket": ticket})
                 if self.path == "/later":           # v1.48.0：⭐ 稍後下載（只收網頁網址和標題）
@@ -1195,7 +1209,10 @@ class Bridge:
                         return self.send(400, {"error": "只接受支援下載的 9 個網站的影片網址"})
                     if not bridge.rate_ok():
                         return self.send(429, {"error": "太頻繁了，等一分鐘再試"})
-                    added = bridge.on_later(url, str(data.get("title") or "")[:200])
+                    try:
+                        added = bridge.on_later(url, str(data.get("title") or "")[:200])
+                    except OSError:                      # 沒寫進硬碟就不能說收到了
+                        return self.send(503, {"error": "電腦版存不進硬碟（可能滿了），這部沒有加入。清出空間後再送一次"})
                     return self.send(200, {"ok": True, "added": bool(added)})
                 if self.path == "/node":            # V3.1：交給節點下載（瀏覽器把影片真正的位址一起給）
                     if not bridge.token_ok(self.headers.get("X-VH-Token")):
@@ -3568,6 +3585,15 @@ def component_report():
     return "\n".join(rows)
 
 
+def then_settle(fn):
+    """讀取有結果的兩個函式做完之後，都要告訴收件匣（寫在外面，裡面每個 return 才不會漏）"""
+    @functools.wraps(fn)
+    def run(self, data):
+        fn(self, data)
+        self.remote_settled(data[0])
+    return run
+
+
 class App:
     def __init__(self, root, web=None):
         self.root = root
@@ -3625,6 +3651,8 @@ class App:
         self.queue = TaskQueue()
         self.qstore = VQ.QueueStore(os.path.join(data_dir(), "queue.json"))   # v1.55.0 沒下載完的，關掉也記得
         self.restored = self.restore_queue()
+        self.inbox = VB.Inbox(os.path.join(data_dir(), "inbox.json"), lambda: bool(self.settings["keep_history"]), self.inbox_check)
+        self.unread, self.unread_held, self.reading = self.restore_inbox(), True, set()     # 上次收下、還沒讀取的；按「繼續」才讀
         self.cancel_event = None       # 目前下載的「取消開關」；None = 沒有在下載
         self.stop_mode = "cancel"      # 停下來的原因：cancel（刪掉已下載的）／pause（保留，之後接著下載）
         self.queue_paused = False      # 按了暫停：不自動開始下一個
@@ -3647,11 +3675,13 @@ class App:
                              on_classify=self.classify_domains,
                              on_node=self.node_enqueue,
                              on_later=self.later_add)
+        self.bridge.unpaired = self.inbox_keep
         self.link = VL.LinkServer(self.settings, os.path.join(data_dir(), "link"), VERSION,
                                   on_job=self.phone_register, get_status=self.remote_status,
                                   shelf=VW.Shelf(os.path.join(data_dir(), "link"), self.phone_history,
-                                                 lambda: self.settings["download_dir"] or "", self.phone_thumb))
-        self.history.changed = self.link.shelf.tidy        # 刪掉紀錄，手機看到哪裡也跟著刪
+                                                 lambda: self.settings["download_dir"] or "", self.phone_thumb), inbox=self.inbox)
+        self._hist_titles = {r.get("title") for r in self.history.items}
+        self.history.changed = self.history_changed        # 刪掉紀錄，手機看到哪裡、收件匣的片名也跟著刪
         self._thumbs = None
         self.link_error = ""
         self.ai_fn = ai_classify
@@ -3721,6 +3751,9 @@ class App:
         elif self.settings["show_home"] and self.settings["setup_seen"] and not first_run:
             root.after(80, self.show_home)
         self.refresh_header()
+        if self.restored or self.unread:
+            self.refresh_queue()                            # 一打開就看得到有幾部在等，按鈕是「繼續」
+            self.set_buttons()
         # 視窗的東西（StringVar…）只能由視窗這條執行緒回收。Python 的自動回收會挑任何一條執行緒：剛好挑到拿著鎖的那條，
         # 它要等視窗、視窗又在等那把鎖，就整個卡死；挑到舊視窗則會讓程式中止（Tcl_AsyncDelete，下載測試真的遇過）
         gc.disable()                     # → 關掉自動的，由 poll 固定時間回收
@@ -4214,7 +4247,7 @@ class App:
         self.btn_batch.config(state="disabled" if self.batch_running else "normal")
         self.btn_dl.config(state="normal" if (self.formats and not self.analyzing) else "disabled")
         self.btn_cancel.config(state="normal" if self.cancel_event else "disabled")
-        paused = self.queue_paused or self.queue.count(PAUSED)
+        paused = self.is_paused()
         self.btn_pause.config(text="▶ 繼續" if paused else "⏸ 暫停",
                               state="normal" if (paused or self.cancel_event or self.queue.count(WAITING)) else "disabled")
         failed = self.queue.count(FAILED, NEEDS_ACTION)
@@ -4449,7 +4482,7 @@ class App:
         task.setdefault("est_exact", bool(f.get("exact")))
         task.setdefault("est_seconds", (f.get("size") or 0) * 8 / (self.mbps * 1e6) if self.mbps and f.get("size") else 0)
         t = self.queue.add(task)
-        log.info("加入佇列 #%d：%s（%s）", t["id"], t["title"], quality_label(t["fmt"]["height"]))
+        log.info("加入佇列 #%d：%s（%s）", t["id"], log_url(t["url"]), quality_label(t["fmt"]["height"]))
         self.refresh_queue()
         self.pump()
         return t
@@ -4469,15 +4502,95 @@ class App:
         return sum(t["status"] == PAUSED for t in tasks)
 
     def save_queue(self):
+        """佇列和收件匣一起存；三步的順序不能換，原因寫在 vh_inbox.py 最上面"""
         rows = []
         if self.settings["keep_history"]:
+            self.inbox.settle(self.queue.tasks)         # 先記下做完的
             for t in self.queue.tasks:
                 st = PAUSED if t["status"] in (WAITING, RUNNING, RETRY_WAIT, PAUSED) else t["status"]
                 if st in (PAUSED, FAILED, NEEDS_ACTION):
                     live = (t.get("live") or {}) if t["status"] == RUNNING else {}
                     rows.append(VQ.pack(dict(t, root=live.get("root") or t.get("root") or "",
-                                             sig=live.get("sig") or t.get("sig") or ""), st))
-        self.qstore.save(rows)
+                                             sig=live.get("sig") or t.get("sig") or "",
+                                             tickets=[k for k in t.get("tickets") or () if self.inbox.get(k)]), st))
+        else:
+            self.inbox.purge()
+        self.qstore.save(rows)                          # 再拿掉做完的、放進新的
+        if self.qstore.ok:                              # 任務確定在硬碟上了，收件匣才能把網址丟掉
+            self.inbox.queued([k for d in rows[:VQ.MAX_TASKS] for k in d.get("tickets", ())])
+
+    # ----- 收件不遺失（vh_inbox.py、docs/infra/13-收件不遺失.md）-----
+
+    @staticmethod
+    def inbox_check(src, url, media):
+        """收件匣的檔案可能被改過：重開時照收件當時的規則再驗一次"""
+        if src in ("", VB.BROWSER):
+            return bridge_url_allowed(url) and (not media or bridge_url_allowed(media, BRIDGE_MEDIA_HOSTS))
+        return len(url) <= 2048 and VL.check_job(url, media) is None
+
+    def inbox_keep(self):
+        self.inbox.keep(self.settings["link_phones"] or {}, bool(self.settings["bridge_tokens"]))
+
+    def restore_inbox(self):
+        """打開程式：讀收件匣，跟佇列對一次帳。回傳還沒讀取的（不會自己連網，等使用者按「繼續」）"""
+        if not self.settings["keep_history"]:
+            self.inbox.purge()
+            return {}
+        bad = self.inbox.load(self.settings["link_phones"] or {}, bool(self.settings["bridge_tokens"]))
+        for t in self.queue.tasks:                      # 寫完下載紀錄、還沒記到收件匣就當掉：其實已經下載好了
+            if t.get("tickets") and self.finished_since(t):
+                t["status"] = DONE
+        self.inbox.settle(self.queue.tasks)
+        over = self.inbox.match(self.queue.tasks)
+        self.queue.tasks = [t for t in self.queue.tasks if t not in over]
+        self.restored = self.queue.count(PAUSED)
+        self.save_queue()
+        unread = self.inbox.unread()
+        if unread or bad:
+            log.info("上次收下、還沒讀取的：%d 部，丟掉 %d 筆（太舊或看不懂）", len(unread), bad)
+        return unread
+
+    def finished_since(self, t):
+        """這個任務加入之後，下載紀錄裡已經有同一部、同畫質、檔案還在的"""
+        since = datetime.fromtimestamp(t["added"]).strftime("%Y-%m-%d %H:%M")
+        return any(r.get("status") == DONE and r.get("height") == t["fmt"]["height"] and str(r.get("time") or "") >= since
+                   and video_key(r.get("url", "")) == video_key(t["url"]) and os.path.isfile(r.get("file") or "")
+                   for r in self.history.items)
+
+    def history_changed(self):
+        self.link.shelf.tidy()
+        old, self._hist_titles = self._hist_titles, {r.get("title") for r in self.history.items}
+        if old - self._hist_titles:
+            self.inbox.forget_titles(old - self._hist_titles, everything=not self.history.items)
+
+    def is_paused(self):
+        """按鈕要不要顯示「繼續」：按了暫停、有暫停的任務、有還沒讀取的在等"""
+        return bool(self.queue_paused or self.queue.count(PAUSED) or (self.unread and self.unread_held))
+
+    def read_unread(self, finished=None):
+        """讀取上次收下的：一次最多 3 部，讀完一部再換下一部（可能有幾百部）"""
+        self.reading.discard(finished)
+        while self.unread and not self.unread_held and len(self.reading) < 3:
+            k = next(iter(self.unread))
+            x = self.unread.pop(k)
+            self.reading.add(k)
+            media = {"url": x["media"], "referer": x["url"], "title": x["title"]} if x["media"] else None
+            self.remote[k] = {"status": "讀取中", "progress": 0, "title": x["title"] or x["url"], "error": "",
+                              "phone": x["src"] != VB.BROWSER}          # 空的＝配對取消了，不知道誰送的：照手機算（權限比較小）
+            self.q.put(("remote_enqueue", (k, x["url"], x["height"], media)))
+
+    def remote_settled(self, ticket):
+        """讀取有結果了：沒有變成任務的（讀取失敗、已經有了）記到收件匣；失敗的也寫進下載紀錄，電腦上看得到原因"""
+        rec, x = self.remote.get(ticket) or {}, self.inbox.get(ticket)
+        if x and x["status"] == VB.NEW and rec.get("status") == FAILED:
+            title, error = rec.get("title") or x["title"], rec.get("error") or ""
+            if not error.startswith("已經"):             # 「已經在佇列裡了」「已經下載過了」不算失敗
+                self.history.add(title=title or x["title"] or x["url"], url=x["url"], height=x["height"], status=FAILED, file="", size=0, error=error)
+                self.refresh_history()
+                if self.web:
+                    self.add_notice("❌", "有一部手機或瀏覽器送來的影片讀取失敗，原因在「下載紀錄」", "dl")
+            self.inbox.finish(ticket, FAILED, title, error)
+        self.read_unread(ticket)
 
     def drop_partials(self, t):
         """這個任務不要了：半成品一起刪（只刪它自己的）"""
@@ -4570,6 +4683,7 @@ class App:
         w, r, p = self.queue.count(WAITING), self.queue.count(RUNNING), self.queue.count(PAUSED)
         lim = self.settings["rate_limit_mbps"]
         self.qhead.config(text=f"下載佇列（依序下載）　下載中 {r}　排隊中 {w}" + (f"　暫停 {p}" if p else "")
+                          + (f"　還沒讀取 {len(self.unread)}" if self.unread else "")
                           + ("　⏸ 已暫停" if self.queue_paused else "") + (f"　速度上限 {lim:g} Mbps" if lim else ""))
 
     def cancel(self):
@@ -4601,14 +4715,15 @@ class App:
 
     def toggle_pause(self):
         """⏸ 暫停：停下目前的下載（保留已下載的部分）、不開始下一個；▶ 繼續：從停下的地方接著下載"""
-        if self.queue_paused or self.queue.count(PAUSED):
-            self.queue_paused = False
+        if self.is_paused():
+            self.queue_paused = self.unread_held = False
+            self.read_unread()
             self.queue.resume_paused()
             self.status.config(text="▶ 繼續下載")
             self.refresh_queue()
             self.pump()
             return
-        self.queue_paused = True
+        self.queue_paused = self.unread_held = True
         if self.cancel_event:
             self.stop_mode = "pause"
             self.cancel_event.set()
@@ -4894,7 +5009,7 @@ class App:
 
     def remote_status(self, ticket):
         """連線服務的執行緒會呼叫這裡；只讀資料，不改畫面"""
-        rec = self.remote.get(ticket)
+        rec = self.inbox_rec(ticket) or self.remote.get(ticket)
         if not rec:
             return None
         t = self.queue.get(rec.get("task_id")) if rec.get("task_id") else None
@@ -4902,6 +5017,17 @@ class App:
             return {"status": t["status"], "progress": round(t["progress"]), "title": t["title"],
                     "error": str(t.get("note") or "")[:200] if t["status"] in (NEEDS_ACTION, FAILED, RETRY_WAIT) else ""}
         return {k: rec.get(k) for k in ("status", "progress", "title", "error")}
+
+    def inbox_rec(self, ticket):
+        """收件匣知道的（重開之後只剩這裡有）；正在讀取的回 None，由 self.remote 回答"""
+        x = self.unread.get(ticket)
+        if x:
+            return {"status": PAUSED, "progress": 0, "title": x["title"] or x["url"], "error": ""}
+        x = self.inbox.get(ticket) or {}
+        if x.get("status") in VB.OVER:
+            return {"status": x["status"], "progress": 100 if x["status"] == DONE else 0, "title": x["title"] or x["site"], "error": x["error"]}
+        t = x and next((t for t in self.queue.tasks if ticket in (t.get("tickets") or ())), None)
+        return {"task_id": t["id"]} if t else None
 
     def classify_domains(self, site, domains, hosts=None):
         """
@@ -4966,7 +5092,8 @@ class App:
         return t["task_id"]
 
     def remote_register(self, ticket, url, h, media=None):
-        """連線服務的執行緒呼叫：先記下任務再回覆瀏覽器，瀏覽器馬上來問進度才查得到"""
+        """連線服務的執行緒呼叫：先寫進硬碟（存不進去丟 OSError）、記下任務再回覆瀏覽器，瀏覽器馬上來問進度才查得到"""
+        self.inbox.add(ticket, VB.BROWSER, "", url, h, media)
         self.remote[ticket] = {"status": "讀取中", "progress": 0, "title": url, "error": ""}
         self.q.put(("remote_enqueue", (ticket, url, h, media)))
 
@@ -5000,6 +5127,7 @@ class App:
                 self.q.put(("remote_failed", (ticket, f"讀取失敗：{e}")))
         threading.Thread(target=work, daemon=True).start()
 
+    @then_settle
     def on_remote_analyzed(self, data):
         ticket, url, h, title, fmts, mbps = data
         rec = self.remote.get(ticket, {})
@@ -5010,7 +5138,7 @@ class App:
         f = fmts[pick_default(fmts, str(h) if h else self.settings["default_quality"])]
         same = self.queue.find_same(url, f["height"], WAITING, PAUSED, RETRY_WAIT, FAILED, NEEDS_ACTION)
         if same and not self.queue.running() is same:   # v1.55.0 已經有這部：換上新的位址，從斷掉的地方接著下載
-            same.update(fmt=f, tries=0, renew=0, note="", status=WAITING)
+            same.update(fmt=f, tries=0, renew=0, note="", status=WAITING, tickets=[*(same.get("tickets") or ()), ticket][-50:])
             rec.update(task_id=same["id"], title=title, status=WAITING)
             self.status.config(text=f"🔗 接著下載：{title[:40]}（已經有 {same['progress']:.0f}%）")
             self.refresh_queue()
@@ -5024,7 +5152,7 @@ class App:
             rec.update(status=FAILED, error=f"已經下載過了：{os.path.basename(old['file'])}", title=title)
             self.status.config(text=f"🔗 略過（已經下載過）：{title[:40]}")
             return
-        t = self.enqueue({"url": url, "title": title, "fmt": f, "size": f["size"], "out": self.settings.download_dir})
+        t = self.enqueue({"url": url, "title": title, "fmt": f, "size": f["size"], "out": self.settings.download_dir, "tickets": [ticket]})
         rec.update(task_id=t["id"], title=title, status=WAITING)
         if rec.get("phone"):
             self.status.config(text=f"📱 從手機加入：{title}（{quality_label(f['height'])}）")
@@ -5033,6 +5161,7 @@ class App:
         if self.is_hidden():
             self.notify(f"從手機加入：{title[:60]}" if rec.get("phone") else f"從瀏覽器加入：{title[:60]}")
 
+    @then_settle
     def on_remote_failed(self, data):
         ticket, msg = data
         self.remote.setdefault(ticket, {}).update(status=FAILED, error=msg[:200])
@@ -5439,7 +5568,12 @@ class App:
         self.web.app = self
         self.web.thumb_dir = os.path.join(data_dir(), "thumbs")
         self._load_notices()
-        if self.restored:
+        n = len(self.unread)
+        if self.restored and n:
+            self.add_notice("⏸", f"上次有 {self.restored} 部還沒下載完、{n} 部剛收到還沒讀取，按「繼續」就接著做", "dl")
+        elif n:
+            self.add_notice("⏸", f"還有 {n} 部剛收到、還沒讀取，按「繼續」就開始讀取", "dl")
+        elif self.restored:
             self.add_notice("⏸", f"上次有 {self.restored} 部還沒下載完，按「繼續」就接著下載", "dl")
         self.root.withdraw()
         self.root.protocol("WM_DELETE_WINDOW", self.root.withdraw)   # 舊介面的 X 只是藏起來，主視窗是網頁
@@ -5474,6 +5608,10 @@ class App:
 
     def _save_notices(self):
         try:
+            if not self.settings["keep_history"]:      # 通知裡有片名：不留紀錄的人只放在記憶體
+                if os.path.exists(self._notices_path()):
+                    os.remove(self._notices_path())
+                return
             tmp = self._notices_path() + ".tmp"
             with open(tmp, "w", encoding="utf-8", errors="replace") as f:
                 json.dump(self.notices, f, ensure_ascii=False)
@@ -5591,7 +5729,7 @@ class App:
         today = datetime.now().strftime("%Y-%m-%d")
         done = [r for r in self.history.items if r.get("status") == DONE]
         n_today = sum(1 for r in done if str(r.get("time", "")).startswith(today))
-        paused = bool(self.queue_paused or self.queue.count(PAUSED))
+        paused = self.is_paused()
         sub = "⏸ 已暫停" if paused else (f"目前 {live * 8 / 1e6:.1f} Mbps" if live else (f"排隊 {wait} 部" if wait else "沒有在下載"))
         nx = self._web_nexus()
         free, drive = self._web_disk()
@@ -5939,6 +6077,8 @@ class App:
         else:
             return {"ok": False, "msg": "這個值不能用"}
         st.save()
+        if k == "keep_history":
+            self.save_queue()                          # 關掉：佇列和收件匣的檔案馬上刪掉
         if k.startswith("sched_"):
             self._sched_lim = None
             self.sched_tick()
@@ -7011,7 +7151,7 @@ class App:
             return
         run = self.queue.running()
         waiting = self.queue.count(WAITING)
-        paused = bool(self.queue_paused or self.queue.count(PAUSED))
+        paused = self.is_paused()
         if run:
             st = f"下載中 {run.get('progress', 0):.0f}%" + (f"（還有 {waiting} 部）" if waiting else "")
         elif paused:
@@ -7926,6 +8066,7 @@ class App:
         self.close_var.set(self.settings["close_action"])
         self.update_tpl_preview()
         self.refresh_history()
+        self.save_queue()                              # 「保留下載紀錄」可能改了
 
     def export_settings(self):
         path = filedialog.asksaveasfilename(
@@ -8038,6 +8179,7 @@ class App:
         self.settings["close_action"] = self.close_var.get()
         self.settings["keep_stats"] = bool(self.keep_stats_var.get())
         self.settings.save()
+        self.save_queue()                              # 「保留下載紀錄」可能改了
         self.refresh_history()
         messagebox.showinfo("已儲存", "設定已儲存。")
 
