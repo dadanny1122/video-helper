@@ -169,15 +169,18 @@ r, app, host = open_app()
 app.queue_paused = True
 ts = [task(app, i, gone) for i in range(5)]
 unplug()
+calls, real = [], app.download_fn
+app.download_fn = lambda *x, **k: (calls.append(1), real(*x, **k))[1]
 app.queue_paused = False; app.pump(); drain(r, 3)
 before = [t["status"] for t in ts]; paused = app.queue_paused
 app.toggle_pause(); drain(r, 1)                                   # 還沒接回去就按「繼續」：再暫停一次，不會變失敗
-again = [t["status"] for t in ts]; paused2 = app.queue_paused
+again = [t["status"] for t in ts]; paused2 = app.queue_paused; started = len(calls)
 plug(); app.toggle_pause()
 drain(r, 20, lambda: all(t["status"] == a.DONE for t in ts))
-out(before=before, paused=paused, again=again, paused2=paused2, after=[t["status"] for t in ts], files=len(os.listdir(gone)))
+out(started=started, before=before, paused=paused, again=again, paused2=paused2, after=[t["status"] for t in ts], files=len(os.listdir(gone)))
 ''')
     ok(r["before"] == ["等待中"] * 5 and r["paused"], f"拔掉之後：{r}")
+    ok(r["started"] == 0, f"資料夾不在還是開始下載了：{r}")
     ok(r["again"] == ["等待中"] * 5 and r["paused2"], f"沒接回去就按繼續：{r}")
     ok(r["after"] == ["完成"] * 5 and r["files"] == 5, f"接回去按繼續：{r}")
 
@@ -249,13 +252,17 @@ base_settings()
 r, app, host = open_app()
 drain(r, .8)
 app.on_boom = lambda d: 1 / 0
-app.q.put(("boom", None)); app.q.put(("no_such_event", None))
+got = []
+app.on_mark = got.append
+app.q.put(("boom", None)); app.q.put(("no_such_event", None)); app.q.put(("mark", 1))
+app._poll_once()                                                  # 壞掉的那兩件丟掉就好，同一輪就要處理到後面的
+same_round = got == [1]
 drain(r, .3)
 app.remote_register("ab" * 8, page(1), 720)
 n = app._tick; drain(r, 3, lambda: len(app.queue.tasks) == 1); drain(r, .5)
-out(alive=app._tick > n + 3, queue=len(app.queue.tasks))
+out(same_round=same_round, alive=app._tick > n + 3, queue=len(app.queue.tasks))
 ''')
-    ok(r["alive"] and r["queue"] == 1, f"一件事出錯，後面的就不處理了：{r}")
+    ok(r["same_round"] and r["alive"] and r["queue"] == 1, f"一件事出錯，後面的就不處理了：{r}")
 
 
 # ---------- 檔案被鎖住 ----------
