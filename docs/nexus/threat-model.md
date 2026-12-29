@@ -61,9 +61,11 @@
 | T20 | 派送途中任務內容被改 | Master 存 `manifest_sha256`；Worker 收到重算，不符拒收 | T-05、`test_worker_tasks.py` |
 | T21 | 別台節點冒領或亂報別人的任務 | inbox／ACK／事件都要 mTLS；attempt 綁定 device_id，不是派給你的 → `TASK_NOT_ASSIGNED` | `test_events_from_other_device_refused` |
 | T22 | 未核准／暫停／撤銷的節點拿任務 | 跟心跳同一套 `authenticate()`；撤銷時它手上的任務改 UNKNOWN、未開始的收回改派 | AT-001、AT-010 |
-| T23 | 重送、亂序的事件讓任務重複完成或倒退 | `event_id` 去重、`(attempt, seq)` 遞增、狀態機只准合法轉移、終態不再改 | AT-012 |
+| T23 | 重送、亂序的事件讓任務重複完成或倒退 | `event_id` 去重、`(attempt, seq)` 遞增、狀態機只准合法轉移、終態不再改 | AT-012、`sim/test_sim.py`（隨機重送、弄丟、延遲） |
 | T24 | 派出去了、節點沒收到就重派 → 同一個任務跑兩次 | Worker 一定要等 ACK 回 `start: true` 才開始；沒 ACK 的才收回，晚到的 ACK 一律 `start: false` | AT-009 |
-| T25 | 節點失聯後自動重跑有副作用的任務 | ACK 之後失聯 → UNKNOWN，**不自動重跑**，人工確認才標記失敗（V4 才做自動核對） | AT-010 |
+| T25 | 節點失聯後自動重跑有副作用的任務 | ACK 之後失聯 → UNKNOWN，還聯絡不上就**不自動重跑**。同一台回來、過了寬限又連續兩次心跳都說沒有這個任務（證實沒在跑）才重派，次數上限不變；舊版節點（沒有待送回報，可能其實做完了）不自動重做；被撤銷／暫停的照舊人工處理（M1，`dispatch._reconcile`、[12](12-自動核對與故障模擬.md)） | AT-010、`sim/test_rules.py`、`integration/test_reconcile.py`、`sim/test_sim.py` |
+| T25b | 節點謊報「沒在跑」來騙 Master 一直重派 | 只影響派給它自己的任務；每次都算一次嘗試，到 `max_attempts` 就停；晚到的舊回報一律不算（`stale`） | `test_needs_grace_and_two_new_heartbeats`、`test_no_auto_retry_for_old_nodes_or_used_up_attempts` |
+| T25c | 待送回報檔（`outbox.json`）被拿來洩漏或冒充 | 只放任務編號和結果（檔名、大小、雜湊、節點上的路徑），沒有金鑰和配對碼；送出一樣要 mTLS＋attempt 綁裝置；換身分就清掉、最多留 7 天。同一個 Windows 帳號的程式讀得到（跟其他節點檔案一樣，§4 第 2 點） | `test_file_is_plain_json_without_secrets`、`test_new_identity_clears`、`test_pairing_again_drops_reports_of_the_old_identity` |
 | T26 | Worker 謊報成功 | `SUCCEEDED` 進 VERIFYING，Master 自己驗證結果 | `test_master_verifies_result_itself` |
 | T27 | 節點謊報資源搶任務 | 資源數字只影響挑選，不影響授權；Worker 收到後自己再檢查一次 | 規格 25.3、程式碼審查 |
 | T28 | 長輪詢佔滿 Master 連線 | 每 IP inbox 60 次/分、最多等 25 秒、連線上限 64；停用 Master 時先放掉所有長輪詢 | AT-023 |

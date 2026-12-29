@@ -62,7 +62,7 @@ def sim_result(result_json: str) -> str:
 
 
 # APEX（借 Temporal「逾時分三種」）：同樣是失敗／取消，看得出是哪一種
-WHY_NAME = {"TIMED_OUT": "執行太久", "QUEUE_EXPIRED": "排隊太久，沒有節點接"}
+WHY_NAME = {"TIMED_OUT": "執行太久", "QUEUE_EXPIRED": "排隊太久，沒有節點接", "NODE_LOST_TASK": "節點重開過，任務不見了"}
 
 
 def task_text(t: dict, now: str | None = None) -> str:

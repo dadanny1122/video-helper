@@ -16,5 +16,6 @@
 | V3 沙箱＋節點下載影片 | [07-V3技術規格.md](07-V3技術規格.md)、[08-V3交付報告.md](08-V3交付報告.md)、`nexus/net/`、`nexus/sandbox/`、API 1.2、威脅模型 §6 | PR1～8 完成（電腦版 v1.31.0）；2026-11-24 實機驗收 T-06、T-07 通過 |
 | V3.1 瀏覽器「交給節點下載」 | [09-V3.1交給節點規格.md](09-V3.1交給節點規格.md)、`.github/node_site_test.py` | 完成（電腦版 v1.32.0～v1.32.2、腳本 v3.22.0）；Pornhub 實機 U-01 通過 |
 | V4 節點把影片傳回 Master | [10-V4傳回Master規格.md](10-V4傳回Master規格.md)、[11-V4交付報告.md](11-V4交付報告.md)、`nexus/master/incoming.py`、`nexus/worker/uploader.py`、API 1.3、威脅模型 §7 | 完成（電腦版 v1.33.0、Nexus 0.4.0）；D1～D7 照建議；實機 T-08／T-09 待使用者測 |
+| M1 任務不卡死、不白做 | [12-自動核對與故障模擬.md](12-自動核對與故障模擬.md)、`nexus/worker/outbox.py`、`nexus/tests/sim/`、威脅模型 T25 | 完成（Nexus 0.9.0，協定沒變）；節點重開後約 1 分鐘內自動重派，Master 關著時做完的結果會補送 |
 
 規格書的禁止事項摘要（每次動工前看）：不重寫整個專案、不用 TODO／mock 冒充完成、不做任意遠端執行、沙箱不足不靜默降級、沒跑過的測試不說通過、SHA-256／TLS／Job Object 不單獨宣稱為完整安全。

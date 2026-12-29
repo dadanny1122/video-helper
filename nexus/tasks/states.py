@@ -6,6 +6,7 @@
   ・ACCEPTED／PREPARING → CANCELLING：Worker 可能已經在準備，要等它確認停止
   ・ACCEPTED／PREPARING／RUNNING／UPLOADING／CANCELLING → UNKNOWN：節點離線或被撤銷
   ・RUNNING → VERIFYING：V2 的測試結果很小，直接放在完成事件裡，不走 UPLOADING
+  ・UNKNOWN → RECONCILING → CANCELLED：失聯前使用者就按了取消，回來證實沒在跑 → 照使用者的意思取消，不重跑（M1）
   ・FAILED → QUEUED：只有 retry policy 允許時（建立新 attempt，舊的保留）
 """
 from enum import Enum
@@ -49,7 +50,7 @@ TRANSITIONS: dict[TaskStatus, set[TaskStatus]] = {
     S.TIMED_OUT: {S.FAILED},
     S.FAILED: {S.QUEUED, S.UPLOADING},          # 重試（TaskService 另外檢查 retry policy）；V4「重新傳回」→ UPLOADING
     S.UNKNOWN: {S.RECONCILING, S.FAILED, S.RUNNING},
-    S.RECONCILING: {S.QUEUED, S.RUNNING, S.VERIFYING, S.FAILED},
+    S.RECONCILING: {S.QUEUED, S.RUNNING, S.VERIFYING, S.FAILED, S.CANCELLED},
     S.SUCCEEDED: set(),
     S.REJECTED: set(),
     S.RESULT_REJECTED: set(),
@@ -84,7 +85,8 @@ class AttemptStatus(str, Enum):
 ATTEMPT_OPEN = {AttemptStatus.OFFERED, AttemptStatus.ACCEPTED, AttemptStatus.RUNNING}
 
 # Worker 回報的錯誤 → 能不能自動重試（規格 §13.2）
-RETRYABLE_ERRORS = {"ADAPTER_ERROR", "NETWORK", "RATE_LIMITED"}
+# NODE_LOST_TASK 是 Master 自己判定的（節點重開過，任務不見了）；舊版節點不自動重試，見 dispatch._lost_on_node
+RETRYABLE_ERRORS = {"ADAPTER_ERROR", "NETWORK", "RATE_LIMITED", "NODE_LOST_TASK"}
 NON_RETRYABLE_ERRORS = {"INVALID_INPUT", "RESOURCE_LIMIT", "TIMED_OUT", "MANIFEST_INVALID", "ADAPTER_UNSUPPORTED",
                         # V3 下載／沙箱：重試也不會好，要人處理
                         "NET_BLOCKED", "NOT_FOUND", "DISK_FULL", "SANDBOX_UNAVAILABLE", "OUTPUT_REJECTED",
