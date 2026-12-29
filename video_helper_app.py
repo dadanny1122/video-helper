@@ -128,16 +128,16 @@ URL_SCRIPT = f"https://raw.githubusercontent.com/{REPO}/main/video-helper.user.j
 QUALITY_CHOICES = ["最高", "2160", "1440", "1080", "720", "480", "360"]
 
 # 檔名格式：選單上顯示的名字 → yt-dlp 的檔名模板
-#   %(title).100B      標題（最多 100 位元組，避免檔名太長）
+#   %(title).100s      標題（最多 100 個字；整條路徑太長時 VQ.fit_root 再截短）
 #   %(height& [{}p]|)s 有畫質就加「 [1080p]」，沒有就不加
 #   %(extractor_key)s  網站名稱（Pornhub、XVideos…）
 #   {date}             下載日期（程式自己填）
 FILENAME_TEMPLATES = {
-    "標題 [畫質]":            "%(title).100B%(height& [{}p]|)s.%(ext)s",
-    "標題":                   "%(title).100B.%(ext)s",
-    "下載日期 標題 [畫質]":   "{date} %(title).100B%(height& [{}p]|)s.%(ext)s",
-    "網站 - 標題 [畫質]":     "%(extractor_key)s - %(title).100B%(height& [{}p]|)s.%(ext)s",
-    "依網站分資料夾/標題 [畫質]": "%(extractor_key)s/%(title).100B%(height& [{}p]|)s.%(ext)s",
+    "標題 [畫質]":            "%(title).100s%(height& [{}p]|)s.%(ext)s",
+    "標題":                   "%(title).100s.%(ext)s",
+    "下載日期 標題 [畫質]":   "{date} %(title).100s%(height& [{}p]|)s.%(ext)s",
+    "網站 - 標題 [畫質]":     "%(extractor_key)s - %(title).100s%(height& [{}p]|)s.%(ext)s",
+    "依網站分資料夾/標題 [畫質]": "%(extractor_key)s/%(title).100s%(height& [{}p]|)s.%(ext)s",
 }
 DEFAULT_TEMPLATE = "標題 [畫質]"
 
@@ -151,7 +151,7 @@ def build_outtmpl(name):
 def preview_filename(name, title="影片標題", height=1080, site="Pornhub"):
     """設定頁的範例檔名（不用 yt-dlp，自己照規則拼）"""
     t = build_outtmpl(name)
-    t = t.replace("%(title).100B", title).replace("%(height& [{}p]|)s", f" [{height}p]" if height else "")
+    t = t.replace("%(title).100s", title).replace("%(height& [{}p]|)s", f" [{height}p]" if height else "")
     return t.replace("%(extractor_key)s", site).replace("%(ext)s", "mp4")
 
 
@@ -2523,7 +2523,9 @@ def _download_once(url, fmt, out_dir, on_progress, on_stage, cancel_event, name_
                         if not re.search(r"\.part\d+$|\.parts\.json$", f):
                             os.remove(f)
             else:
-                root = VQ.pick_root(os.path.splitext(ydl.prepare_filename(info))[0])
+                # 暫存檔最長是「.f格式代號.mp4.part-Frag99999.part」（聲音的代號另抓 20 字）
+                root = VQ.pick_root(VQ.fit_root(os.path.splitext(ydl.prepare_filename(info))[0],
+                                                max(len(str(fmt["id"])), 20) + 25))
             tmpl = ydl.params["outtmpl"]
             tmpl = dict(tmpl) if isinstance(tmpl, dict) else {}
             ydl.params["outtmpl"] = {**tmpl, "default": root.replace("%", "%%") + ".%(ext)s"}

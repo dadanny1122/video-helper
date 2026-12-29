@@ -320,6 +320,83 @@ for parts in (1, 6):
         ok(open(p, "rb").read() == b"".join(b"\x47" + s for s in SEG), f"切片影片（同時 {parts} 片）：接著下載，20 片都在、順序對")
         ok(VQ.own_files(st["root"]) == [p], "切片影片：完成後沒有留下暫存檔")
 
+# ---------- 3b. 長檔名（T12）：照字數截、整條路徑不超過 240 字 ----------
+def units(p):                                                     # Windows 算路徑長度的方式（表情符號算 2）
+    return len(os.path.abspath(p).encode("utf-16-le")) // 2
+
+
+site.files["tiny.mp4"] = blob(7, 20_000)
+TITLES = {"中文": "這是一個很長的中文影片標題用來確認照字數截斷", "日文": "これはとても長い日本語の動画タイトルですよろしく",
+          "英文": "A very long English video title used to check truncation ", "表情": "😀🎬✨🔥💯🎉👍🌸🍣🚀"}
+names = os.path.join(work, "names")
+for lang, base in TITLES.items():
+    folder, bad, shortest = os.path.join(names, lang), [], 999
+    os.makedirs(folder)
+    for i in range(10):
+        title = f"{i:02}" + (base * 20)[:30 + i * 15]                  # 32～167 字
+        try:
+            p, _ = run("tiny.mp4", title, folder)
+            if not os.path.isfile(p) or units(p) > 240:
+                bad.append((i, units(p)))
+            elif len(title) <= 100 and lang != "表情":
+                shortest = min(shortest, len(os.path.basename(p)) - len(title))
+        except Exception as e:
+            bad.append((i, str(e)[:80]))
+    ok(not bad and len(os.listdir(folder)) == 10, f"{lang}標題 10 個都存得起來 {bad[:3]}")
+    if lang != "表情":
+        ok(shortest >= 0, f"{lang}標題 100 字以內完整保留（不是照位元組截）")
+
+ep = os.path.join(names, "集數")
+os.makedirs(ep)
+series = ("很長的連續劇標題" * 20)[:94]
+e1, _ = run("tiny.mp4", series + " 第1集", ep)
+e2, _ = run("tiny.mp4", series + " 第2集", ep)
+ok("第1集" in e1 and "第2集" in e2 and "(2)" not in e2, "集數在 100 字內：第 1 集和第 2 集檔名不同")
+
+deep = os.path.join(names, "深" * 40, "層" * 40)
+deep = os.path.join(deep, "x" * max(1, 150 - units(deep)))           # 資料夾本身約 150 字
+os.makedirs(deep)
+for title in ("影" * 100, "😀" * 100):
+    site.reset(slow=.02)
+    ev, st = threading.Event(), {}
+    try:
+        run("b.mp4", title, deep, stats=st, cancel_event=ev, keep_partials=lambda: True,
+            on_progress=lambda done, *x: ev.set() if done > SIZE // 3 else None)
+    except a.Paused:
+        pass
+    except Exception as e:
+        st["error"] = str(e)[:100]
+    partials = glob.glob(glob.escape(deep) + os.sep + "*")
+    longest = max(map(units, partials), default=999)
+    ok(longest <= 240 and "[720p]" in st.get("root", ""), f"很深的資料夾：暫存檔最長 {longest} 字（上限 240），畫質標記還在 {st.get('error', '')}")
+    site.reset()
+    p, _ = run("b.mp4", title, deep, stats={"resume": {"root": st.get("root", ""), "sig": st.get("sig", "")}})
+    ok(units(p) <= 240 and md5(p) == hashlib.md5(B).hexdigest() and site.sent < SIZE, f"很深的資料夾：接著下載完成（{units(p)} 字）")
+    for f in glob.glob(glob.escape(deep) + os.sep + "*"):
+        os.remove(f)
+ok(units(VQ.fit_root(os.path.join(deep, "影" * 100 + " [720p]"), 60) + "x" * 55) <= 240, "格式代號很長時留更多空間")
+
+# 更新前留下的半成品：佇列裡存好的檔名比新上限長，照樣用它接
+old = os.path.join(names, "舊" * 40)
+old = os.path.join(old, "y" * max(1, 135 - units(old)))
+os.makedirs(old)
+keep_tpl, keep_fit = dict(a.FILENAME_TEMPLATES), VQ.fit_root
+a.FILENAME_TEMPLATES[a.DEFAULT_TEMPLATE] = "%(title).100B%(height& [{}p]|)s.%(ext)s"
+VQ.fit_root = lambda root, *x, **k: root                             # 舊版沒有限制路徑長度
+site.reset(slow=.02)
+ev, st = threading.Event(), {}
+try:
+    run("b.mp4", "q" * 100, old, stats=st, cancel_event=ev, keep_partials=lambda: True,
+        on_progress=lambda done, *x: ev.set() if done > SIZE // 2 else None)
+except a.Paused:
+    pass
+a.FILENAME_TEMPLATES.update(keep_tpl)
+VQ.fit_root = keep_fit
+site.reset()
+p, _ = run("b.mp4", "q" * 100, old, stats={"resume": {"root": st["root"], "sig": st["sig"]}})
+ok(p == st["root"] + ".mp4" and units(p) > 190 and md5(p) == hashlib.md5(B).hexdigest() and site.sent < SIZE * .9,
+   f"舊的半成品（檔名比新上限長）接得起來：只多抓 {site.sent / SIZE:.0%}")
+
 # ---------- 4. 佇列存檔 ----------
 qp = os.path.join(work, "queue.json")
 S = VQ.QueueStore(qp)
