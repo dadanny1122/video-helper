@@ -52,6 +52,7 @@ MAX_CONNS, MAX_CONNS_PER_IP = 32, 8
 REQUEST_SECONDS = 30                    # 從等請求到收完，最多這麼久
 HANDSHAKE_SECONDS = 10
 SKEW_MS = 5 * 60_000
+BORN_SLACK_MS = 50                        # 推算「這次啟動的時間」的時鐘誤差（見 authenticate）
 MAX_JOBS = 200
 LIMITS = {"any": (240, 60), "pair": (30, 60), "wait": (120, 60), "send": (30, 60), "find": (60, 60), "seen": (60, 60),
           "media": (600, 60)}                   # 看影片：一塊 1 MB，一分鐘 600 塊＝約 80 Mbps
@@ -752,7 +753,10 @@ class LinkServer:
             raise LinkError(401, "BAD_SIGNATURE") from None
         now = int(time.time() * 1000)
         since = now - int((time.monotonic() - self.born) * 1000)  # 這次啟動的時間（照現在的時鐘算）
-        if abs(now - int(ts)) > SKEW_MS or int(ts) < since:     # 啟動前簽的不收：用過沒用過已經不記得了
+        # Windows 上這兩種時鐘約 16 毫秒才跳一格，又不一定同時跳：since 會偏晚幾毫秒到幾十毫秒，
+        # 剛開好就收到的正常請求會被當成啟動前簽的，所以這個比較容許 50 毫秒（5 分鐘那條規則不變）。
+        # 重開前簽的請求要擠進寬限，簽完、舊的關掉、新的開好得在 50 毫秒內做完；關掉再打開電腦版遠比這久。
+        if abs(now - int(ts)) > SKEW_MS or int(ts) < since - BORN_SLACK_MS:   # 啟動前簽的不收：用過沒用過已經不記得了
             raise LinkError(401, "CLOCK", now=now)            # 手機時間不準：照電腦的時間再送一次
         with self.lock:
             phones = self.phones()

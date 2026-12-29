@@ -1,0 +1,47 @@
+# 電腦版的桌面測試在 PR 上先跑一次（build.yml 只在合併到 main 之後跑，壞了到那時才知道）
+#   只跑測試：不打包、不簽章、不發布
+name: desktop-pr
+on:
+  pull_request:
+    paths:
+      - 'vh_*.py'
+      - 'video_helper_app.py'
+      - 'webui/**'
+      - 'requirements.txt'
+      - '.github/link_test.py'
+      - '.github/link_app_test.py'
+      - '.github/inbox_test.py'
+      - '.github/workflows/desktop-pr.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install packages (pinned + hash-checked)
+        run: pip install --require-hashes --no-deps -r requirements.txt
+      - name: Phone link test
+        timeout-minutes: 8
+        run: python .github/link_test.py
+      - name: Phone link window test
+        timeout-minutes: 8
+        run: python .github/link_app_test.py
+      - name: Inbox durability test
+        timeout-minutes: 20
+        run: python .github/inbox_test.py
