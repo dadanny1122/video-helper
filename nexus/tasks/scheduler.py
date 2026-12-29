@@ -3,6 +3,8 @@
   ・硬性條件不合格的節點，分數再高也不會被選（安全條件是篩選，不是加分）
   ・資源數字是 Worker 自己報的：只拿來挑，不拿來授權（規格 25.3）
   ・同分：執行中任務少的優先 → device_id 字典序（AT-017：結果可重現）
+  ・有問題的節點：拒收／沒來拿／沒確認 → 這個任務暫時避開它（時間加倍）；只有「不支援這種任務」永久避開。
+    這個任務在它上面失敗過 → 有別台就換台；它連續失敗幾次 → 暫停派給它一陣子
 這裡只把任務指派給節點（QUEUED → SCHEDULED）；真的派出去（建立 lease）是 Worker 來拿的時候（dispatch.py）。
 """
 import datetime as dt
@@ -28,6 +30,14 @@ MEMORY_REF_MB, DISK_REF_MB = 4096, 10240
 # V4：UPLOADING 不算（傳回可能要等很久，不佔下載名額；節點那邊傳回也不算在同時下載數裡）
 BUSY = (S.SCHEDULED, S.DISPATCHED, S.ACCEPTED, S.PREPARING, S.RUNNING, S.CANCELLING, S.UNKNOWN)
 
+AVOID_FIRST_SECONDS, AVOID_MAX_SECONDS = 30, 600     # 拒收／沒來拿／沒確認：避開多久（每次加倍）
+PERMANENT_DECLINE = "ADAPTER_UNSUPPORTED"           # 只有這種拒收是永久的
+PAUSE_AFTER_FAILURES, PAUSE_SECONDS = 3, 300         # 同一台連續失敗這麼多次 → 暫停派給它
+SWITCH_ERRORS = ("DISK_FULL", "SANDBOX_UNAVAILABLE")  # 原本不重試；有別台能做才換台重試（仍算次數）
+# 任務本身的問題（影片不見了、網站拒絕、內容不合格…）：換哪台都一樣，不算那台節點連續失敗
+TASK_ERRORS = ("INVALID_INPUT", "MANIFEST_INVALID", "ADAPTER_UNSUPPORTED", "NOT_FOUND", "SITE_REFUSED", "NET_BLOCKED",
+               "TOO_BIG", "OUTPUT_REJECTED", "RESOURCE_LIMIT", "TRANSFER_FAILED", "TRANSFER_EXPIRED")
+
 REASONS = {
     "not_active": "節點不是「已核准」狀態（暫停／撤銷／等待核准）",
     "not_connected": "心跳超過 30 秒沒來",
@@ -40,7 +50,10 @@ REASONS = {
     "memory": "可用記憶體不夠",
     "disk": "可用磁碟不夠",
     "full": "節點同時任務數已滿",
-    "declined": "這台之前拒收過這個任務",
+    "declined": "這台拒收過：不支援這種任務",
+    "avoid": "這台剛剛拒收或沒接這個任務，等一下再派給它",
+    "failed_here": "這台做這個任務失敗過，先給別台",
+    "paused": "這台連續失敗 3 次，暫停派工 5 分鐘",
     "no_sandbox": "節點的沙箱不能用（下載影片一定要在沙箱裡跑）",
     "no_return": "節點版本太舊，不能把檔案傳回這台（請更新節點）",
     "resource": "節點沒有這個任務要的資源，或已經被別的任務佔滿",
@@ -62,7 +75,8 @@ def named_short(need: dict, have: dict, used: dict) -> dict:
 
 
 def evaluate(task: dict, manifest: dict, devices: list[dict], caps: dict, busy: dict, history: dict, declined: set,
-             now: dt.datetime | None = None, weights_version: str = CURRENT_WEIGHTS, used: dict | None = None) -> list[dict]:
+             now: dt.datetime | None = None, weights_version: str = CURRENT_WEIGHTS, used: dict | None = None,
+             avoid: set = frozenset(), failed: set = frozenset(), paused: set = frozenset()) -> list[dict]:
     """純函式：回傳每台節點的候選資料（eligible、reasons、scores、total），已排序（第一個合格的＝要選的）"""
     now = now or dt.datetime.now(dt.timezone.utc)
     w = WEIGHTS[weights_version]
@@ -114,8 +128,22 @@ def evaluate(task: dict, manifest: dict, devices: list[dict], caps: dict, busy: 
                 reasons.append("resource")
         if did in declined:
             reasons.append("declined")
+        if did in avoid:
+            reasons.append("avoid")
+        if did in paused:
+            reasons.append("paused")
         row = {"device_id": did, "name": d["name"], "eligible": not reasons, "reasons": reasons, "busy": busy.get(did, 0)}
-        if not reasons:
+        out.append(row)
+    # 失敗過的：有別台能做（現在合格，或只是在忙）才讓開；沒有別台就照樣派給它，不會卡住
+    if any(r["device_id"] not in failed and r["reasons"] in ([], ["full"]) for r in out):
+        for r in out:
+            if r["device_id"] in failed:
+                r["reasons"].append("failed_here")
+                r["eligible"] = False
+    for row in out:
+        did = row["device_id"]
+        if row["eligible"]:
+            cap = caps[did]
             res, mc = cap["resources"], cap["max_concurrency"]
             outcomes = history.get(did, [])
             ok = sum(1 for o in outcomes if o == "SUCCEEDED")
@@ -126,7 +154,6 @@ def evaluate(task: dict, manifest: dict, devices: list[dict], caps: dict, busy: 
                   "reliability": (ok + 1) / (len(outcomes) + 2)}
             row["scores"] = {k: round(v, 3) for k, v in sc.items()}
             row["total"] = round(100 * sum(w[k] * sc[k] for k in w), 2)
-        out.append(row)
     out.sort(key=lambda r: (not r["eligible"], -r.get("total", 0), r["busy"], r["device_id"]))
     return out
 
@@ -137,6 +164,43 @@ class Scheduler:
         self.tr = service.tr
         self.repo = registry_repo              # V1 Repo（devices）
         self._last_sig = {}                    # task_id → 上次「沒選到」的原因摘要（一樣就不重複存紀錄）
+        self._avoid = {}                       # task_id → {device_id: (第幾次, 避開到什麼時候)}；Master 重開就忘掉
+
+    # ---- 暫時避開（派送層呼叫） ----
+    def avoid(self, task_id: str, device_id: str):
+        devs = self._avoid.setdefault(task_id, {})
+        n = devs.get(device_id, (0, None))[0] + 1
+        wait = min(AVOID_MAX_SECONDS, AVOID_FIRST_SECONDS * 2 ** min(n - 1, 10))
+        devs[device_id] = (n, dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=wait))
+
+    def forget(self, task_id: str):
+        self._avoid.pop(task_id, None)
+
+    def _paused(self, devices: list[dict], now: dt.datetime) -> set:
+        """最近幾次嘗試全部失敗、最後一次還不到 PAUSE_SECONDS（從資料庫算，Master 重開也記得）"""
+        out = set()
+        for d in devices:
+            last = self.tr.recent_failures(d["device_id"], PAUSE_AFTER_FAILURES, TASK_ERRORS)
+            if last and (now - parse_utc(last)).total_seconds() < PAUSE_SECONDS:
+                out.add(d["device_id"])
+        return out
+
+    def _candidates(self, t: dict, m: dict, inputs, paused: set) -> list[dict]:
+        devices, caps, busy, history, used = inputs
+        now = dt.datetime.now(dt.timezone.utc)
+        attempts = self.tr.attempts_of(t["task_id"])
+        declined = {a["device_id"] for a in attempts if a["status"] == "DECLINED" and a["error_code"] == PERMANENT_DECLINE}
+        failed = {a["device_id"] for a in attempts if a["status"] == "FAILED"}
+        avoid = {d for d, (_, until) in list(self._avoid.get(t["task_id"], {}).items()) if until > now}
+        return evaluate(t, m, devices, caps, busy, history, declined, used=used, avoid=avoid, failed=failed, paused=paused)
+
+    def another_node(self, t: dict, device_id: str) -> bool:
+        """除了這台，還有沒有節點能做這個任務（現在能接，或只是在忙）"""
+        inputs = self._inputs()
+        paused = self._paused(inputs[0], dt.datetime.now(dt.timezone.utc))
+        cands = self._candidates(t, json.loads(t["manifest_json"]), inputs, paused)
+        tried = {a["device_id"] for a in self.tr.attempts_of(t["task_id"]) if a["status"] == "FAILED"} | {device_id}
+        return any(c["device_id"] not in tried and c["reasons"] in ([], ["full"]) for c in cands)
 
     def _inputs(self):
         devices = self.repo.list_devices()
@@ -163,12 +227,13 @@ class Scheduler:
         queued = [t for t in self.tr.list_tasks([S.QUEUED.value]) if not t.get("retry_at") or t["retry_at"] <= now]
         if not queued:
             return []
-        devices, caps, busy, history, used = self._inputs()
+        inputs = self._inputs()
+        busy, used = inputs[2], inputs[4]
+        paused = self._paused(inputs[0], dt.datetime.now(dt.timezone.utc))
         out = []
         for t in queued:
             m = json.loads(t["manifest_json"])
-            declined = {a["device_id"] for a in self.tr.attempts_of(t["task_id"]) if a["status"] == "DECLINED"}
-            cands = evaluate(t, m, devices, caps, busy, history, declined, used=used)
+            cands = self._candidates(t, m, inputs, paused)
             chosen = cands[0]["device_id"] if cands and cands[0]["eligible"] else None
             sig = json.dumps([(c["device_id"], c["reasons"]) for c in cands])
             if chosen is None and self._last_sig.get(t["task_id"]) == sig:

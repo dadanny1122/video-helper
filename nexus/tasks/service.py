@@ -168,11 +168,15 @@ class TaskService:
         return t
 
     # ---------- 失敗與重試（派送層呼叫，在它的交易裡） ----------
-    def fail_in_tx(self, c, t: dict, error_code: str, message: str, actor: str, allow_retry: bool = True) -> dict:
-        """Attempt 失敗：先到 FAILED；能重試就再回 QUEUED（新 attempt 由排程器建立）"""
+    def fail_in_tx(self, c, t: dict, error_code: str, message: str, actor: str, allow_retry: bool = True,
+                   switch: bool = False) -> dict:
+        """Attempt 失敗：先到 FAILED；能重試就再回 QUEUED（新 attempt 由排程器建立）。
+        switch：這種錯誤原本不重試，但派送層確認有別台能做 → 換台（不用等，次數照算）"""
         t = self._transition(c, t, S.FAILED, actor, message[:300], error_code=error_code[:64], error_message=message[:1000])
-        if allow_retry and self.should_retry(t, error_code):
-            wait = self.retry_delay(t, error_code)
+        spec = adapters.get(t["type"])
+        switch = switch and spec is not None and spec.retry_safe and t["attempt_count"] < t["max_attempts"]
+        if allow_retry and (switch or self.should_retry(t, error_code)):
+            wait = 0 if switch else self.retry_delay(t, error_code)
             at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=wait)).isoformat(timespec="seconds").replace("+00:00", "Z")
             note = f"，{wait:g} 秒後" if wait > 0 else ""
             t = self._transition(c, t, S.QUEUED, actor, f"自動重試（第 {t['attempt_count'] + 1} 次{note}）",

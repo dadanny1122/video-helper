@@ -25,7 +25,7 @@ from nexus.core.errors import NexusError
 from nexus.core.models import parse_utc, utcnow
 from nexus.master.incoming import Incoming
 from nexus.tasks import adapters, manifest
-from nexus.tasks.scheduler import Scheduler
+from nexus.tasks.scheduler import PERMANENT_DECLINE, SWITCH_ERRORS, Scheduler
 from nexus.tasks.states import DONE, ON_WORKER, AttemptStatus, TaskStatus
 
 log = logging.getLogger("nexus.dispatch")
@@ -79,7 +79,7 @@ class Dispatcher:
         self._stop = threading.Event()
         self._thread = None
         prev = service.on_change
-        service.on_change = lambda t: (prev(t), self.notify())
+        service.on_change = lambda t: (prev(t), self._forget_done(t), self.notify())
         registry.on_device_change = self.device_changed
         # V4 收檔：MasterService 會換成電腦版的下載資料夾、限速、收完的通知
         self.incoming = Incoming(service.db, os.path.join(mode_dir("master"), "incoming"))
@@ -114,6 +114,10 @@ class Dispatcher:
             except Exception:
                 log.exception("派送迴圈錯誤")
             self._stop.wait(self.tick)
+
+    def _forget_done(self, t):
+        if t and S(t["status"]) in DONE:
+            self.scheduler.forget(t["task_id"])
 
     # ---------- Worker：拿任務 ----------
     def inbox(self, dev: dict, wait: float = 0) -> dict:
@@ -203,6 +207,7 @@ class Dispatcher:
                 self.tr.update_attempt(c, a["attempt_id"], status=A.EXPIRED.value, ended_at=utcnow())
                 self.svc._transition(c, t, S.QUEUED, "dispatcher", "ACK 太晚，lease 已過期", assigned_device_id=None,
                                      current_attempt_id=None)
+                self.scheduler.avoid(t["task_id"], did)
                 return {"start": False, "reason": "lease_expired"}
             if body["accept"]:
                 self.tr.update_attempt(c, a["attempt_id"], status=A.ACCEPTED.value, accepted_at=utcnow())
@@ -213,6 +218,8 @@ class Dispatcher:
                 self.tr.update_attempt(c, a["attempt_id"], status=A.DECLINED.value, ended_at=utcnow(), error_code=reason)
                 t = self.svc._transition(c, t, S.QUEUED, f"worker:{did}", f"節點拒收：{reason}", assigned_device_id=None,
                                          current_attempt_id=None)
+                if reason != PERMANENT_DECLINE:
+                    self.scheduler.avoid(t["task_id"], did)
                 out = {"start": False}
         self.svc.on_change(t)
         return out
@@ -324,7 +331,8 @@ class Dispatcher:
                 self.incoming.discard_task(t["task_id"], c)
                 return self.svc._transition(c, t, S.FAILED, actor, msg[:300], error_code=code, error_message=msg)
             if st in (S.ACCEPTED, S.PREPARING, S.RUNNING):
-                return self.svc.fail_in_tx(c, t, code, msg, actor)
+                switch = code in SWITCH_ERRORS and self.scheduler.another_node(t, a["device_id"])
+                return self.svc.fail_in_tx(c, t, code, msg, actor, switch=switch)
         raise NexusError("INVALID_TRANSITION", details={"from": st.value, "event": etype})
 
     # ---------- V4 傳回 ----------
@@ -496,15 +504,21 @@ class Dispatcher:
         for t in self.tr.list_tasks([S.DISPATCHED.value]):
             a = self.tr.get_attempt(t["current_attempt_id"]) if t["current_attempt_id"] else None
             if a and a["status"] == A.OFFERED.value and parse_utc(a["lease_expires_at"]) <= now:
-                changed += self._guard(lambda c, t=t, a=a: (
+                done = self._guard(lambda c, t=t, a=a: (
                     self.tr.update_attempt(c, a["attempt_id"], status=A.EXPIRED.value, ended_at=utcnow()),
                     self.svc._transition(c, self.tr.get_task(t["task_id"], c), S.QUEUED, "dispatcher",
                                          "派送後 30 秒沒有確認，收回重派", assigned_device_id=None, current_attempt_id=None)))
+                if done:
+                    self.scheduler.avoid(t["task_id"], a["device_id"])
+                changed += done
         # 2) 指派了但節點一直沒來拿 → 重新排程
         for t in self.tr.list_tasks([S.SCHEDULED.value]):
             if (now - parse_utc(t["updated_at"])).total_seconds() > SCHEDULED_STALE_SECONDS:
-                changed += self._guard(lambda c, t=t: self.svc._transition(
+                done = self._guard(lambda c, t=t: self.svc._transition(
                     c, self.tr.get_task(t["task_id"], c), S.QUEUED, "dispatcher", "節點一直沒來拿，重新排程", assigned_device_id=None))
+                if done:
+                    self.scheduler.avoid(t["task_id"], t["assigned_device_id"])
+                changed += done
         # 3) 逾時：超過上限＋寬限 → TIMED_OUT → FAILED，並叫節點停
         for t in self.tr.list_tasks([S.ACCEPTED.value, S.PREPARING.value, S.RUNNING.value]):
             a = self.tr.get_attempt(t["current_attempt_id"]) if t["current_attempt_id"] else None

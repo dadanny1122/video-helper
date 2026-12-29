@@ -570,20 +570,6 @@ class World:
         data = self.file_bytes(p)
         return {"name": f"{attempt_id}.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "path": p}
 
-    def only_waiting_for_expiry(self) -> bool:
-        """
-        剩下沒結束的都是「從來沒開始、每一台都拒收過、只能等 24 小時排隊過期」的任務。
-        拒收一次就永遠不再派給那台是排程原本的行為（另外處理）；以前 1 小時就過期，模擬器看得到結束，現在要把時間快轉過去。
-        開始過的任務不算在內：它不會過期，卡住就是違反規則⑥。
-        """
-        if len(self.seen_t) != len(self.plan) or any(n.running or n.uploads or (n.outbox and n.outbox.task_ids()) for n in self.nodes):
-            return False
-        left = [t for t, s in self.seen_t.items() if s not in DONE_VALUES]
-        ids = {n.device_id for n in self.nodes}
-        return bool(left) and all(
-            self.seen_t[t] == "QUEUED" and not self.tasks.get(t)["attempt_count"]
-            and ids <= {a["device_id"] for a in self.tasks.tr.attempts_of(t) if a["status"] == "DECLINED"} for t in left)
-
     # ---- 規則 ----
     def exec_start(self, node, tid, aid):
         runs = self.execs.setdefault(tid, [])
@@ -764,20 +750,11 @@ def run_seed(seed: int) -> dict:
                 n.online = True
             w.log("故障停止")
             stopped = w.now
-            settled = w.run_until(w.now + SETTLE_LIMIT, lambda: w.idle() or w.only_waiting_for_expiry())
-            expired_wait = 0
-            if w.only_waiting_for_expiry():
-                expired_wait = sum(s == "QUEUED" for s in w.seen_t.values())
-                w.log("快轉 24 小時（排隊過期）")
-                w.now += manifest.DEFAULT_TTL_SECONDS
-                w.dispatcher.sweep()
-                w._check()
-                settled = w.idle()
+            settled = w.run_until(w.now + SETTLE_LIMIT, w.idle)
             w.final_check()
             if not settled:
                 raise Violation(w, "⑥", "任務都結束了，但節點手上還有東西送不完")
             return {"seed": seed, "steps": len(w.trace), "settle": w.now - stopped, "digest": w.digest(), "tasks": count,
-                    "expired_wait": expired_wait,
                     "lost": sum(1 for (s, e), _ in w.seen_a.values() if e == "NODE_LOST_TASK"),
                     "stale": sum("'stale': True" in x for x in w.trace), "unknown": sum("→ UNKNOWN" in x for x in w.trace),
                     "ends": sorted(w.seen_t.values()), "trace": w.trace}
@@ -902,7 +879,7 @@ def main():
             for s in x["ends"]:
                 ends[s] = ends.get(s, 0) + 1
         print("故障停止後多久全部結束（秒）：", percentiles([x["settle"] for x in good]))
-        keys = ("tasks", "steps", "lost", "stale", "unknown", "expired_wait")
+        keys = ("tasks", "steps", "lost", "stale", "unknown")
         print("合計：", {k: sum(x[k] for x in good) for k in keys}, "任務結局：", ends)
     sys.exit(1 if bad else 0)
 

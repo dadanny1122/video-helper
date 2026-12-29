@@ -87,6 +87,19 @@ class TaskRepo:
                          " ORDER BY offered_at DESC LIMIT ?", (device_id, n))
         return [r[0] for r in rows]
 
+    def recent_failures(self, device_id: str, n: int, ignore: tuple, c=None) -> str | None:
+        """這台最近結束的嘗試如果連續 n 次都是它失敗（成功才歸零）→ 最後一次失敗的時間；否則 None。
+        ignore：任務本身的問題，不算也不歸零。拒收、取消、沒確認的不看"""
+        c = c or self.db.conn()
+        q = ",".join("?" * len(ignore))
+        rows = c.execute("SELECT status, ended_at FROM task_attempts WHERE device_id=? AND ended_at IS NOT NULL"
+                         f" AND (status='SUCCEEDED' OR (status='FAILED' AND COALESCE(error_code,'') NOT IN ({q}))"
+                         " OR (status='LOST' AND error_code='NODE_LOST_TASK'))"
+                         " ORDER BY ended_at DESC, rowid DESC LIMIT ?", (device_id, *ignore, n)).fetchall()
+        if len(rows) < n or any(r[0] == "SUCCEEDED" for r in rows):
+            return None
+        return rows[0][1]
+
     # ---- events ----
     def insert_event(self, c, e: dict) -> bool:
         """回 False＝同 event_id 已經收過（重複事件，去重）；同 attempt 同 seq 但不同 event_id → IntegrityError"""
