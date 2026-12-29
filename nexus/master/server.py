@@ -125,6 +125,8 @@ class MasterServer:
         if not chk["ok"]:
             raise RuntimeError("啟動自檢失敗：" + "；".join(chk["problems"]))
         certfile, keyfile, pw = self.registry.ca.server_tls_material()
+        if self.dispatcher:
+            self.dispatcher.incoming.clean_temps()     # 上次複製到一半就當掉留下的暫存檔（開始收檔之前清）
 
         def _cfg(ctx):
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
