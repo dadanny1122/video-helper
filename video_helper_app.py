@@ -6795,7 +6795,8 @@ class App:
                               "node": names.get(t["assigned_device_id"], "—") if t["assigned_device_id"] else "—",
                               "tries": f"{t['attempt_count']}/{t['max_attempts']}", "created": nd.local(t["created_at"]),
                               "cancel": on and st in self.NX_CANCELLABLE, "fail": on and st == "UNKNOWN",
-                              "retry_return": on and st == "FAILED" and svc.can_retry_return(t)})
+                              "retry_return": on and st == "FAILED" and svc.can_retry_return(t),
+                              "retry_revoked": on and st == "FAILED" and svc.return_revoked(t)})
         from nexus.tasks import adapters
         types = sorted(adapters.ADAPTERS, key=lambda n: (not n.startswith("video."), n))
         from nexus.net import sites as nsites

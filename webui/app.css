@@ -232,6 +232,7 @@ button.small { font-size: 12px; }
 .badge2.PENDING, .badge2.warn { color: var(--a1); } .badge2.ACTIVE, .badge2.ok { color: var(--ok); }
 .badge2.REVOKED, .badge2.EXPIRED, .badge2.bad { color: var(--bad); } .badge2.SUSPENDED, .badge2.REJECTED, .badge2.muted { color: var(--muted); }
 .nrow .acts button { width: auto; padding: 0 10px; font-size: 12px; }
+.nrow .acts button:disabled { opacity: .4; cursor: default; background: var(--card); }
 .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 11px; }
 .box.wide { width: min(920px, 94vw); }
 .box input.reason { width: 100%; margin-top: 10px; }

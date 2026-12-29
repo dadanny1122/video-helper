@@ -192,6 +192,9 @@ class MasterService:
     def can_retry_return(self, t: dict) -> bool:
         return bool(self.dispatcher) and self.dispatcher.can_retry_return(t)
 
+    def return_revoked(self, t: dict) -> bool:
+        return bool(self.dispatcher) and self.dispatcher.return_revoked(t)
+
     def devices(self) -> list:
         repo = self._any_repo()
         return repo.list_devices() if repo else []
