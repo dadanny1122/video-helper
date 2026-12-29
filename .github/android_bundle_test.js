@@ -175,6 +175,8 @@ const dlTest = async () => {
   for (const u of ['https://evil.example/x.mp4', 'https://mp4.xvideos-cdn.com/x.mp4', 'http://ev.phncdn.com/x.mp4', 'https://127.0.0.1/x.mp4', 'https://vh-discord.dadanny1122.workers.dev/feedback'])
     ok(T.dlPolicy(u, PG) !== null, `dl 規則：${u} 不行（${T.dlPolicy(u, PG)}）`);
   ok(T.dlName('../a\nb') === '_a_b' && T.dlName('') === 'video.mp4' && T.dlName('x'.repeat(300)).length === 120, 'dl：檔名清理（路徑、控制字元、空的、太長）');
+  // 開頭的點和空白要一起拿掉：App 不收「.」開頭的檔名（DownloadPolicy.nameOk），留著就不能下載
+  ok(T.dlName('. . . 標題.mp4') === '標題.mp4' && T.dlName(' .3000.. a.mp4') === 'a.mp4' && T.dlName('. . .') === 'video.mp4', `dl：標題開頭是「. . .」（${T.dlName('. . . 標題.mp4')}）`);
 
   const S = { id: 'video-helper@app', tab: { id: 31 }, frameId: 0, url: PG + '#t=5' };
   const last = () => T.native[T.native.length - 1];

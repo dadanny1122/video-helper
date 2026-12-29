@@ -196,6 +196,27 @@ class DownloaderTest : MockSite() {
         failed(StopReason.BLOCKED, "NET_IP_LITERAL", run(), keepPart = false); assertEquals(1, f.n)
     }
 
+    @Test fun privateDnsMidwayKeepsPartAndCanRetry() {      // 下載到一半開了 VPN、擋廣告 DNS、遇到 Wi-Fi 登入頁
+        server.protocols = listOf(Protocol.HTTP_1_1)
+        val f = serve(Files_(video(4 * mb), hook = { n, _, r ->
+            if (n == 2) { dns["ev.phncdn.com"] = listOf("198.18.0.5"); cut(r) } else null })); add()   // 下載到 50% 斷線，再查 DNS 變成內部位址
+        val r = run()
+        assertEquals(JobState.FAILED, r.state); assertEquals("NET_PRIVATE_IP", r.code)
+        val got = part.length(); assertTrue("$got", got in mb.toLong() until 4L * mb)     // 半成品還在
+        assertTrue(r.reason.retry); assertFalse(r.reason.fallback)                       // 可重試；不能改走舊方式
+        assertEquals(2, f.n); assertFalse("198.18.0.5" in dialedTo)
+        val connections = dialedTo.size
+
+        store.move(id, JobState.QUEUED)!!                                                // DNS 還沒恢復就重試：照樣擋
+        assertEquals("NET_PRIVATE_IP", run().code)
+        assertEquals(got, part.length()); assertEquals(2, f.n); assertEquals(connections, dialedTo.size)    // 一條連線都沒開
+
+        dns.remove("ev.phncdn.com"); store.move(id, JobState.QUEUED)!!
+        assertEquals(JobState.VERIFYING, run().state); complete(f.data)
+        assertEquals(3, f.n); assertEquals("bytes=$got-", f.ranges.last())                // 只補剩下的
+        assertFalse("198.18.0.5" in dialedTo)
+    }
+
     // ---------- 空間 ----------
     @Test fun noSpaceBeforeStart() {
         val f = serve(Files_(video(2 * mb))); add(); free = Downloader.RESERVE + 4 * mb - 1             // 下載一份、存檔再一份

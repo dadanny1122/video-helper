@@ -223,6 +223,33 @@ class HlsDownloaderTest : MockSite() {
         assertEquals("HTTP_403", r.code); assertTrue((System.nanoTime() - t) / 1_000_000 < 5_000)       // 不用等 0 號的 30 秒
     }
 
+    @Test fun privateDnsMidwayKeepsSegmentsAndCanRetry() {   // 下載到一半開了 VPN、擋廣告 DNS、遇到 Wi-Fi 登入頁
+        server.protocols = listOf(Protocol.HTTP_1_1)
+        val s = site(12) { n, _, r ->
+            if (n == "6.ts") dns["ev.phncdn.com"] = listOf("198.18.0.5")          // 一半的時候，之後再查 DNS 變成內部位址
+            r.setHeader("Connection", "close")                                     // 每個檔開一條新連線（才會再查 DNS）
+        }; add()
+        val r = run()
+        assertEquals(JobState.FAILED, r.state); assertEquals("NET_PRIVATE_IP", r.code)
+        assertTrue(hls.exists())
+        val done = hls.list()!!.filter { it.endsWith(".seg") }.map { "${it.take(5).toInt()}.ts" }     // 抓完的片段還在
+        assertTrue("$done", done.size in 4..11)
+        assertTrue(r.reason.retry); assertFalse(r.reason.fallback)
+        assertFalse("198.18.0.5" in dialedTo)
+
+        val connections = dialedTo.size
+        again(); assertEquals("NET_PRIVATE_IP", run().code)                              // DNS 還沒恢復就重試：照樣擋
+        assertEquals(connections, dialedTo.size); assertEquals(1, s.count("index.m3u8"))     // 一條連線都沒開、一個請求都沒發
+        assertEquals(done.size, hls.list()!!.count { it.endsWith(".seg") })
+
+        dns.remove("ev.phncdn.com"); again()
+        s.files["index.m3u8"] = list(12).replace("sig=S", "sig=NEW").toByteArray()
+        assertEquals(JobState.VERIFYING, run().state)
+        complete(whole(12))
+        done.forEach { assertEquals(it, 1, s.count(it)) }                                 // 只補剩下的
+        assertFalse("198.18.0.5" in dialedTo)
+    }
+
     // ---------- 暫停、續傳、取消 ----------
     private fun pauseAfter(bytes: Int, stop: Downloader.Stop = Downloader.Stop.PAUSE): Downloader.Result {
         val c = Downloader.Control()
