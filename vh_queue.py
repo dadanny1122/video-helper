@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 
 log = logging.getLogger("video_helper")
@@ -113,6 +114,37 @@ def drop_files(root, folder, temp_only=False):
         except OSError:
             log.exception("刪除暫存檔失敗：%s", p)
     return n
+
+
+PATH_LIMIT = 240        # Windows 整條路徑（含暫存檔的尾巴）最多幾個字；系統上限 260，留一點給搬到子資料夾
+NAME_BYTES = 255        # 其他系統：一個檔名最多幾個位元組
+
+
+def _units(s):
+    """Windows 算長度的方式：表情符號算 2"""
+    return len(s.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def fit_root(root, tail, windows=None):
+    """新下載的檔名太長就把標題截短（畫質標記留著）。tail＝之後還會接在後面的字數。
+    佇列裡已經存好的 root 不能拿來呼叫：改了名字就接不起來"""
+    windows = sys.platform == "win32" if windows is None else windows
+    folder, base = os.path.split(root)
+    m = re.search(r" \[\d+p\]$", base)
+    mark = m.group() if m else ""
+    title = base[:len(base) - len(mark)]
+    tail += 5                                   # pick_root 撞名時加的「 (99)」
+
+    def fits(t):
+        if windows:
+            return _units(os.path.abspath(folder)) + 1 + _units(t + mark) + tail <= PATH_LIMIT
+        return len((t + mark).encode("utf-8", "surrogatepass")) + tail <= NAME_BYTES
+
+    if fits(title):
+        return root
+    while len(title) > 8 and not fits(title):   # 資料夾深到連 8 個字都放不下：只能這樣了
+        title = title[:-1]
+    return os.path.join(folder, (title.rstrip(" .") or "video") + mark)
 
 
 def pick_root(root, limit=99):
