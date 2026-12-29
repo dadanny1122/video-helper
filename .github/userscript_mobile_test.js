@@ -6,6 +6,7 @@
 // - v3.29.0：老闆鍵「蓋假畫面」（再按一次回來）、切出去自動暫停、預設靜音
 // - v3.29.2：看得到的畫面比網頁版面小（放大／網頁比螢幕寬）時，盾牌、⬇、面板都還在看得到的畫面裡
 // - 對照組：電腦模式還是有「送到電腦版」
+// - 沒有結束標記的切片清單：先問，按「仍要下載」才下載（瀏覽器和 App 內建版）
 // 用法：node .github/userscript_mobile_test.js video-helper.user.js
 'use strict';
 const fs = require('fs');
@@ -20,7 +21,7 @@ const PAGE = `<!doctype html><html><head><meta name="viewport" content="width=de
 <body style="margin:0"><div id="player"><video></video></div><div style="height:2000px"></div></body></html>`;
 
 // bad＝true：影片伺服器回 403 錯誤頁（模擬手機 Firefox 下載只拿到 213 B）
-const initScript = ({ bad, boss, store: extra }) => `(() => {
+const initScript = ({ bad, boss, store: extra, hls, app }) => `(() => {
   window.__dl = []; window.__xhr = [];
   // 假的播放狀態（測試網頁的 <video> 沒有真的影片）：play()／pause() 只改 paused
   const st = new WeakMap();
@@ -34,6 +35,8 @@ const initScript = ({ bad, boss, store: extra }) => `(() => {
   window.GM_xmlhttpRequest = o => {
     window.__xhr.push({ url: o.url, method: o.method || 'GET', headers: o.headers || {} });
     setTimeout(() => {
+      if (${!!hls} && /\\.m3u8$/.test(o.url)) return o.onload({ status: 200, responseText: '', response: '#EXTM3U\\n#EXTINF:4,\\n0.ts\\n#EXTINF:4,\\n1.ts\\n' + (${!!(hls && hls.ended)} ? '#EXT-X-ENDLIST\\n' : '') });
+      if (/\\.ts$/.test(o.url)) return o.onload({ status: 200, response: new Uint8Array(400).fill(0x47).buffer });
       if (/get_media/.test(o.url)) return o.onload({ status: 200, responseText: '', response: JSON.stringify([{ quality: '240', videoUrl: 'https://ev.phncdn.com/v/240.mp4' }]) });
       if (o.method === 'HEAD') return o.onload({ status: 200, responseHeaders: 'content-length: 12345678' });
       if (${bad}) {
@@ -47,10 +50,12 @@ const initScript = ({ bad, boss, store: extra }) => `(() => {
   };
   window.GM_download = o => { window.__dl.push({ url: o.url, headers: o.headers || {} }); setTimeout(() => o.onload && o.onload(), 0); };
   window.GM_setClipboard = () => {};
-  window.GM_info = { script: { version: '9.9.9' }, scriptHandler: 'Violentmonkey' };
+  window.GM_info = { script: { version: '9.9.9' }, scriptHandler: '${app ? 'VideoHelper Android' : 'Violentmonkey'}' };
   window.unsafeWindow = window; window.muxjs = {};
   window.confirm = () => true; window.alert = () => {};
 })();\n` + src;
+
+const HLS_PAGE = PAGE.replace("format: 'mp4', videoUrl: 'https://www.pornhub.com/video/get_media?s=x'", "format: 'hls', quality: '480', videoUrl: 'https://ev-h.phncdn.com/hls/v.m3u8'");
 
 const inView = (box, vw, vh) => box && box.x >= 0 && box.y >= 0 && box.x + box.width <= vw + 0.5 && box.y + box.height <= vh + 0.5;
 
@@ -62,7 +67,7 @@ async function open(b, device, opts) {
   await ctx.route('**/*', r => {
     const h = new URL(r.request().url()).hostname;
     if (/get_media/.test(r.request().url())) return r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ quality: '240', videoUrl: 'https://ev.phncdn.com/v/240.mp4' }]) });
-    if (h === 'www.pornhub.com') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: PAGE });
+    if (h === 'www.pornhub.com') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: opts.hls ? HLS_PAGE : PAGE });
     if (h === 'safe.example') return r.fulfill({ contentType: 'text/html', body: '<title>safe</title>safe' });
     return r.abort();
   });
@@ -256,6 +261,37 @@ async function open(b, device, opts) {
     const tr = await p.evaluate(() => [...document.querySelectorAll('div.vh-ui, div.vh-ui > div')].map(d => d.style.translate).filter(Boolean));
     ok(tr.length === 0, '電腦：介面位置照原本（沒有手機的畫面對齊）');
     await ctx.close();
+  }
+
+  // ---- 沒有結束標記的清單（直播或清單還沒完整）：先問，按「仍要下載」才下載 ----
+  for (const [who, app, ended] of [['瀏覽器', false, false], ['App', true, false], ['瀏覽器', false, true], ['App', true, true]]) {
+    for (const choose of ended ? ['—'] : ['不下載', '仍要下載']) {
+      const { ctx, p, errors } = await open(b, phone, { hls: { ended }, app });
+      await p.locator('div.vh-ui > div', { hasText: /^⬇ 下載$/ }).first().tap();
+      await p.waitForTimeout(800);
+      await p.getByText('⬇ 下載', { exact: true }).last().tap();
+      await p.waitForTimeout(1200);
+      const state = () => p.evaluate(() => ({ dl: window.__dl.length, seg: window.__xhr.filter(x => /\.ts$/.test(x.url)).length, text: document.body.innerText }));
+      const got = () => state().then(s => (app ? s.dl : s.seg));      // App：交給 App；瀏覽器：自己抓片段
+      const tag = `${who}、${ended ? '有' : '沒有'}結束標記`;
+      if (ended) {
+        ok(await got() > 0 && !(await state()).text.includes('仍要下載'), `${tag}：不問，照舊下載`);
+      } else {
+        const s = await state();
+        ok(s.dl === 0 && s.seg === 0 && s.text.includes('這可能是直播，或清單還沒完整') && s.text.includes('仍要下載'), `${tag}：先問，還沒下載任何東西`);
+        const btn = p.getByRole('button', { name: choose, exact: true });
+        if (await btn.count()) await btn.tap();
+        await p.waitForTimeout(1200);
+        const after = await state();
+        if (choose === '不下載') ok(after.dl === 0 && after.seg === 0 && after.text.includes('已取消'), `${tag}：按「不下載」→ 沒有下載`);
+        else {
+          // App 自己會拒絕沒結束的清單 → 改在網頁裡抓
+          ok(after.seg === 2 && after.dl === 0 && after.text.includes('下載完成'), `${tag}：按「仍要下載」→ 在網頁裡下載`);
+        }
+      }
+      ok(!errors.length, `${tag}：沒有網頁錯誤 ${errors.join(' ')}`);
+      await ctx.close();
+    }
   }
 
   await b.close();
