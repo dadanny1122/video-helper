@@ -1,0 +1,12 @@
+{
+  "note": "2026-12-29 從 GitHub API（yt-dlp/yt-dlp）唯讀查到後固定下來的資料，給 ytdlp_test.py 重播用；測試不連網。published 是 PyPI／GitHub 上正式版出現的時間。",
+  "releases": [
+    {"tag": "2026.11.23", "sha": "6f73a8d1664a58cdef8c25f01ffb5ab9cf730408", "date": "2026-11-23T23:32:37Z", "published": "2026-11-23T23:49:56Z"},
+    {"tag": "2026.12.06", "sha": "8e2116f51251506f0f041f089695a375b528ed4b", "date": "2026-12-06T00:51:51Z", "published": "2026-12-06T01:09:05Z"},
+    {"tag": "2026.12.12", "sha": "86991dfea6bcfd83eb25c29579026f60460aed13", "date": "2026-12-12T23:58:49Z", "published": "2026-12-13T00:16:44Z"}
+  ],
+  "commits": [
+    {"sha": "0a59d9c4b443130b73c1853acfd0ab660313add6", "date": "2026-12-09T16:42:07Z", "title": "[ie/xhamster] Fix extractor (#18213)", "path": "yt_dlp/extractor/xhamster.py"},
+    {"sha": "5069ada7332af7fa0f9ac3c770f402489621cbd7", "date": "2026-12-18T23:20:38Z", "title": "[ie] Make PhantomJS usage opt-in (#18290)", "path": "yt_dlp/extractor/pornhub.py"}
+  ]
+}
