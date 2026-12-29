@@ -166,6 +166,8 @@
         <div class="srow"><div><b>速度上限</b><div class="muted small">下載時不想卡到別人上網就設一下（Mbps，馬上生效）</div></div>
           <select data-set="rate_limit" id="s-rate"><option value="0">不限制</option><option>5</option><option>10</option><option>20</option><option>50</option><option>100</option></select></div>
         <div class="srow"><div><b>下載過就自動跳過</b><div class="muted small">批次、瀏覽器送來的影片，檔案還在就不再下載</div></div><label class="sw"><input type="checkbox" data-set="skip_downloaded"><span></span></label></div>
+        <div class="srow"><div><b>下載時不讓電腦睡著</b><div class="muted small">下載、聽寫中只擋睡眠，螢幕照常可以關；叫不醒已經睡著的電腦</div></div><label class="sw"><input type="checkbox" data-set="keep_awake"><span></span></label></div>
+        <div class="srow"><div><b>用電池時也要</b><div class="muted small">沒插電時預設讓電腦照常睡，省電</div></div><label class="sw"><input type="checkbox" data-set="keep_awake_battery"><span></span></label></div>
         <div class="srow"><div><b>智慧分段</b><div class="muted small">看速度和出錯情況決定同時開幾條線；先「只觀察」，報告看得出有幫助再改「自動調整」</div></div>
           <div class="sbtns"><select data-set="smart_segments" id="s-smart"></select><button class="ghost small" id="s-report">📊 報告</button></div></div>
         <div class="srow"><div><b>檔名格式</b><div class="muted small" id="s-tplprev"></div></div><select data-set="filename_template" id="s-tpl"></select></div>
