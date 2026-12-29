@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import random
 import re
 import secrets
 import socket
@@ -309,7 +310,7 @@ def t_replay_after_restart():
     h = p.sign("POST", "/v1/jobs", body)
     ok(p.raw("POST", "/v1/jobs", body, h)[0] == 200, "（對照）重開前正常的請求會過")
     s.stop()
-    time.sleep(0.05)
+    time.sleep(1)                       # 啟動時間的比較有 50 毫秒寬限；這裡驗「重開前 1 秒簽的」照樣拒收
     s = make(st, folder)
     p.port = s.port
     r = p.raw("POST", "/v1/jobs", body, h)[1]
@@ -317,6 +318,53 @@ def t_replay_after_restart():
     p.offset = r["now"] - int(time.time() * 1000)
     ok(p.call("GET", "/v1/jobs")[0] == 200, "重開後手機重新簽就能用")
     s.stop()
+
+
+class CoarseClock:
+    """Windows（Python 3.12）的 time.time()／time.monotonic()：約 16 毫秒才跳一格、兩者格子不一定對齊、monotonic 只到整數毫秒"""
+    TICK = 0.015625
+
+    def __init__(self):
+        self.epoch, self.t, self.phase = time.time(), 0.0, 0.0   # t＝真正過了幾秒
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def time(self):
+        return (self.epoch + self.t) // self.TICK * self.TICK
+
+    def monotonic(self):
+        return int((self.t + self.phase) // self.TICK * self.TICK * 1000) / 1000
+
+
+def t_start_clock():
+    """剛開好就收到的請求：兩種時鐘的格子沒對齊時，不能算成「啟動前簽的」"""
+    s = make()
+    p = Phone(s.port).pair(s)
+    s.stop()
+    clock, rnd, real = CoarseClock(), random.Random(1), L.time
+
+    def ask(born_to_sign):
+        """開好後幾秒簽的（負的＝啟動前簽的）→ 錯誤代碼；收下是 OK"""
+        clock.t, clock.phase = rnd.uniform(1000, 2000), rnd.uniform(0, clock.TICK)
+        s.born = clock.monotonic()
+        born = clock.t
+        clock.t = born + born_to_sign
+        h = p.sign("GET", "/v1/info", b"", ts=int(clock.time() * 1000))
+        clock.t = max(born, clock.t) + rnd.uniform(0, 0.005)     # 送到電腦
+        try:
+            s.authenticate(h, "GET", "/v1/info", b"")
+        except L.LinkError as e:
+            return e.body["error"]
+        return "OK"
+    L.time = clock
+    try:
+        soon = [ask(rnd.uniform(0, 0.02)) for _ in range(300)]
+        old = [ask(-1) for _ in range(300)]
+    finally:
+        L.time = real
+    ok(soon == ["OK"] * 300, f"時鐘一格 16 毫秒、剛開好就收到請求：300 次誤拒 {300 - soon.count('OK')} 次")
+    ok(old == ["CLOCK"] * 300, f"啟動前 1 秒簽的：300 次拒收 {old.count('CLOCK')} 次")
 
 
 def t_forge():
@@ -900,7 +948,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--serve"]:
         serve(sys.argv[2])
         sys.exit(0)
-    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_replay_after_restart, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
+    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_replay_after_restart, t_start_clock, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
                t_watch, t_seen, t_public_network):
         print(fn.__name__)
         fn()
