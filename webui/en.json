@@ -1000,6 +1000,10 @@
   "（用快取）": " (cached)"
  },
  "patterns": [
+  [
+   "連線逾時：{a} 秒幾乎沒有收到資料",
+   "Connection timed out: almost no data for {a} seconds"
+  ],
   ["📱 從手機加入：{a}（{b}）", "📱 Added from phone: {a} ({b})"],
   ["從手機加入：{a}", "Added from phone: {a}"],
   ["打不開（{a}）", "Could not start ({a})"],

@@ -13,6 +13,8 @@ on:
       - '.github/inbox_test.py'
       - '.github/survive_test.py'
       - '.github/one_window_test.py'
+      - '.github/stall_test.py'
+      - '.github/resume_test.py'
       - '.github/workflows/desktop-pr.yml'
 
 permissions:
@@ -46,6 +48,14 @@ jobs:
       - name: Single window test
         timeout-minutes: 8
         run: python .github/one_window_test.py
+      # 續傳不從頭來、伺服器停住會放手（本機假伺服器）
+      - name: Resume and stall test
+        timeout-minutes: 8
+        run: |
+          python .github/stall_test.py
+      - name: Interrupted download test
+        timeout-minutes: 8
+        run: python .github/resume_test.py
       - name: Phone link test
         timeout-minutes: 8
         run: python .github/link_test.py

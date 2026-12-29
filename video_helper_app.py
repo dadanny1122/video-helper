@@ -2061,6 +2061,29 @@ CHECK_TAIL = 1 << 20                    # 接著下載前，先重抓最後 1 MB
 SPACE_MARGIN = 200_000_000              # 硬碟至少多留 200 MB
 
 
+STALL_SECONDS = 60                      # 這麼久只收到不到 STALL_BYTES → 當成逾時：保留半成品，先換下一部
+STALL_BYTES = 64 * 1024
+READ_TIMEOUT = 20                       # 一點資料都不來時，一次讀取最多等這麼久（加上面的 60 秒，90 秒內一定放手）
+
+
+class Stalled(IOError):
+    def __init__(self):
+        super().__init__(f"連線逾時：{STALL_SECONDS} 秒幾乎沒有收到資料")
+
+
+class _Stall:
+    """check(目前一共收到幾個位元組) → True＝卡住了。使用者把速度上限設很低時，門檻跟著降低"""
+
+    def __init__(self):
+        self.t, self.n = time.monotonic(), 0
+
+    def check(self, got):
+        need = min(STALL_BYTES, THROTTLE.bps * STALL_SECONDS / 4) if THROTTLE.bps else STALL_BYTES
+        if got - self.n >= need:
+            self.t, self.n = time.monotonic(), got
+        return time.monotonic() - self.t >= STALL_SECONDS
+
+
 class _Mismatch(Exception):
     """手上的半成品跟伺服器上的檔案對不起來"""
 
@@ -2088,15 +2111,27 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
         prev = None
     if parts <= 1 and not prev:                      # 智慧分段決定只用 1 段 → 直接用一般下載
         return None
-    try:
-        total = _probe_size(url, headers)
-    except Exception as e:
-        if prev and VQ.denied_code(e):               # 有半成品、位址過期：不要改用一般下載從頭來
-            raise
-        log.info("分段下載：問不到檔案大小，改用一般下載（%s）", e)
-        if tele is not None:
-            tele.no_range = True
-        return None
+    began = time.monotonic()
+    for attempt in range(1, 9):
+        try:
+            total = _probe_size(url, headers)
+            break
+        except Exception as e:
+            if not prev:
+                log.info("分段下載：問不到檔案大小，改用一般下載（%s）", e)
+                if tele is not None:
+                    tele.no_range = True
+                return None
+            # 有半成品：不能改用一般下載從頭來。位址過期直接往外丟；暫時的錯誤（503、斷線）等一下再問
+            if VQ.denied_code(e) or attempt == 8 or time.monotonic() - began >= STALL_SECONDS:
+                raise
+            log.info("分段下載：問不到檔案大小，%s 秒後再問（%s）", attempt * 1.5, e)
+            if cancel_event is None:
+                time.sleep(min(10, attempt * 1.5))
+            elif cancel_event.wait(min(10, attempt * 1.5)):
+                if keep_partials and keep_partials():
+                    raise Paused()
+                raise Cancelled()
     if total < PARALLEL_MIN_BYTES:
         if tele is not None and not total:
             tele.no_range = True
@@ -2131,6 +2166,7 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
         raise IOError(f"硬碟空間不足：至少要 {fmt_size(total - sum(got) + step + SPACE_MARGIN)}，只剩 {fmt_size(free)}")
     VQ.write_json(info_path, {"total": total, "parts": n_parts})
     resumed = sum(got)
+    seen = [0]                                       # 這次一共收到多少（含比對用的），看有沒有卡住
     lock = threading.Lock()
     errors = []
     start = time.time()
@@ -2160,7 +2196,7 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
 
     def open_range(x, y):
         """要第 x～y 個位元組；伺服器給的不是這一段就當失敗，不能寫進檔案"""
-        r = urllib.request.urlopen(urllib.request.Request(url, headers={**headers, "Range": f"bytes={x}-{y}"}), timeout=30)
+        r = urllib.request.urlopen(urllib.request.Request(url, headers={**headers, "Range": f"bytes={x}-{y}"}), timeout=READ_TIMEOUT)
         cr = r.headers.get("Content-Range") or ""
         if r.status != 206 or not cr.replace(" ", "").startswith(f"bytes{x}-") or cr.rsplit("/", 1)[-1].strip() != str(total):
             r.close()
@@ -2173,8 +2209,17 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
         with open(part, "rb") as f:
             f.seek(got[i] - n)
             mine = f.read(n)
+        theirs = bytearray()
         with open_range(a + got[i] - n, a + got[i] - 1) as r:
-            theirs = r.read(n)
+            while len(theirs) < n and not stopped():   # read1：有多少拿多少，慢的時候按暫停才停得下來
+                chunk = r.read1(n - len(theirs))
+                if not chunk:
+                    break
+                theirs += chunk
+                with lock:
+                    seen[0] += len(chunk)
+        if stopped():
+            return
         if len(theirs) != n:
             raise IOError("比對時資料沒收完")
         if theirs != mine:
@@ -2198,12 +2243,13 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
                         while a + got[i] <= b:
                             if stopped():
                                 return
-                            chunk = r.read(min(256 * 1024, b - a - got[i] + 1))
+                            chunk = r.read1(min(256 * 1024, b - a - got[i] + 1))
                             if not chunk:
                                 break
                             f.write(chunk)
                             with lock:
                                 got[i] += len(chunk)
+                                seen[0] += len(chunk)
                                 report()
                             THROTTLE.wait(len(chunk))
                             tries = 0
@@ -2244,8 +2290,13 @@ def parallel_download(url, headers, dest, parts=PARALLEL_PARTS, on_progress=None
     threads = [threading.Thread(target=runner, daemon=True) for _ in range(min(max(1, parts), len(ranges)))]
     for t in threads:
         t.start()
+    stall = _Stall()
     for t in threads:
-        t.join()
+        while t.is_alive():
+            t.join(0.2)
+            if not stopped() and stall.check(seen[0]):
+                log.warning("分段下載：%d 秒幾乎沒有收到資料，先停下來（已下載的保留）", STALL_SECONDS)
+                errors.insert(0, Stalled())
     parts_files = [f"{dest}.part{i}" for i, _, _ in ranges]
     if cancel_event is not None and cancel_event.is_set():
         if keep_partials and keep_partials():
@@ -2312,6 +2363,15 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
     final = {"path": None}
     sizes = {}               # 每個檔案下載了多少（影像和聲音可能是分開的兩個檔）
     clock = {"start": None, "end": None}
+    stall = []                # 一般下載真的開始抓時才放進去（讀影片資訊、分段下載不算）
+
+    def check_stall():
+        if stall and stall[0].check(sum(sizes.values())):
+            raise Stalled()
+
+    def nap(n):               # yt-dlp 重試前叫的：伺服器完全不給資料時沒有進度回呼，只能在這裡看
+        check_stall()
+        return _short_nap(n)
 
     def hook(d):
         if cancel_event is not None and cancel_event.is_set():
@@ -2327,6 +2387,8 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
             got = d.get("total_bytes") if d["status"] == "finished" else d.get("downloaded_bytes")
             if got:
                 sizes[fn] = max(sizes.get(fn, 0), got)
+        if d["status"] == "downloading":
+            check_stall()
         if d["status"] == "downloading" and tele is not None:
             tele.speed(d.get("speed"))
         if d["status"] == "downloading" and on_progress:
@@ -2362,7 +2424,8 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
         "continuedl": True,                     # 有暫停留下的 .part 就接著下載
         "retries": 10,
         "fragment_retries": 10,
-        "retry_sleep_functions": {"http": _short_nap, "fragment": _short_nap},   # 不要一瞬間把 10 次用完
+        "socket_timeout": READ_TIMEOUT,
+        "retry_sleep_functions": {"http": nap, "fragment": nap},   # 不要一瞬間把 10 次用完
         "skip_unavailable_fragments": False,    # 少一片就算失敗；預設是跳過，影片會變短卻說「完成」
         "merge_output_format": "mp4",
     }
@@ -2431,6 +2494,7 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
             if not done:
                 if VQ.own_files(root, temp_only=True):
                     st["resumed"] = True
+                stall[:] = [_Stall()]
                 ydl.process_ie_result(info, download=True)
         VQ.drop_files(root, out_dir, temp_only=True)    # 完成了：換過下載方式留下的半成品清掉
     except BaseException as e:
