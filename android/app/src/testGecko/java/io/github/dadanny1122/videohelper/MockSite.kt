@@ -28,6 +28,8 @@ abstract class MockSite {
     protected val dns = HashMap<String, List<String>>()
     protected val asked: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())      // P4-2 會同時連好幾個
     protected var dialed = 0
+    /** App 實際要連的位址（改接到假伺服器之前），用來確認某個 IP 一次都沒連 */
+    protected val dialedTo: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
 
     private val cert = HeldCertificate.Builder().addSubjectAlternativeName("*.phncdn.com").addSubjectAlternativeName("*.pornhub.com").build()
     protected val serverTls = HandshakeCertificates.Builder().heldCertificate(cert).build()
@@ -35,7 +37,7 @@ abstract class MockSite {
 
     protected inner class ToMock : SocketFactory() {
         override fun createSocket(): Socket = object : Socket() {
-            override fun connect(endpoint: SocketAddress, timeout: Int) { dialed++; super.connect(InetSocketAddress("127.0.0.1", server.port), timeout) }
+            override fun connect(endpoint: SocketAddress, timeout: Int) { dialed++; (endpoint as InetSocketAddress).address?.hostAddress?.let { dialedTo += it }; super.connect(InetSocketAddress("127.0.0.1", server.port), timeout) }
         }
         override fun createSocket(h: String, p: Int) = error("unused")
         override fun createSocket(h: String, p: Int, l: InetAddress, lp: Int) = error("unused")

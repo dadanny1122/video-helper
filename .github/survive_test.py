@@ -1,0 +1,522 @@
+"""電腦版不能因為一件事出錯就整個停住、或把使用者的資料蓋掉（真的視窗，不連外面；Linux 用 xvfb-run）：
+python .github/survive_test.py [只跑名字含這些字的題目…]
+
+・下載資料夾不見了（隨身碟拔掉、網路硬碟斷線）：打得開、佇列暫停不算失敗、接回去按「繼續」做得完
+・設定／紀錄／佇列被別的程式鎖住：等一下；還是不行就結束，硬碟上的內容一個字都不改
+・設定檔某一欄型別不對：那一欄用預設值，原檔留 .bad
+・匯入備份：型別不對整個拒絕；要嘛全做、要嘛都不做
+
+每一題自己開一個子程式，資料夾、設定全在暫存目錄（HOME 也換掉，不會碰到真正的「下載」資料夾）。
+"""
+# ruff: noqa: E501
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.environ.get("VH_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# ---------- 子程式共用的開頭 ----------
+PRELUDE = r'''
+import builtins, json, os, shutil, sys, threading, time
+home, root = sys.argv[1:3]
+os.environ.update(VIDEO_HELPER_HOME=home, VH_NEXUS_ROOT=os.path.join(home, "nexus"), HOME=home, USERPROFILE=home)
+sys.path.insert(0, root)
+import tkinter as tk
+import webui, vh_queue as VQ, video_helper_app as a
+a.check_update = lambda *x, **k: None
+SETTINGS = os.path.join(home, "settings.json"); HISTORY = os.path.join(home, "history.json")
+QUEUE = os.path.join(home, "queue.json"); LATER = os.path.join(home, "later.json")
+good = os.path.join(home, "dl"); os.makedirs(good)
+blocker = os.path.join(home, "usb")                      # 這個位置是一個「檔案」時，裡面的資料夾一定建不出來＝隨身碟拔掉
+gone = os.path.join(blocker, "Videos")
+
+def unplug():
+    shutil.rmtree(blocker, ignore_errors=True)
+    open(blocker, "w").close()
+
+def plug():
+    os.remove(blocker); os.makedirs(gone)
+
+def out(**kw):
+    print("@@" + json.dumps(kw)); sys.stdout.flush()
+
+def read(p):
+    with open(p, "rb") as f:
+        return f.read().decode("utf-8")
+
+def put(p, obj):
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False)
+
+def base_settings(**kw):
+    put(SETTINGS, dict({"setup_seen": True, "tray_always": False, "download_dir": good}, **kw))
+
+class Window:
+    def __getattr__(self, n): return lambda *x, **k: None
+
+def open_app():
+    host = webui.Host(); host.window = Window(); r = tk.Tk(); errs = []
+    r.report_callback_exception = lambda *x: errs.append(x[0].__name__)
+    app = a.App(r, web=host)
+    a.retry_wait_seconds = lambda *k, **kw: 0
+    fmt = {"id": "1", "height": 720, "size": 5, "exact": True, "audio": True, "direct": True, "url": "u", "headers": {}}
+    app.analyze_fn = lambda u: ("片名", 10, [dict(fmt)], 0)
+    def fake_download(url, f, folder, **k):
+        os.makedirs(folder, exist_ok=True)
+        p = os.path.join(folder, url.split("/")[-2] + ".mp4")
+        with open(p, "wb") as fh:
+            fh.write(b"12345")
+        return p, ""
+    app.download_fn = fake_download
+    return r, app, host
+
+def drain(r, sec, until=None):
+    end = time.time() + sec
+    while time.time() < end and not (until and until()):
+        r.update(); time.sleep(.01)
+
+def page(i):
+    return f"https://www.xvideos.com/video.abc{i}/x"
+
+def task(app, i, folder):
+    return app.enqueue({"url": page(i), "title": f"片{i}", "out": folder, "size": 5,
+                        "fmt": {"id": "1", "height": 720, "size": 5, "exact": True, "audio": True, "direct": True, "url": "u", "headers": {}}})
+
+def said(app, host, folder):
+    """使用者看得到「找不到下載資料夾 X」：新介面的數據卡或通知"""
+    app.web_publish()
+    words = [k.get("sub", "") for k in host.state.get("kpis", [])] + [n["text"] for n in host.state.get("notices", [])]
+    return any("找不到下載資料夾" in w and folder in w for w in words)
+'''
+
+N = [0]
+FAILED = []
+
+
+def child(code, timeout=90):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
+               **{k: "http://127.0.0.1:9" for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")}}     # 萬一有漏換的，也連不出去
+        script = os.path.join(d, "child.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(PRELUDE + code + "\nos._exit(0)\n")
+        home = os.path.join(d, "home")
+        os.makedirs(home)
+        try:
+            p = subprocess.run([sys.executable, script, home, ROOT], capture_output=True, encoding="utf-8", errors="replace",
+                               timeout=timeout, env=env, cwd=d)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("子程式沒有結束")
+    got = [json.loads(x[2:]) for x in p.stdout.splitlines() if x.startswith("@@")]
+    if not got:
+        err = [x for x in p.stderr.strip().splitlines() if x.strip()]
+        raise AssertionError(f"程式打不開（結束碼 {p.returncode}）：{err[-1] if err else '沒有輸出'}")
+    return dict(got[-1], returncode=p.returncode)
+
+
+def test(fn):
+    TESTS.append(fn)
+    return fn
+
+
+TESTS = []
+
+
+def ok(cond, what):
+    if not cond:
+        raise AssertionError(what)
+
+
+# ---------- 下載資料夾不見了 ----------
+
+@test
+def opens_when_folder_is_gone():
+    r = child(r'''
+unplug(); base_settings(download_dir=gone)
+r, app, host = open_app()
+drain(r, 1.5); n = app._tick; drain(r, 1)
+out(alive=app._tick > n, web=bool(host.state and "tasks" in host.state), said=said(app, host, gone))
+''')
+    ok(r["alive"] and r["web"], f"視窗沒有在跑：{r}")
+    ok(r["said"], "畫面沒有說找不到下載資料夾")
+
+
+@test
+def unplug_while_running():
+    r = child(r'''
+base_settings()
+r, app, host = open_app()
+drain(r, .8)
+unplug(); app.settings["download_dir"] = gone
+app.remote_register("ab" * 8, page(1), 720)
+drain(r, .5); n = app._tick; drain(r, 3)
+out(ticks=app._tick - n, status=[t["status"] for t in app.queue.tasks], paused=app.queue_paused,
+    out_dir=[t["out"] == gone for t in app.queue.tasks], said=said(app, host, gone), elsewhere=os.listdir(good))
+''')
+    ok(r["ticks"] >= 25, f"送片後 3 秒 poll 只有 {r['ticks']} 次")
+    ok(r["status"] == ["等待中"] and r["paused"], f"應該留在佇列、暫停：{r}")
+    ok(r["out_dir"] == [True] and r["elsewhere"] == [], f"偷偷改存到別的地方了：{r}")
+    ok(r["said"], "畫面沒有說找不到下載資料夾")
+
+
+@test
+def five_queued_then_plug_back():
+    r = child(r'''
+os.makedirs(gone); base_settings(download_dir=gone)
+r, app, host = open_app()
+app.queue_paused = True
+ts = [task(app, i, gone) for i in range(5)]
+unplug()
+calls, real = [], app.download_fn
+app.download_fn = lambda *x, **k: (calls.append(1), real(*x, **k))[1]
+app.queue_paused = False; app.pump(); drain(r, 3)
+before = [t["status"] for t in ts]; paused = app.queue_paused
+app.toggle_pause(); drain(r, 1)                                   # 還沒接回去就按「繼續」：再暫停一次，不會變失敗
+again = [t["status"] for t in ts]; paused2 = app.queue_paused; started = len(calls)
+plug(); app.toggle_pause()
+drain(r, 20, lambda: all(t["status"] == a.DONE for t in ts))
+out(started=started, before=before, paused=paused, again=again, paused2=paused2, after=[t["status"] for t in ts], files=len(os.listdir(gone)))
+''')
+    ok(r["before"] == ["等待中"] * 5 and r["paused"], f"拔掉之後：{r}")
+    ok(r["started"] == 0, f"資料夾不在還是開始下載了：{r}")
+    ok(r["again"] == ["等待中"] * 5 and r["paused2"], f"沒接回去就按繼續：{r}")
+    ok(r["after"] == ["完成"] * 5 and r["files"] == 5, f"接回去按繼續：{r}")
+
+
+@test
+def unplug_in_the_middle():
+    r = child(r'''
+os.makedirs(gone); base_settings(download_dir=gone)
+r, app, host = open_app()
+real = app.download_fn
+def pulled(url, f, folder, **k):
+    unplug()
+    raise FileNotFoundError(2, "No such file or directory", folder)
+app.download_fn = pulled
+t = task(app, 1, gone); task(app, 2, gone)
+drain(r, 3)
+mid = [x["status"] for x in app.queue.tasks]; paused = app.queue_paused
+app.download_fn = real; plug(); app.toggle_pause()
+drain(r, 20, lambda: all(x["status"] == a.DONE for x in app.queue.tasks))
+out(mid=mid, paused=paused, after=[x["status"] for x in app.queue.tasks])
+''')
+    ok(r["mid"] == ["等待中"] * 2 and r["paused"], f"下載到一半拔掉：{r}")
+    ok(r["after"] == ["完成"] * 2, f"接回去：{r}")
+
+
+@test
+def restart_while_unplugged_keeps_progress():
+    r = child(r'''
+unplug(); base_settings(download_dir=gone)
+put(QUEUE, {"format": 1, "tasks": [{"url": page(1), "title": "片", "out": gone, "root": os.path.join(gone, "片"), "sig": "s",
+                                    "progress": 60, "status": "暫停", "added": time.time(), "fmt": {"id": "1", "height": 720}}]})
+r, app, host = open_app()
+drain(r, 1)
+t = app.queue.tasks[0]
+out(progress=t["progress"], root=t["root"] == os.path.join(gone, "片"), sig=t["sig"])
+''')
+    ok(r["progress"] == 60 and r["root"] and r["sig"] == "s", f"資料夾不在時重開，接著下載的資料被清掉：{r}")
+
+
+@test
+def slow_network_folder_does_not_freeze():
+    r = child(r'''
+base_settings()
+r, app, host = open_app()
+drain(r, .8)
+slow = os.path.join(home, "nas")
+real = os.makedirs
+def stuck(p, *x, **k):
+    if str(p) == slow:
+        time.sleep(8); raise OSError("network")
+    return real(p, *x, **k)
+os.makedirs = stuck
+app.settings["download_dir"] = slow; app._web_dk = None
+task(app, 1, slow)
+worst = 0; last = time.time(); n = app._tick; end = last + 3
+while time.time() < end:
+    r.update(); time.sleep(.01)
+    now = time.time(); worst = max(worst, now - last); last = now
+out(ticks=app._tick - n, worst=worst, status=app.queue.tasks[0]["status"])
+''')
+    ok(r["ticks"] >= 20 and r["worst"] < 1, f"網路資料夾沒回應時視窗卡住：{r}")
+    ok(r["status"] == "等待中", f"還不知道資料夾在不在，不該開始或失敗：{r}")
+
+
+@test
+def one_bad_event():
+    r = child(r'''
+base_settings()
+r, app, host = open_app()
+drain(r, .8)
+app.on_boom = lambda d: 1 / 0
+got = []
+app.on_mark = got.append
+app.q.put(("boom", None)); app.q.put(("no_such_event", None)); app.q.put(("mark", 1))
+app._poll_once()                                                  # 壞掉的那兩件丟掉就好，同一輪就要處理到後面的
+same_round = got == [1]
+drain(r, .3)
+app.remote_register("ab" * 8, page(1), 720)
+n = app._tick; drain(r, 3, lambda: len(app.queue.tasks) == 1); drain(r, .5)
+out(same_round=same_round, alive=app._tick > n + 3, queue=len(app.queue.tasks))
+''')
+    ok(r["same_round"] and r["alive"] and r["queue"] == 1, f"一件事出錯，後面的就不處理了：{r}")
+
+
+# ---------- 檔案被鎖住 ----------
+
+SEED = r'''
+base_settings(bridge_tokens=["tok1"], lock_pin={"salt": "00", "hash": "00"}, rate_limit_mbps=20, last_version=a.VERSION)
+put(HISTORY, [{"title": f"片{i}", "status": "完成", "url": "https://x/"} for i in range(300)])
+put(QUEUE, {"format": 1, "tasks": [{"url": page(1), "title": "片", "out": good, "status": "暫停", "added": time.time(), "fmt": {"id": "1", "height": 720}}]})
+put(LATER, [{"url": page(2), "title": "稍後"}])
+ALL = (SETTINGS, HISTORY, QUEUE, LATER)
+before = {p: read(p) for p in ALL}
+real_open = builtins.open
+'''
+
+
+@test
+def locked_briefly():
+    r = child(SEED + r'''
+free_at = time.time() + 4
+def locked(f, mode="r", *x, **k):
+    if str(f) in ALL and "r" in mode and time.time() < free_at:
+        raise PermissionError(13, "Permission denied", str(f))
+    return real_open(f, mode, *x, **k)
+builtins.open = locked
+r, app, host = open_app()
+builtins.open = real_open
+drain(r, .5)
+s = json.loads(read(SETTINGS))
+out(tokens=s.get("bridge_tokens"), pin=s.get("lock_pin"), rate=s.get("rate_limit_mbps"), history=len(json.loads(read(HISTORY))),
+    queue=len(app.queue.tasks), later=len(app.later.items), bad=[x for x in os.listdir(home) if x.endswith(".bad")])
+''')
+    ok(r["tokens"] == ["tok1"] and r["pin"] and r["rate"] == 20, f"設定變了：{r}")
+    ok(r["history"] == 300 and r["queue"] == 1 and r["later"] == 1 and not r["bad"], f"資料變了：{r}")
+
+
+def stays_locked(name):
+    r = child(SEED + f'''
+target = os.path.join(home, {name!r})
+''' + r'''
+def locked(f, mode="r", *x, **k):
+    if str(f) == target and "r" in mode:
+        raise PermissionError(13, "Permission denied", str(f))
+    return real_open(f, mode, *x, **k)
+builtins.open = locked
+VQ.READ_WAIT = 1
+shown = []
+from tkinter import messagebox
+messagebox.showerror = lambda title, msg, **k: shown.append(msg)
+real_exit = os._exit
+def leaving(code):
+    builtins.open = real_open
+    out(shown=shown, code=code, same=[os.path.basename(p) for p in ALL if read(p) != before[p]])
+    real_exit(code)
+os._exit = leaving
+import runpy
+sys.argv = ["video_helper_app.py", "--classic"]
+threading.Timer(30, lambda: leaving(99)).start()                  # 沒結束＝照樣開起來了
+runpy.run_path(os.path.join(root, "video_helper_app.py"), run_name="__main__")
+''')
+    ok(r["code"] == 1 and r["returncode"] == 1, f"{name} 一直鎖著，程式應該結束：{r}")
+    ok(len(r["shown"]) == 1 and name in r["shown"][0], f"沒有告訴使用者是哪個檔案：{r}")
+    ok(r["same"] == [], f"硬碟上的內容被改了：{r}")
+
+
+@test
+def locked_forever_settings():
+    stays_locked("settings.json")
+
+
+@test
+def locked_forever_history():
+    stays_locked("history.json")
+
+
+@test
+def locked_forever_queue():
+    stays_locked("queue.json")
+
+
+@test
+def locked_forever_later():
+    stays_locked("later.json")
+
+
+# ---------- 設定檔某一欄型別不對 ----------
+
+WRONG = r'''
+def wrong_values(d):
+    """跟預設值型別不同的 5 個值"""
+    pool = ["x", 7, 1.5, True, [1], {"a": 1}, None, float("nan")]
+    def fine(v):
+        if d is None:
+            return v is None or isinstance(v, dict)
+        if isinstance(d, bool):
+            return isinstance(v, bool)
+        if isinstance(d, (int, float)):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+        return isinstance(v, type(d)) and type(d) is str
+    bad = [v for v in pool if not fine(v)]
+    if isinstance(d, list):
+        bad = ["x", 7, {"a": 1}, None, [1]]
+    if isinstance(d, dict):
+        bad = ["x", 7, [1], None, {"a": 1}]
+    return bad[:5]
+'''
+
+
+@test
+def every_field_wrong_type():
+    r = child(WRONG + r'''
+wrong, fail = [], []
+for k, d in a.DEFAULT_SETTINGS.items():
+    for i, v in enumerate(wrong_values(d)):
+        put(SETTINGS, {"setup_seen": True, "bridge_tokens": ["keep"], k: v})
+        if os.path.exists(SETTINGS + ".bad"):
+            os.remove(SETTINGS + ".bad")
+        raw = read(SETTINGS)
+        try:
+            s = a.Settings(SETTINGS)
+            got = s.data[k]
+            right = got == d or (k == "bridge_tokens" and got == []) or (isinstance(d, dict) and got == {})
+            if not right or type(got) is not type(d) or (k != "bridge_tokens" and s["bridge_tokens"] != ["keep"]):
+                fail.append(f"{k}={v!r} → {got!r}")
+            elif not os.path.exists(SETTINGS + ".bad") or read(SETTINGS + ".bad") != raw:
+                fail.append(f"{k}={v!r}：沒有留 .bad")
+        except Exception as e:
+            fail.append(f"{k}={v!r}：{type(e).__name__}")
+        wrong.append(k)
+out(n=len(wrong), fields=len(set(wrong)), fail=fail[:8], nfail=len(fail))
+''')
+    ok(r["n"] == r["fields"] * 5, f"有欄位沒有餵滿 5 種：{r}")
+    ok(r["nfail"] == 0, f"{r['nfail']} 種沒有退回預設值：{r['fail']}")
+
+
+@test
+def good_values_are_kept():
+    r = child(r'''
+keep = {"download_dir": good, "rate_limit_mbps": 2.5, "mbps": 33, "sched_start": 23, "sched_end": 0, "lock_pin": {"salt": "00", "hash": "00"},
+        "bridge_tokens": ["a" * 64], "bridge_meta": {"a" * 64: {"uses": 1}}, "link_phones": {"p": {"name": "手機", "pub": "k", "uses": 0}},
+        "ai_usage": {"2026-12": {"classify": {"calls": 1, "in": 2, "out": 3}}}, "seg_state": {"xvideos.com": {"level": 1, "stable": 0, "hold": 0}},
+        "ai_cache": {"a.com": {"verdict": "ad", "reason": "", "t": 1}}, "keep_history": False, "fb_tokens": ["t"], "from_a_newer_version": [1]}
+put(SETTINGS, keep)
+s = a.Settings(SETTINGS)
+out(diff=[k for k in keep if s.data[k] != keep[k]], bad=os.path.exists(SETTINGS + ".bad"))
+''')
+    ok(r["diff"] == [] and not r["bad"], f"正確的值被改掉：{r}")
+
+
+@test
+def app_opens_with_wrong_types():
+    for i in range(5):
+        r = child(WRONG + f'''
+i = {i}
+''' + r'''
+conf = {k: wrong_values(d)[i] for k, d in a.DEFAULT_SETTINGS.items() if k not in ("tray_always", "setup_seen")}
+put(SETTINGS, dict(conf, setup_seen=True, tray_always=False))
+r, app, host = open_app()
+drain(r, 1.5); n = app._tick; drain(r, 1)
+out(alive=app._tick > n, web=bool(host.state and "tasks" in host.state))
+''')
+        ok(r["alive"] and r["web"], f"第 {i + 1} 組：{r}")
+
+
+# ---------- 匯入備份 ----------
+
+IMPORT = r'''
+base_settings(default_quality="720")
+put(HISTORY, [{"title": "原本的", "status": "完成", "url": "https://x/old", "time": "2026-01-01 00:00"}])
+r, app, host = open_app()
+drain(r, .5)
+shown = []
+from tkinter import messagebox
+messagebox.showerror = lambda title, msg, **k: shown.append(("error", msg))
+messagebox.showinfo = lambda title, msg, **k: shown.append(("info", msg))
+before = {p: read(p) for p in (SETTINGS, HISTORY)}
+def backup(settings=None, history=None):
+    p = os.path.join(home, "b.json")
+    d = {"kind": a.BACKUP_KIND, "settings": {"default_quality": "480"} if settings is None else settings}
+    if history is not False:
+        d["history"] = [{"title": "新的", "status": "完成", "url": "https://x/new", "time": "2026-02-02 00:00"}] if history is None else history
+    put(p, d)
+    return p
+def unchanged():
+    return (all(json.loads(read(p)) == json.loads(before[p]) for p in before) and app.settings["default_quality"] == "720"
+            and [x["title"] for x in app.history.items] == ["原本的"])
+'''
+
+
+@test
+def import_rejects_wrong_types():
+    r = child(IMPORT + r'''
+row = {"title": "新的", "status": "完成", "url": "https://x/new", "time": "2026-02-02 00:00"}
+cases = [("rate_limit_mbps", dict(settings={"default_quality": "480", "rate_limit_mbps": "fast"})),
+         ("seg_state", dict(settings={"seg_state": "x"})),
+         ("filename_template", dict(settings={"filename_template": [1]})),
+         ("sched_start", dict(settings={"sched_start": None})),
+         ("keep_history", dict(settings={"keep_history": "no"})),
+         ("settings", dict(settings=[1])),
+         ("history", dict(history={"a": 1})),
+         ("history", dict(history=[row, "x"])),
+         ("url", dict(history=[row, dict(row, url=5)])),
+         ("time", dict(history=[dict(row, time=7)])),
+         ("height", dict(history=[dict(row, height="720")])),
+         ("size", dict(history=[dict(row, size="big")])),
+         ("title", dict(history=[dict(row, title=["x"])]))]
+fail = []
+for word, kw in cases:
+    shown.clear()
+    app.import_settings(backup(**kw))
+    if not (len(shown) == 1 and shown[0][0] == "error" and word in shown[0][1] and unchanged()):
+        fail.append([word, shown[:1], unchanged()])
+n = app._tick; drain(r, 1)
+out(fail=fail[:4], nfail=len(fail), alive=app._tick > n)
+''')
+    ok(r["nfail"] == 0 and r["alive"], f"{r['nfail']} 種壞備份沒有整個拒絕：{r['fail']}")
+
+
+@test
+def import_all_or_nothing():
+    r = child(IMPORT + r'''
+real = VQ.write_json
+res = {}
+for name, target in (("settings", SETTINGS), ("history", HISTORY)):
+    def full(p, obj, target=target, hit=[]):
+        if p == target and not hit:
+            hit.append(1); raise OSError(28, "No space left on device")
+        return real(p, obj)
+    VQ.write_json = full; shown.clear()
+    app.import_settings(backup())
+    VQ.write_json = real
+    res[name] = [shown[0][0] if shown else "", unchanged()]
+shown.clear()
+app.import_settings(backup())
+s = json.loads(read(SETTINGS))
+res["ok"] = [shown[0][0], s["default_quality"], sorted(x["title"] for x in json.loads(read(HISTORY)))]
+out(**res)
+''')
+    ok(r["settings"] == ["error", True], f"設定存不進去：{r}")
+    ok(r["history"] == ["error", True], f"紀錄存不進去，設定卻改了：{r}")
+    ok(r["ok"] == ["info", "480", ["原本的", "新的"]], f"正常匯入：{r}")
+
+
+if __name__ == "__main__":
+    for t in TESTS:
+        if len(sys.argv) > 1 and not any(w in t.__name__ for w in sys.argv[1:]):
+            continue
+        N[0] += 1
+        try:
+            t()
+            print("  ✓", t.__name__, flush=True)
+        except AssertionError as e:
+            FAILED.append(t.__name__)
+            print("  ✗", t.__name__, "：", str(e)[:400], flush=True)
+    if FAILED:
+        print(f"::error title=電腦版不能整個停住::{len(FAILED)}/{N[0]} 題失敗：{'、'.join(FAILED)}")
+        raise SystemExit(1)
+    print(f"全部通過（{N[0]} 題）")

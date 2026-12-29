@@ -227,6 +227,50 @@ DEFAULT_SETTINGS = {
 }
 
 
+def _rows_ok(v, ok):
+    return all(isinstance(x, dict) and ok(x) for x in v.values())
+
+
+# 這幾欄裡面還有一層一層的資料：裡面壞掉的那一筆丟掉，其他（例如別支手機的配對）照樣留著
+_ITEM_OK = {
+    "bridge_tokens": lambda x: isinstance(x, str),
+    "fb_tokens": lambda x: isinstance(x, str),
+    "bridge_meta": lambda x: isinstance(x, dict),
+    "link_phones": lambda x: isinstance(x, dict),
+    "ai_cache": lambda x: isinstance(x, dict),
+    "ai_usage": lambda x: isinstance(x, dict) and _rows_ok(x, lambda u: all(type(n) is int for n in u.values())),
+    "seg_state": lambda x: isinstance(x, dict) and all(type(x.get(k)) is int for k in ("level", "stable", "hold")),
+}
+
+
+def clean_setting(k, v):
+    """設定裡一欄的值 → (型別對嗎, 可以用的值)。不認得的欄位（新版才有的）原樣留著"""
+    if k not in DEFAULT_SETTINGS:
+        return True, v
+    d = DEFAULT_SETTINGS[k]
+    if k == "lock_pin":
+        ok = v is None or isinstance(v, dict)
+    elif k == "download_dir":
+        ok = v is None or (isinstance(v, str) and "\0" not in v)
+    elif isinstance(d, bool):
+        ok = isinstance(v, bool)
+    elif isinstance(d, (int, float)):           # 整數、小數可以互換；NaN、無限大、負數不行
+        top = 23 if k in ("sched_start", "sched_end") else 1e9
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= top
+    else:
+        ok = isinstance(v, type(d))
+    if not ok:
+        return False, type(d)(d) if isinstance(d, (list, dict)) else d
+    good = _ITEM_OK.get(k)
+    if good and isinstance(d, list):
+        kept = [x for x in v if good(x)]
+    elif good:
+        kept = {n: x for n, x in v.items() if good(x)}
+    else:
+        return True, v
+    return len(kept) == len(v), kept
+
+
 # ---- 外部連線紀錄（給「🔒 安全」分頁看）：在最底層記下這次開著時連過哪些網站（只記網域、次數、時間，不存檔）----
 NET_SEEN = {}
 _NET_LOCK = threading.Lock()
@@ -340,7 +384,17 @@ class Settings:
     def load(self):
         data = VQ.read_json(self.path, dict, None)
         if data is not None:
-            self.data.update(data)
+            bad = []
+            for k, v in data.items():
+                ok, self.data[k] = clean_setting(k, v)
+                if not ok:
+                    bad.append(k)
+            if bad:                                 # 下次存檔會蓋掉原本的內容 → 先抄一份
+                log.error("設定檔有欄位的型別不對（%s），那幾欄用預設值；原檔抄成 .bad", "、".join(bad))
+                try:
+                    shutil.copyfile(self.path, self.path + ".bad")
+                except OSError:
+                    log.exception("抄不了壞掉的設定檔")
         else:
             # 舊版（v1.3 以前）把網速存在 ~/.video_helper.json，搬過來
             try:
@@ -352,8 +406,10 @@ class Settings:
     def save(self):
         try:
             VQ.write_json(self.path, self.data)   # 先寫暫存檔再換掉，避免寫到一半當機把設定弄壞
+            return True
         except Exception:
             log.exception("儲存設定失敗")
+            return False
 
     def __getitem__(self, k):
         v = self.data.get(k, DEFAULT_SETTINGS.get(k))
@@ -365,8 +421,51 @@ class Settings:
     @property
     def download_dir(self):
         d = self["download_dir"] or default_download_dir()
-        os.makedirs(d, exist_ok=True)
+        FOLDERS.ok(d)                 # 沒有就建一個；建不出來（隨身碟拔掉）也照樣回傳，要下載時 pump 會擋
         return d
+
+
+class FolderCheck:
+    """資料夾能不能用（沒有就建）。在背景執行緒做：斷線的網路磁碟一問就卡幾十秒，不能卡住視窗。
+    ok() 回傳 True／False；None＝還不知道"""
+    WAIT = 0.3                        # 本機磁碟幾毫秒就好
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.jobs, self.last, self.slow = {}, {}, set()
+
+    def _run(self, path, start):
+        try:
+            os.makedirs(path, exist_ok=True)
+            res = os.path.isdir(path)
+        except (OSError, ValueError):
+            res = False
+        with self.lock:
+            if res != self.last.get(path, True):
+                log.warning("下載資料夾%s", "回來了" if res else "現在不能用")
+            self.last[path] = res
+            self.slow.discard(path)
+            if time.monotonic() - start > self.WAIT:
+                self.slow.add(path)
+            self.jobs.pop(path, None)
+
+    def ok(self, path, wait=None):
+        """wait：指定要等幾秒（背景執行緒用），等不到回 None。不指定：慢過一次的路徑就不再等，回上次的結果"""
+        with self.lock:
+            job = self.jobs.get(path)
+            new = job is None
+            if new:
+                job = self.jobs[path] = threading.Thread(target=self._run, args=(path, time.monotonic()), daemon=True)
+                job.start()
+            old = wait is None and path in self.slow       # 這種路徑檢查中就先用上次的結果
+        if wait is None:
+            wait = self.WAIT if new and not old else 0
+        job.join(wait)
+        with self.lock:
+            return self.last.get(path) if old or not job.is_alive() else None
+
+
+FOLDERS = FolderCheck()
 
 
 # ======================================================================
@@ -407,11 +506,15 @@ class History:
 
     def save(self):
         self.version = getattr(self, "version", 0) + 1     # v1.37.0 新介面看這個號碼決定要不要重送紀錄
+        ok = True
         try:
             VQ.write_json(self.path, self.items)
         except Exception:
+            ok = False
             log.exception("儲存下載紀錄失敗")
+        self.saved = ok
         self.changed()
+        return ok
 
     @staticmethod
     def changed():
@@ -539,6 +642,16 @@ def export_backup(path, settings, history=None):
     write_json(path, data)
 
 
+def history_problems(hist):
+    """備份裡的下載紀錄哪裡型別不對 → 欄位名稱清單"""
+    if not isinstance(hist, list) or not all(isinstance(r, dict) for r in hist):
+        return ["history"]
+    types = dict.fromkeys(("title", "url", "status", "file", "time", "error"), str)
+    types.update(height=(int, float), size=(int, float))
+    return sorted({k for r in hist for k, t in types.items()
+                   if r.get(k) is not None and (not isinstance(r[k], t) or isinstance(r[k], bool))})
+
+
 def import_backup(path):
     """讀備份檔，回傳 (設定, 紀錄或 None, 警告清單)；不認得或不合理的值會被丟掉"""
     with open(path, encoding="utf-8") as f:
@@ -546,7 +659,18 @@ def import_backup(path):
     if not isinstance(data, dict) or data.get("kind") != BACKUP_KIND:
         raise ValueError("這不是 Video Helper 的備份檔")
     warns = []
-    raw = data.get("settings") or {}
+    raw = data.get("settings", {})
+    hist = data.get("history")
+    # 先整份檢查型別：有一欄不對就整個不匯入（照收的話下次可能打不開）
+    wrong = []
+    if not isinstance(raw, dict):
+        wrong.append("settings")
+        raw = {}
+    wrong += [k for k, v in raw.items() if k in DEFAULT_SETTINGS and k not in NOT_EXPORTED and not clean_setting(k, v)[0]]
+    if hist is not None:
+        wrong += history_problems(hist)
+    if wrong:
+        raise ValueError(T("備份檔裡這幾個地方的型別不對：{names}", names="、".join(wrong[:8])))
     s = {}
     for k, v in raw.items():
         if k not in DEFAULT_SETTINGS or k in NOT_EXPORTED:
@@ -565,13 +689,7 @@ def import_backup(path):
         if k == "download_dir" and v and not os.path.isdir(v):
             warns.append(f"下載資料夾「{v}」在這台電腦上不存在，改用預設的「下載」資料夾")
             v = ""
-        if k == "keep_history":
-            v = bool(v)
         s[k] = v
-    hist = data.get("history")
-    if hist is not None and not isinstance(hist, list):
-        warns.append("紀錄格式不對，略過")
-        hist = None
     if hist:
         hist, n = VX.clean_history(hist)
         if n:
@@ -761,6 +879,9 @@ def setup_log():
     try:                                         # 太舊的日誌先刪掉（「🔒 安全」可以設幾天）
         days = json.load(open(os.path.join(data_dir(), "settings.json"), encoding="utf-8")).get("log_keep_days", 14)
         clean_old_logs(int(days or 0))
+    except OSError as e:
+        if isinstance(e, FileNotFoundError):     # 第一次打開
+            clean_old_logs(14)                   # 被鎖住時不清：使用者可能設了「不刪」
     except Exception:
         clean_old_logs(14)
     h = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=2, encoding="utf-8")   # 最多約 3 MB
@@ -3871,6 +3992,13 @@ class App:
             d["expose"][k] = d["expose"].get(k, 0) + 1
 
     def poll(self):
+        try:
+            self._poll_once()
+        finally:                             # 裡面哪裡出錯都要排下一次，不然整個程式停住
+            if not self.quitting:
+                self.root.after(100, self.poll)
+
+    def _poll_once(self):
         now = time.time()
         gap = now - getattr(self, "_last_poll", now)
         self._last_poll = now
@@ -3879,7 +4007,10 @@ class App:
         try:
             while True:
                 kind, data = self.q.get_nowait()
-                getattr(self, "on_" + kind)(data)
+                try:
+                    getattr(self, "on_" + kind)(data)
+                except Exception:                          # 一件事出錯只丟掉那一件，後面的照樣處理
+                    log.exception("處理 %s 失敗", kind)
                 if self.quitting:                          # 剛剛那件事把程式關了：視窗已經不在，不能再更新畫面
                     return
         except queue.Empty:
@@ -3908,7 +4039,6 @@ class App:
                 self.sched_tick()
             except Exception:
                 log.exception("定時下載")
-        self.root.after(100, self.poll)
 
     # ------------------------------------------------------------------
     # ① 安裝精靈
@@ -4471,11 +4601,10 @@ class App:
         same = lambda x: os.path.normcase(os.path.normpath(x or ""))  # noqa: E731
         if mode != "off" and same(task.get("out")) == same(self.settings.download_dir):
             d = VX.organize_dir(task["out"], mode, _sites.site_name(VX.host_of(task["url"])) or site_of(task["url"]))
-            try:
-                os.makedirs(d, exist_ok=True)
+            if FOLDERS.ok(d) is False and FOLDERS.ok(task["out"]):
+                log.warning("自動整理：建不了資料夾")
+            else:                               # 整個下載資料夾不在／還不知道：先記著要放哪，開始前 pump 會再建
                 task["out"] = d
-            except OSError:
-                log.exception("自動整理：建不了資料夾")
         if self.later.remove_key(task["url"]):
             log.info("稍後清單：已加入佇列，從清單拿掉")
         task.setdefault("est_bytes", f.get("size") or 0)       # 原始預估（沒校正過的），之後拿來跟實際比
@@ -4622,6 +4751,15 @@ class App:
             self.status.config(text=f"🌐 網路連續出錯，暫緩 {int(hold)} 秒再繼續（成功一次就恢復正常）")
             self.set_buttons()
             return
+        ready = FOLDERS.ok(t["out"])
+        if not ready:                                   # 資料夾不在：留在佇列裡，不算失敗，也不改存到別的地方
+            if ready is False:
+                self.folder_gone(t["out"])
+            else:
+                self.status.config(text="正在確認下載資料夾…")
+                self.set_buttons()
+            return
+        self._gone_dir = None
         t.update(status=RUNNING, renewing=False)
         self._qsaved = 0                                # 一開始有進度就先存一次
         self.cancel_event = threading.Event()
@@ -4632,6 +4770,19 @@ class App:
         self.set_buttons()
         self.worker = threading.Thread(target=self._download_worker, args=(t, self.cancel_event), daemon=True)
         self.worker.start()
+
+    def folder_gone(self, folder):
+        """下載資料夾不見了：整個佇列暫停、告訴使用者"""
+        self.queue_paused = True
+        self._web_dk = None
+        self.status.config(text=f"📁 找不到下載資料夾 {folder}：接回去後按「▶ 繼續」")
+        if getattr(self, "_gone_dir", None) != folder:      # 同一次只通知一次
+            self._gone_dir = folder
+            self.add_notice("📁", f"找不到下載資料夾 {folder}：佇列已暫停，接回去後按「▶ 繼續」", "dl")
+            if self.is_hidden() and not self.quitting:
+                self.notify("📁 找不到下載資料夾，下載已暫停")
+        self.refresh_queue()
+        self.set_buttons()
 
     def _download_worker(self, task, cancel_event):
         tid = task["id"]
@@ -4659,6 +4810,7 @@ class App:
         except Exception as e:
             task["measured"] = measured
             task.update(root=measured.get("root") or task.get("root") or "", sig=measured.get("sig") or "")
+            task["folder_gone"] = not FOLDERS.ok(task["out"], wait=10)     # 在背景執行緒問，不卡視窗
             self.q.put(("download_error", (tid, f"{e}")))
 
     def refresh_queue(self):
@@ -4893,6 +5045,12 @@ class App:
     def on_download_error(self, data):
         tid, msg = data
         t = self.queue.get(tid)
+        if t and t.pop("folder_gone", False):           # 下載到一半資料夾不見了：放回佇列，進度留著
+            t.update(status=WAITING, note="")
+            self.cancel_event = None
+            self.worker = None
+            self.folder_gone(t["out"])
+            return
         info = classify_error(msg)
         site = site_of(t["url"]) if t else "?"
         hold = NET.bad(info["kind"], site)
@@ -5666,13 +5824,15 @@ class App:
         c = getattr(self, "_web_dk", None)
         if c and now - c[0] < 5:
             return c[1]
-        import shutil
         d = self.settings.download_dir
-        try:
-            free = shutil.disk_usage(d if os.path.isdir(d) else os.path.expanduser("~")).free
-        except Exception:
-            free = None
-        self._web_dk = (now, (free, os.path.splitdrive(d)[0] or d))
+        ready, free = FOLDERS.ok(d), None
+        if ready:
+            try:
+                free = shutil.disk_usage(d).free
+            except OSError:
+                pass
+        where = os.path.splitdrive(d)[0] or d
+        self._web_dk = (now, (free, f"找不到下載資料夾 {d}" if ready is False else f"下載資料夾在 {where}"))
         return self._web_dk[1]
 
     def web_publish(self):
@@ -5732,7 +5892,7 @@ class App:
         paused = self.is_paused()
         sub = "⏸ 已暫停" if paused else (f"目前 {live * 8 / 1e6:.1f} Mbps" if live else (f"排隊 {wait} 部" if wait else "沒有在下載"))
         nx = self._web_nexus()
-        free, drive = self._web_disk()
+        free, where = self._web_disk()
         kpis = [
             {"icon": "⬇", "label": "進行中下載", "value": run + wait, "unit": "部", "sub": sub},
             {"icon": "✓", "label": "已完成下載", "value": len(done), "unit": "部", "sub": f"今天 {n_today} 部"},
@@ -5740,7 +5900,7 @@ class App:
              "sub": "Master 執行中" if nx["running"] else "Master 未啟動"} if nx and nx["enabled"] else
             {"icon": "☀", "label": "今天下載", "value": n_today, "unit": "部", "sub": "沒開 Nexus 節點"},
             {"icon": "💾", "label": "可用空間", "value": "—" if free is None else (f"{free / 1e9:.0f}" if free >= 1e11 else f"{free / 1e9:.1f}"),
-             "unit": "" if free is None else "GB", "sub": f"下載資料夾在 {drive}"},
+             "unit": "" if free is None else "GB", "sub": where},
         ]
         self.web.state = {
             "version": VERSION, "theme": self.theme, "paused": paused, "bridge": bool(self.bridge.server),
@@ -8091,11 +8251,23 @@ class App:
         try:
             s, hist, warns = import_backup(path)
         except Exception as e:
-            messagebox.showerror("匯入失敗", f"讀不了這個檔案：\n{e}")
+            messagebox.showerror("匯入失敗", f"沒有匯入任何東西：\n{e}")
             return
+        # 要嘛全部匯入、要嘛都不做：有一邊存不進硬碟就兩邊都改回原樣
+        old_data, old_items = dict(self.settings.data), list(self.history.items)
         self.settings.data.update(s)
-        self.settings.save()
-        added = self.history.merge(hist) if hist else 0
+        ok = self.settings.save()
+        added = 0
+        if ok and hist:
+            added = self.history.merge(hist)
+            ok = self.history.saved
+        if not ok:
+            self.settings.data, self.history.items = old_data, old_items
+            self.settings.save()
+            self.history.save()
+            self.refresh_history()
+            messagebox.showerror("匯入失敗", "沒有匯入任何東西：\n寫不進硬碟（可能滿了，或被別的程式鎖住）")
+            return
         self.apply_settings_to_ui()
         msg = f"已匯入 {len(s)} 項設定" + (f"、{added} 筆新的下載紀錄" if hist is not None else "") + "。"
         if warns:
@@ -8210,6 +8382,20 @@ def prefer_web_ui(st):
     return False
 
 
+def quit_locked(e, root=None):
+    """啟動時有資料檔一直讀不到：說清楚、什麼都不寫就結束"""
+    name = os.path.basename(getattr(e, "path", "") or "")
+    log.error("讀不到 %s，沒有做任何修改就結束", name)
+    try:
+        own = root or tk.Tk()
+        own.withdraw()
+        messagebox.showerror("Video Helper", f"讀不到 {name}（可能被防毒或同步軟體鎖住）。\n\n"
+                                             "為了不蓋掉原本的資料，程式先關閉，什麼都沒有改。等一下再開一次。", parent=own)
+    except Exception:
+        log.exception("顯示訊息失敗")
+    os._exit(1)
+
+
 def selftest(out_path):
     """
     VideoHelper.exe --selftest 結果.json
@@ -8290,7 +8476,10 @@ if __name__ == "__main__":
         enable_dpi_awareness()
         sys.exit(worker_main([a for a in sys.argv[1:] if a != "--worker"]))
     enable_dpi_awareness()
-    _st = Settings()
+    try:
+        _st = Settings()
+    except VQ.Locked as e:
+        quit_locked(e)
     prefer_web_ui(_st)
     if "--classic" not in sys.argv:
         # v1.36.0 新介面：主執行緒開網頁視窗（pywebview 規定），App／Tk 在另一個執行緒；不能用就照舊開原本的視窗
@@ -8305,7 +8494,10 @@ if __name__ == "__main__":
             def start_app(host):
                 started.append(1)
                 r = tk.Tk()
-                App(r, web=host)
+                try:
+                    App(r, web=host)
+                except VQ.Locked as e:
+                    quit_locked(e, r)
                 r.mainloop()
             try:
                 webui.run(start_app, f"Video Helper v{VERSION}")
@@ -8321,5 +8513,8 @@ if __name__ == "__main__":
             log.warning("新介面不能用：%s → 用原本的視窗", why)
             WEB_UNAVAILABLE = why
     root = tk.Tk()
-    App(root)
+    try:
+        App(root)
+    except VQ.Locked as e:
+        quit_locked(e, root)
     root.mainloop()

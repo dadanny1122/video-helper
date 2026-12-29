@@ -49,6 +49,7 @@ data class DownloadRow(val id: String, val name: String, val status: String, /**
             StopReason.VERIFY_FAILED -> "下載的影片是壞的，重試會從頭下載"
             StopReason.SAVE_FAILED -> "存不進「下載」資料夾"
             StopReason.BLOCKED -> "被安全檢查擋下"
+            StopReason.PRIVATE_IP -> "安全檢查擋下：影片網址指到內部位址（常見原因：VPN、擋廣告 DNS、Wi-Fi 登入頁）。換好網路後按重試，會接著下載"
             StopReason.FAKE_FILE -> "網站給的不是影片"
             StopReason.CANT_PLAY -> "這支手機播不了這種影片（例如 AV1 編碼），所以不下載"
             StopReason.UNSUPPORTED -> "這種影片不支援下載"
