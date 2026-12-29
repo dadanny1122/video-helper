@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for _s in (sys.stdout, sys.stderr):
@@ -365,6 +366,86 @@ def t_start_clock():
         L.time = real
     ok(soon == ["OK"] * 300, f"時鐘一格 16 毫秒、剛開好就收到請求：300 次誤拒 {300 - soon.count('OK')} 次")
     ok(old == ["CLOCK"] * 300, f"啟動前 1 秒簽的：300 次拒收 {old.count('CLOCK')} 次")
+
+
+def t_unlucky_moments():
+    """剛好碰在一起的情況：號碼撞在一起、請求處理到一半被取消配對、舊請求隔很久又送來"""
+    # 兩支手機的 6 位數一樣（一百萬分之一，這裡直接固定號碼）：分不出使用者看的是哪一支，兩支都不收
+    s = make()
+    real_code, L.code_of = L.code_of, lambda *a: "123456"
+    try:
+        s.open_pairing()
+        for name in ("路人", "我的"):
+            Phone(s.port, name).begin()
+        good = s.confirm("123456")[0]
+    finally:
+        L.code_of = real_code
+    ok(not good and not s.phones(), "兩支手機的號碼剛好一樣：兩支都不收")
+    s.stop()
+
+    # 驗簽章的時候，使用者在電腦上按了取消配對
+    s = make()
+    p = Phone(s.port).pair(s)
+    h = p.sign("GET", "/v1/info", b"")                   # 先簽好，下面換掉的函式只有電腦會用到
+    real_text = L.signed_text
+
+    def unpair_then_text(*a):
+        s.unpair(p.fp[:16])
+        return real_text(*a)
+    L.signed_text = unpair_then_text
+    try:
+        r = p.raw("GET", "/v1/info", None, h)[1]
+    finally:
+        L.signed_text = real_text
+    ok(r.get("error") == "NOT_PAIRED" and not s.phones(), "驗簽章時剛好取消配對：拒絕，也不會把那支手機寫回去")
+    s.stop()
+
+    # 收件匣寫硬碟的時候取消配對：那一筆才剛寫進去，取消配對時的清理掃不到它
+    class Box:
+        rows = []
+
+        def phone_jobs(self):
+            return {}
+
+        def keep(self, *a):
+            pass
+
+        def add(self, ticket, *a):
+            s.unpair(p.fp[:16])
+            self.rows.append(ticket)
+
+        def drop(self, ticket):
+            self.rows.remove(ticket)
+    box = Box()
+    s = make(inbox=box)
+    p = Phone(s.port).pair(s)
+    try:
+        p.call("POST", "/v1/jobs", {"id": secrets.token_hex(16), "url": PAGE})
+    except (OSError, http.client.HTTPException):
+        pass                                             # 取消配對會切斷這條連線，收不到回覆是正常的
+    end = time.time() + 10
+    while s.conns and time.time() < end:                 # 等電腦把這個請求處理完
+        time.sleep(0.05)
+    ok(not s.conns and not s.got and not box.rows, "存檔時剛好取消配對：不下載，收件匣也不留")
+    s.stop()
+
+    # 防重放的記錄要留到簽章過期為止。簽章時間前後可差 5 分鐘，所以同一份請求最長快 10 分鐘內都還「沒過期」
+    s = make()
+    p = Phone(s.port).pair(s)
+    ahead, later = 295, 590
+    p.offset = ahead * 1000
+    h = p.sign("GET", "/v1/jobs", b"")
+    ok(p.raw("GET", "/v1/jobs", None, h)[0] == 200, "（對照）第一次送會過")
+    real = L.time
+    L.time = types.SimpleNamespace(time=lambda: real.time() + later, monotonic=lambda: real.monotonic() + later, sleep=real.sleep)
+    try:
+        p.offset = later * 1000
+        fresh = p.call("GET", "/v1/jobs")[0]             # 這支手機再送一個新請求（電腦會順便清掉太舊的記錄）
+        r = p.raw("GET", "/v1/jobs", None, h)[1]
+    finally:
+        L.time = real
+    ok(fresh == 200 and r.get("error") == "REPLAY", "快 10 分鐘後重送舊請求：還記得，拒絕")
+    s.stop()
 
 
 def t_forge():
@@ -948,7 +1029,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--serve"]:
         serve(sys.argv[2])
         sys.exit(0)
-    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_forge, t_replay_after_restart, t_start_clock, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
+    for fn in (t_vectors, t_pair_and_send, t_restart, t_mitm, t_pair_limits, t_unlucky_moments, t_forge, t_replay_after_restart, t_start_clock, t_urls, t_network, t_address_change, t_find, t_parallel, t_http_strict,
                t_watch, t_seen, t_public_network):
         print(fn.__name__)
         fn()
