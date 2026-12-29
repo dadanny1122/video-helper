@@ -256,6 +256,63 @@ class Outer:
         self.box.granted.remove(x)
         self.r["acl"] = {"before": a.split(), "granted": b.split(), "after": say().split()}
 
+    def ffmpeg_only(self, base):
+        """
+        比較小的第一步：只關 ffmpeg，而且連網路都不給（它只在本機把影片換成 MP4）。直接開 ffmpeg.exe，不用再解壓縮一次 EXE。
+        """
+        from nexus.sandbox import jobs, video
+        from nexus.sandbox.workspace import Workspace, safe_env
+        name = "ffmpeg.exe" if WIN else "ffmpeg"
+        src = video.ffmpeg_location() or ""
+        src = os.path.join(src, name) if os.path.isdir(src) else src
+        exe = src
+        if self.box:
+            exe = shutil.copyfile(src, os.path.join(self.root, "bin", name))
+        ws = Workspace(os.path.join(self.root, "sandbox"))
+        out = {"plain": [], "boxed": [], "same": True, "ok": True}
+        try:
+            seg = os.path.join(ws.input, "a.ts")
+            with urllib.request.urlopen(base + "/seg0.ts", timeout=30) as r, open(seg, "wb") as f:
+                shutil.copyfileobj(r, f)
+            if self.box:
+                self.box.allow(ws.input, "RX")
+                self.box.allow(ws.output, "M")
+            env = safe_env(ws)
+
+            def go(boxed, src_file, dst):
+                args = [exe, "-nostdin", "-y", "-loglevel", "error", "-i", src_file, "-c", "copy", "-bsf:a", "aac_adtstoasc",
+                        "-f", "mp4", dst]
+                if boxed and self.box:
+                    with jobs.Job(jobs.JobLimits()) as job:
+                        return self.box.spawn_wait(args, cwd=ws.output, env=self.box.env_for(env, ws), job=job, timeout=60, net=False)
+                t0 = time.perf_counter()
+                p = subprocess.run(args, cwd=ws.output, env=env, capture_output=True, timeout=60,
+                                   creationflags=0x08000000 if WIN else 0)
+                return p.returncode, p.stdout + p.stderr, time.perf_counter() - t0
+            got = {}
+            for i in range(6):
+                for which in ("plain", "boxed"):
+                    dst = os.path.join(ws.output, which + ".mp4")
+                    rc, text, secs = go(which == "boxed", seg, dst)
+                    if i:                                            # 第一次不算（防毒掃描、磁碟快取）
+                        out[which].append(round(secs, 3))
+                    if rc != 0 or not os.path.exists(dst):
+                        out["ok"], out["why"] = False, f"{which} {rc} " + text.decode("utf-8", "replace")[-300:]
+                        return out
+                    with open(dst, "rb") as f:
+                        got[which] = hashlib.sha256(f.read()).hexdigest()
+            out["same"] = got["plain"] == got["boxed"]
+            for which in ("plain", "boxed"):                         # 被打穿的 ffmpeg 讀不讀得到私鑰：看錯誤訊息是哪一種
+                text = go(which == "boxed", self.paths["secret"], os.path.join(ws.output, "x.mp4"))[1].decode("utf-8", "replace")
+                out["secret_" + which] = "blocked" if "ermission denied" in text else "opened"
+            return out
+        except Exception as e:
+            return {**out, "ok": False, "why": f"{type(e).__name__}: {str(e)[:300]}"}
+        finally:
+            if self.box:
+                self.box.granted = [x for x in self.box.granted if not x.startswith(ws.path)]
+            ws.cleanup()
+
     def undo_trial(self):
         """「不隔離」那次真的寫得進去，刪掉才不會影響下一次"""
         for x in (self.paths["home_new"], self.exe_new):
@@ -296,6 +353,7 @@ class Outer:
         self.undo_trial()
         for name, b in (("plain", False), ("boxed", True)):
             r["hls_" + name] = self.run(b, "ytdlp", url=base + "/index.m3u8")
+        r["ffmpeg_only"] = self.ffmpeg_only(base)
         r["truststore_boxed"] = self.run(True, "fetch", url=base + "/index.m3u8", truststore=True)
         for name, b in (("plain", False), ("boxed", True)):
             r["start_" + name] = [self.run(b, "start").get("total") for _ in range(3)]
@@ -327,6 +385,9 @@ class Outer:
         for k in ("hls_plain", "hls_boxed"):
             if not r[k].get("real_mp4"):
                 bad.append(f"{k} 沒下載成功：{r[k]}")
+        ff = r["ffmpeg_only"]
+        if not (ff["ok"] and ff["same"] and ff.get("secret_plain") == "opened" and ff.get("secret_boxed") == "blocked"):
+            bad.append(f"只關 ffmpeg 沒成功：{ff}")
         nums = {k: [x for x in v if isinstance(x, (int, float))] for k, v in r["speed"].items()}
         if any(len(v) < self.a.rounds for v in nums.values()):
             bad.append(f"測速有失敗：{r['speed']}")

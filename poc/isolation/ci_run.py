@@ -78,7 +78,7 @@ if set(os.listdir(folder)) - files - {os.path.basename(tmp)}:
 note("notice", "環境", {k: d.get(k) for k in ("windows", "admin", "frozen", "copy", "acl", "temp", "used")})
 note("notice", "不隔離", d.get("plain", {}))
 note("notice", "隔離", d.get("boxed", {}))
-note("notice", "下載", {k: d.get(k) for k in ("hls_plain", "hls_boxed", "truststore_boxed")})
+note("notice", "下載", {k: d.get(k) for k in ("hls_plain", "hls_boxed", "truststore_boxed", "ffmpeg_only")})
 note("notice", "速度", {k: d.get(k) for k in ("speed", "cpu", "slower_percent", "start_plain", "start_boxed")})
 for b in bad[:5]:
     note("error", "沒過", b)

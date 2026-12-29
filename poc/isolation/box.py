@@ -92,8 +92,8 @@ class Box(A.Container):
             raise A.ProbeError(f"改不了檔案權限（icacls {rc}）")
         self.granted.append(path)
 
-    def spawn_wait(self, args, *, cwd, env, job, timeout):
-        """回傳 (結束碼, 輸出 bytes, 秒數)。stdout、stderr 走同一條管線"""
+    def spawn_wait(self, args, *, cwd, env, job, timeout, net=True):
+        """回傳 (結束碼, 輸出 bytes, 秒數)。stdout、stderr 走同一條管線。net=False：連網路也不給"""
         import msvcrt
         k = self.k32b
         sa = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), None, True)
@@ -103,7 +103,8 @@ class Box(A.Container):
         rd, wr = rd.value, wr.value
         k.SetHandleInformation(rd, 1, 0)                                  # 讀的那頭不給子程序
         nul = k.CreateFileW("NUL", GENERIC_READ, FILE_SHARE_RW, ctypes.byref(sa), OPEN_EXISTING, 0, None)
-        sc = A.SECURITY_CAPABILITIES(self.sid, ctypes.cast(self.caps, ctypes.POINTER(A.SID_AND_ATTRIBUTES)), 1, 0)
+        sc = A.SECURITY_CAPABILITIES(self.sid, ctypes.cast(self.caps, ctypes.POINTER(A.SID_AND_ATTRIBUTES)), 1, 0) if net \
+            else A.SECURITY_CAPABILITIES(self.sid, None, 0, 0)
         handles = (wintypes.HANDLE * 2)(wr, nul)
         size = ctypes.c_size_t(0)
         k.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
