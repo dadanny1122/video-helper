@@ -13,7 +13,15 @@ import textwrap
 import pytest
 
 from nexus.tasks import dispatch
-from nexus.tests.sim.world import Violation, finish_while_master_down, percentiles, recovery_time, run_seed
+from nexus.tests.sim.world import (
+    REPORT_DELAY,
+    Violation,
+    finish_while_master_down,
+    percentiles,
+    recovery_time,
+    run_seed,
+    work_time_while_master_down,
+)
 from nexus.worker.executor import Executor
 from nexus.worker.outbox import Outbox
 
@@ -49,6 +57,10 @@ MUTANTS = {
     "不管節點中途更新過版本": (lambda: without(D, "_keeps_results", 'seen.append(json.loads(r[0]).get("previous"))', "pass"), (814, 963)),
     "失聯後忘記使用者按過取消": (lambda: without(D, "_lose_tasks", '{"error_code": CANCEL_REQUESTED}', "{}"), (75, 116)),
     "傳回中暫停、恢復後不接回": (lambda: without(D, "_was_returning", "rows = ", "return False\n    rows = "), (10, 19)),
+    # 下面兩個改的是節點程式（真的 executor.py）：規則⑦要抓得到
+    "進度回報跟其他回報一樣重試（拿掉 #119）": (lambda: without(Executor, "_sender", 'light = etype == "PROGRESS"', "light = False"), ()),
+    "送不出去不歇一陣（#119 的後半）": (lambda: without(
+        Executor, "_sender", "quiet_until[0] = time.monotonic() + max(10.0, 10 * (time.monotonic() - t0))", "pass"), ()),
 }
 
 
@@ -61,6 +73,33 @@ def test_random_faults_never_break_the_rules(start):
 def test_suspend_while_returning_is_really_exercised():
     """傳回中被暫停（UPLOADING → UNKNOWN）要真的走得到，不然上面的 0 違反不代表什麼"""
     assert sum(run_seed(s)["returning_lost"] for s in range(CI_SEEDS)) >= 2
+
+
+@pytest.mark.parametrize("name", [n for n in MUTANTS if "#119" in n])
+def test_slow_reporting_is_caught_by_the_delay_rule(name):
+    """不能只是「有東西違反」：要是規則⑦抓到的，而且 CI 這批種子裡就抓得到"""
+    with MUTANTS[name][0]():
+        for seed in range(CI_SEEDS):
+            try:
+                run_seed(seed)
+            except Violation as e:
+                assert e.rule == "⑦", str(e)
+                return
+    pytest.fail(f"拿掉「{name}」，{CI_SEEDS} 個種子都沒抓到")
+
+
+@pytest.mark.parametrize("down", [30, 600])
+def test_master_down_does_not_slow_the_work(down):
+    """#119 原本的情況：10 秒的工作，Master 關著，曾經拖到 123 秒"""
+    for seed in range(5):
+        assert work_time_while_master_down(seed, down) <= 10 + REPORT_DELAY
+
+
+def test_without_the_119_fix_the_10_second_job_drags():
+    remove = MUTANTS["進度回報跟其他回報一樣重試（拿掉 #119）"][0]
+    with remove(), pytest.raises(Violation) as e:
+        work_time_while_master_down(0, 600)
+    assert e.value.rule == "⑦"
 
 
 def test_same_seed_same_result():
