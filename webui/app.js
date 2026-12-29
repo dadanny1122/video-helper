@@ -458,7 +458,7 @@ function renderNexusPage() {
       <div class="t2"><span class="badge2 ${esc(t.tag)}">${esc(t.text)}</span><span>節點 ${esc(t.node)}</span><span>嘗試 ${esc(t.tries)}</span><span>${esc(t.created)}</span></div>
       ${t.progress !== null && t.progress !== undefined ? `<div class="bar"><b style="width:${Math.min(100, +t.progress)}%"></b></div>` : ''}</div>
       <div class="acts"><button data-nxt="detail" data-id="${esc(t.id)}">🔍 詳情</button>${t.cancel ? `<button data-nxt="cancel" data-id="${esc(t.id)}">⏹ 取消</button>` : ''}
-      ${t.retry_return ? `<button data-nxt="retry" data-id="${esc(t.id)}">↩ 重新傳回</button>` : ''}${t.fail ? `<button data-nxt="fail" data-id="${esc(t.id)}">✘ 標記失敗</button>` : ''}</div></div>`).join('')
+      ${t.retry_return ? `<button data-nxt="retry" data-id="${esc(t.id)}">↩ 重新傳回</button>` : ''}${t.retry_revoked ? '<button disabled title="這台節點已經撤銷，檔案傳不回來了">↩ 重新傳回</button>' : ''}${t.fail ? `<button data-nxt="fail" data-id="${esc(t.id)}">✘ 標記失敗</button>` : ''}</div></div>`).join('')
     : `<div class="empty">${nxFilter === 'all' ? '還沒有節點任務' : '沒有進行中的任務'}</div>`;
 }
 function nfSwitch() {

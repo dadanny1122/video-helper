@@ -212,6 +212,19 @@ def test_any_failure_with_the_file_on_the_node_can_be_returned_again(bench):
     assert bench.upload_open()
 
 
+def test_a_revoked_node_cannot_be_asked_to_return_again(bench):
+    """撤銷是終態：節點再也連不上來。讓人按了「重新傳回」只會停在「傳回中」到 24 小時逾時"""
+    bench.uploading()
+    bench.registry.suspend(bench.did, "owner", "x")
+    bench.tasks.mark_failed(bench.tid, "owner", "不等了")
+    bench.registry.resume(bench.did, "owner", "x")
+    assert bench.d.can_retry_return(bench.task) and not bench.d.return_revoked(bench.task)
+    bench.registry.revoke(bench.did, "owner", "x")
+    assert not bench.d.can_retry_return(bench.task) and bench.d.return_revoked(bench.task)
+    assert code_of(lambda: bench.d.retry_return(bench.tid)) == "INVALID_TRANSITION"
+    assert bench.task["status"] == "FAILED"
+
+
 def test_failure_before_any_file_cannot_be_returned(bench):
     bench.running("test.file")
     bench.event("FAILED", {"error_code": "INVALID_INPUT"})

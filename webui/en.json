@@ -443,6 +443,8 @@
   "核對模型指紋…": "Checking model fingerprint…",
   "格式不對": "Invalid format",
   "標記失敗": "Mark as failed",
+  "重新傳回": "Send back again",
+  "這台節點已經撤銷，檔案傳不回來了": "This node has been revoked — the file can't be sent back",
   "標題": "Title",
   "標題 [畫質]": "Title [quality]",
   "模型指紋對不上（可能被竄改或下載壞掉），已刪除": "Model fingerprint doesn't match (tampered or corrupted) — deleted",
