@@ -199,7 +199,7 @@ internal fun runJob(store: DownloadStore, id: String, ctl: Downloader.Control, d
     // 使用者或系統叫停時，連線被切斷會變成各種錯誤 → 以叫停的原因為準；但安全檢查擋下的照樣算擋下
     val r = when {
         end.state == null || ctl.stop == Downloader.Stop.CANCEL -> Downloader.Result(null)
-        end.state == JobState.VERIFYING || !end.reason.retry -> end
+        end.state == JobState.VERIFYING || !end.reason.retry || end.reason == StopReason.PRIVATE_IP -> end
         ctl.stop == Downloader.Stop.PAUSE -> Downloader.Result(JobState.PAUSED, StopReason.USER_PAUSED)
         ctl.stop == Downloader.Stop.SYSTEM -> Downloader.Result(JobState.INTERRUPTED, StopReason.SYSTEM_STOPPED)
         else -> end

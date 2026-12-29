@@ -74,7 +74,8 @@ class NetFetcher(
     private fun publicOnly(host: String): List<InetAddress> {
         val ips = resolve(host)
         if (ips.isEmpty()) throw UnknownHostException("no address")
-        if (ips.any { !UrlGuard.ipIsPublic(it.hostAddress ?: "") }) throw NetStop(StopReason.BLOCKED, "NET_PRIVATE_IP")
+        // 一樣在連線前就停。可以重試：換回正常的網路後接著下載，不用重抓（重試時照樣再查一次）
+        if (ips.any { !UrlGuard.ipIsPublic(it.hostAddress ?: "") }) throw NetStop(StopReason.PRIVATE_IP, "NET_PRIVATE_IP")
         return ips
     }
 

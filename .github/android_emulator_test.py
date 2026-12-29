@@ -328,7 +328,7 @@ def net_case(ca_b64):
     ok(L + 'N1 正常下載：存好、內容和 SHA-256 跟網站上的一樣', r.get('ok') and done(1, sha_a), d)
     ok(L + 'N2 中途斷線：用 Range 從斷掉的地方接著下載，內容一樣', done(2, sha_a) and bool(resumed('drop', '"a1"')), d)
     ok(L + 'N3 網站給錯誤頁：擋下，沒存檔', (r.get('r3') or '').startswith('failed:fake_file:') and r.get('n3') == 0, d)
-    ok(L + 'N4 轉址到內網：擋下，沒連過去', r.get('r4') == 'failed:blocked:NET_PRIVATE_IP' and r.get('n4') == 0
+    ok(L + 'N4 轉址到內網：擋下，沒連過去', r.get('r4') == 'failed:private_ip:NET_PRIVATE_IP' and r.get('n4') == 0
        and not hits(host='cdn-private.phncdn.com'), d)
     ok(L + 'N5 轉址到別的網站：擋下，沒連過去', (r.get('r5') or '').startswith('failed:blocked:') and r.get('n5') == 0
        and not hits(host='evil.example.org'), d)
