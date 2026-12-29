@@ -2,14 +2,15 @@ name: yt-dlp update (one-click)
 
 # 維護風險 #3：yt-dlp 出新版就準備好更新（分支＋PR），你按「合併」才會發布新的電腦版。
 # 機器人推不進 main（S4 規則），所以不會自己發布；合併後 build.yml 照常跑全部測試，過了才發布。
+# main 上有還沒發布的改動時，PR 標題會寫「⚠ 不可單獨發布」。
+# watch：每天看 yt-dlp 上游有沒有改到 9 個下載網站的程式，只通知（紀錄放 bot-data 分支）。
 on:
   schedule:
     - cron: '37 1 * * *'      # 台灣 09:37（遲到沒關係）
   workflow_dispatch:
 
 permissions:
-  contents: write        # 推 bot/ytdlp-* 分支（main 有規則擋住）
-  pull-requests: write   # 開 PR
+  contents: read         # 要寫的權限各工作自己開
 
 concurrency:
   group: ytdlp-update
@@ -18,11 +19,15 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # 推 bot/ytdlp-* 分支（main 有規則擋住）
+      pull-requests: write   # 開 PR
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: true      # 這個工作要推分支或 tag
           ref: main
+          fetch-depth: 0                 # 要跟上一個電腦版 tag（v1.*）比對
       - name: Self-test
         run: python3 -I .github/ytdlp_update.py selftest
       - name: Check PyPI
@@ -46,23 +51,20 @@ jobs:
           NEW: ${{ steps.chk.outputs.latest }}
           b: ${{ steps.br.outputs.branch }}
         run: |
-          python3 -I .github/ytdlp_update.py apply
+          PR_TEXT_DIR="$RUNNER_TEMP" python3 -I .github/ytdlp_update.py apply
           git checkout -q -b "$b"
           git -c user.name="github-actions[bot]" -c user.email="41898+github-actions[bot]@users.noreply.github.com" \
-            commit -q -am "下載核心 yt-dlp 更新到 $NEW（網站改版的修正會跟著進來）"
+            commit -q -a -F "$RUNNER_TEMP/pr_commit"
           git push -q origin "HEAD:refs/heads/$b"
       - name: Open PR (or give a link)
         id: pr
         if: steps.prep.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          OLD: ${{ steps.chk.outputs.current }}
-          NEW: ${{ steps.chk.outputs.latest }}
           b: ${{ steps.br.outputs.branch }}
         run: |
-          body="yt-dlp $OLD → $NEW（指紋已用 pip --require-hashes 核對）。合併後 build.yml 會跑全部測試，過了才發布新 EXE。"
-          if url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="下載核心 yt-dlp 更新到 $NEW" \
-                -f head="$b" -f base=main -f body="$body" -q .html_url 2>err.txt); then
+          if url=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$(cat "$RUNNER_TEMP/pr_title")" \
+                -f head="$b" -f base=main -F body=@"$RUNNER_TEMP/pr_body" -q .html_url 2>err.txt); then
             echo "url=$url" >> "$GITHUB_OUTPUT"
           else
             echo "::warning title=開不了 PR::$(head -c 200 err.txt)（改給建立 PR 的連結）"
@@ -75,11 +77,40 @@ jobs:
           OLD: ${{ steps.chk.outputs.current }}
           NEW: ${{ steps.chk.outputs.latest }}
           URL: ${{ steps.pr.outputs.url }}
+          TAG: ${{ steps.prep.outputs.base_tag }}
+          UNRELEASED: ${{ steps.prep.outputs.unreleased }}
         run: |
+          title="⬇ yt-dlp 有新版，按一下就能更新電腦版"
           {
             echo "yt-dlp $OLD → **$NEW**"
             echo
-            echo "網站改版後 yt-dlp 社群修好的下載問題，會跟著進到下一版電腦版。"
-            echo "**按標題連結 →「Merge pull request」**（找不到就先按「Create pull request」）；合併後自動測試、過了才發布。"
+            if [ "$UNRELEASED" = 0 ]; then
+              echo "網站改版後 yt-dlp 社群修好的下載問題，會跟著進到下一版電腦版。"
+              echo "**按標題連結 →「Merge pull request」**（找不到就先按「Create pull request」）；合併後自動測試、過了才發布。"
+            else
+              echo "**⚠ 先不要合併，不可單獨發布**：$TAG 之後 main 上還有 $UNRELEASED 個檔案改過、還沒發布，合併會一起發出去。清單在連結裡。"
+            fi
           } > notes.md
-          python3 .github/discord_notify.py "⬇ yt-dlp 有新版，按一下就能更新電腦版" notes.md "$URL"
+          if [ "$UNRELEASED" != 0 ]; then title="⚠ yt-dlp 有新版，但現在不可單獨發布"; fi
+          python3 .github/discord_notify.py "$title" notes.md "$URL"
+
+  # 上游改到下載網站的程式 → 通知一次（不管正式版出了沒）。跟上面分開，一邊壞掉不影響另一邊
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # 通知紀錄寫到 bot-data 分支
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: true      # 這個工作要推 bot-data
+          ref: main
+      - name: Load state
+        run: bash .github/bot_data.sh load .github/ytdlp_watch_state.json
+      - name: Watch upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python3 -I .github/ytdlp_update.py watch
+      - name: Save state
+        run: bash .github/bot_data.sh save "yt-dlp 上游通知紀錄" .github/ytdlp_watch_state.json

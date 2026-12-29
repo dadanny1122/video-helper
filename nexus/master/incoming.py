@@ -5,14 +5,19 @@ V4 收檔（10-V4 §3、§5）：節點把下載好的影片一段一段傳回 M
   ・每段長度一定要等於「依宣告大小算出來」的長度；每段自己的 SHA-256 不對就不算收到
   ・半成品放 nexus\\master\\incoming\\（不在下載資料夾）；整檔 SHA-256 對了才搬進下載資料夾
   ・搬進去時檔名再清理一次、副檔名白名單、真實路徑一定在下載資料夾內、不覆蓋
+  ・下載資料夾裡的正式檔名一定是完整的：同一顆磁碟直接改名；不同磁碟先複製成暫存檔（.vhpart）、
+    確定寫進硬碟才改名，最後才刪半成品。中途當掉只會留下暫存檔，Master 下次啟動時清掉
   ・空間不夠就先不收（MASTER_DISK_FULL＋Retry-After），不會把節點那份弄丟
 誠實標示：SHA-256 只保證「收到的跟節點送的一樣」，不保證影片本身安全。
 """
+import errno
 import hashlib
 import logging
 import os
+import re
 import shutil
 import threading
+import time
 import uuid
 
 from nexus.core.errors import NexusError
@@ -25,6 +30,27 @@ SPACE_MARGIN = 1 << 30                # 空間要多留 1 GB
 DISK_WAIT_SECONDS = 300               # D6：空間不夠 → 5 分鐘後再試
 MAX_HASH_FAILURES = 2                 # 整檔雜湊不對：全部重傳一次，再錯就失敗
 _READ = 1 << 20
+TEMP_PREFIX, TEMP_SUFFIX = "vh-incoming-", ".vhpart"      # 跨磁碟複製用的暫存檔：vh-incoming-<upload_id>.vhpart
+_TEMP_NAME = re.compile(TEMP_PREFIX + r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}" + re.escape(TEMP_SUFFIX))
+RENAME_TRIES = 6                      # 改名／刪除被防毒軟體鎖住時多試幾次
+RENAME_WAIT = 0.25                    # 秒；第 i 次等 i 倍（加起來不到 4 秒）
+DELIVER_WAIT_SECONDS = 30             # 搬進下載資料夾失敗（不是空間不夠）→ 節點 30 秒後再試
+_DISK_FULL_ERRNO = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+_DISK_FULL_WINERROR = {39, 112}       # ERROR_HANDLE_DISK_FULL、ERROR_DISK_FULL
+
+
+def _is_disk_full(e: OSError) -> bool:
+    return e.errno in _DISK_FULL_ERRNO or getattr(e, "winerror", None) in _DISK_FULL_WINERROR
+
+
+def _locked_retry(fn, *args):
+    """剛寫完的檔案常被防毒軟體暫時鎖住（PermissionError）→ 等一下再試；最後一次照樣丟出來"""
+    for i in range(1, RENAME_TRIES):
+        try:
+            return fn(*args)
+        except PermissionError:
+            time.sleep(RENAME_WAIT * i)
+    return fn(*args)
 
 
 def _bits(n: int) -> bytearray:
@@ -61,6 +87,7 @@ class Incoming:
         self.free_bytes = free_bytes or (lambda p: shutil.disk_usage(p).free)
         self._locks = {}
         self._glock = threading.Lock()
+        self._name_lock = threading.Lock()      # 挑檔名＋改名要一次做完，兩個檔案才不會搶到同一個名字
 
     # ---------- 資料 ----------
     def _lock(self, uid: str) -> threading.Lock:
@@ -182,6 +209,14 @@ class Incoming:
             raise NexusError("UPLOAD_INCOMPLETE", details={"missing": missing[:50], "missing_count": len(missing)})
         p = self.part_path(uid)
         with self._lock(uid):
+            row = self.get(uid)                 # 等鎖的時候別的請求可能已經收完（節點等太久重送）
+            if row["status"] == "done":
+                return {"ok": True, "master_path": row["master_path"]}
+            if row["status"] != "open":
+                raise NexusError("UPLOAD_NOT_ALLOWED")
+            if self._already_delivered(row):    # 上次改完名、還沒記成完成就當掉了 → 不要再搬一份
+                self._discard_file(uid)
+                return self._finish(row, row["master_path"])
             if not os.path.isfile(p) or os.path.getsize(p) != row["size"]:
                 self._reset(uid, "半成品大小不對")
                 raise NexusError("SIZE_MISMATCH", message="收到的大小跟宣告的不一樣，請重傳")
@@ -199,26 +234,105 @@ class Incoming:
                     raise NexusError("HASH_MISMATCH", message="整個檔案的 SHA-256 連續不對，放棄傳回", details={"final": True})
                 self._reset(uid, "hash", hash_failures=fails)
                 raise NexusError("HASH_MISMATCH", message="整個檔案的 SHA-256 不對，請全部重傳一次", details={"final": False})
-            target = self._deliver(p, row["name"])
-            with self.db.tx() as c:
-                self._update(c, uid, status="done", master_path=target, note="")
+            try:
+                target = self._deliver(p, row)
+            except OSError as e:
+                raise self._deliver_error(row, e) from e
+            return self._finish(row, target)
+
+    def _finish(self, row: dict, target: str) -> dict:
+        with self.db.tx() as c:
+            self._update(c, row["upload_id"], status="done", master_path=target, note="")
         log.info("收到檔案 %s（%d bytes）", os.path.basename(target), row["size"])
         return {"ok": True, "master_path": target}
 
-    def _deliver(self, part: str, name: str) -> str:
+    def _deliver(self, part: str, row: dict) -> str:
         dest = os.path.realpath(self.dest_dir())
         os.makedirs(dest, exist_ok=True)
-        clean = sanitize_filename(name)
+        clean = sanitize_filename(row["name"])
         if os.path.splitext(clean)[1].lower() not in ALLOWED_EXT:
             raise NexusError("OUTPUT_REJECTED", message="副檔名不允許")
         try:
-            target = Workspace.unique_target(dest, clean)
-        except WorkspaceError as e:
-            raise NexusError("OUTPUT_REJECTED", message=str(e)) from e
-        if not is_inside(target, dest):
-            raise NexusError("OUTPUT_REJECTED", message="檔名會跳出下載資料夾")
-        shutil.move(part, target)                    # 不同磁碟也能搬（會變成複製）
+            return self._rename_into(part, dest, clean, row["upload_id"])          # 同一顆磁碟
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+        tmp = os.path.join(dest, TEMP_PREFIX + row["upload_id"] + TEMP_SUFFIX)
+        try:
+            if os.path.lexists(tmp):
+                os.remove(tmp)
+            with open(part, "rb") as src, open(tmp, "xb") as out:
+                shutil.copyfileobj(src, out, _READ)
+                out.flush()
+                os.fsync(out.fileno())
+            target = self._rename_into(tmp, dest, clean, row["upload_id"])
+        finally:
+            if os.path.lexists(tmp):            # 成功的話已經改名、不在了
+                try:
+                    _locked_retry(os.remove, tmp)
+                except OSError as e:
+                    log.warning("刪不掉暫存檔（下次啟動會再清）：%s", e)
+        try:
+            _locked_retry(os.remove, part)
+        except OSError as e:
+            log.warning("刪不掉半成品 %s：%s", row["upload_id"][:8], e)
         return target
+
+    def _rename_into(self, src: str, dest: str, clean: str, uid: str) -> str:
+        """改名成下載資料夾裡沒人用的檔名。改名前先記下打算用的名字，改完就當掉也認得出來"""
+        def once():
+            try:
+                target = Workspace.unique_target(dest, clean)
+            except WorkspaceError as e:
+                raise NexusError("OUTPUT_REJECTED", message=str(e)) from e
+            if not is_inside(target, dest):
+                raise NexusError("OUTPUT_REJECTED", message="檔名會跳出下載資料夾")
+            with self.db.tx() as c:
+                self._update(c, uid, master_path=target)
+            os.rename(src, target)
+            return target
+        with self._name_lock:
+            return _locked_retry(once)
+
+    def _already_delivered(self, row: dict) -> bool:
+        p = row["master_path"]
+        try:
+            if not p or not os.path.isfile(p) or os.path.getsize(p) != row["size"]:
+                return False
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for buf in iter(lambda: f.read(_READ), b""):
+                    h.update(buf)
+            return h.hexdigest() == row["sha256"]
+        except OSError:
+            return False
+
+    def _deliver_error(self, row: dict, e: OSError) -> NexusError:
+        """半成品留著，讓節點晚點再叫一次 complete"""
+        log.warning("搬到下載資料夾失敗 %s：%s", row["upload_id"][:8], e)
+        if not _is_disk_full(e):
+            return NexusError("INTERNAL_ERROR", "搬到下載資料夾失敗，晚點再試", retry_after=DELIVER_WAIT_SECONDS)
+        with self.db.tx() as c:
+            self._update(c, row["upload_id"], note="disk_full")
+        return NexusError("MASTER_DISK_FULL", retry_after=DISK_WAIT_SECONDS,
+                          details={"need_bytes": row["size"], "wait_seconds": DISK_WAIT_SECONDS})
+
+    def clean_temps(self) -> int:
+        """Master 啟動時（還沒開始收檔）清掉上次當掉留下的暫存檔；只刪完全符合自己取名規則的"""
+        n = 0
+        try:
+            dest = os.path.realpath(self.dest_dir())
+            for name in os.listdir(dest):
+                p = os.path.join(dest, name)
+                if _TEMP_NAME.fullmatch(name) and os.path.isfile(p) and not os.path.islink(p):
+                    try:
+                        os.remove(p)
+                        n += 1
+                    except OSError as e:
+                        log.warning("刪不掉舊暫存檔 %s：%s", name, e)
+        except OSError:
+            pass                                # 下載資料夾還不存在、或那顆磁碟沒接上
+        return n
 
     def _reset(self, uid: str, note: str, **extra):
         self._discard_file(uid)

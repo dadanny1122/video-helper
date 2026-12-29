@@ -35,5 +35,6 @@ jobs:
           python3 -I .github/ci/pick.py --selftest
           python3 -I .github/ci/pick.py yt-dlp truststore cryptography cffi pycparser > /dev/null
           python3 -I .github/release_notes.py --selftest
+          python3 -I .github/ytdlp_test.py
       - name: zizmor
         run: /tmp/lint/bin/zizmor --offline --no-progress .github
