@@ -65,7 +65,7 @@ def test_master():
 
 # 腳本看到 #EXT-X-KEY 的 URI 字串裡有「METHOD=NONE」就當成沒加密（手機版判斷是對的）。
 # 修要改腳本、升版號，另外處理；修好時這裡會變紅，把這個標記拿掉
-@pytest.mark.xfail(strict=True, reason="腳本把金鑰位址裡的 METHOD=NONE 當成沒加密")
+@pytest.mark.xfail(strict=True, reason="腳本把金鑰位址裡的 METHOD=NONE 當成沒加密；下次腳本更新時和 PR #130 一起修")
 def test_media_method_inside_key_uri():
     t = '#EXTM3U\n#EXT-X-KEY:URI="k?METHOD=NONE",METHOD=AES-128\n#EXTINF:10,\ns.ts\n#EXT-X-ENDLIST\n'
     assert script([{"kind": "media", "text": t, "base": BASE}])[0]["encrypted"] == K.parse_media(t, BASE)["encrypted"]
