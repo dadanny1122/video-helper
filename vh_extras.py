@@ -151,7 +151,7 @@ class LaterList:
             del self.items[LATER_MAX:]
             if not self._save():
                 self.items = before
-                raise OSError("稍後清單存不進硬碟")
+                raise OSError(self.path)                 # 原因 _save 已經記了；畫面上的字由呼叫的人決定
             return True
 
     def remove_key(self, url):

@@ -284,6 +284,8 @@
   "大小誤差": "Size error",
   "大小跟宣告的不一樣": "Size differs from what was declared",
   "太頻繁了，等一分鐘再試": "Too frequent — wait a minute and try again",
+  "電腦版還有很多部沒讀取，等一分鐘再試": "The desktop app still has many videos to read. Try again in a minute",
+  "電腦版存不進硬碟（可能滿了），這部沒有加入。清出空間後再送一次": "The desktop app could not write to disk (it may be full), so this video was not added. Free up some space and send it again",
   "失敗": "Failed",
   "失敗原因": "Failure reason",
   "如果 Chrome 沒有自動打開設定頁：在網址列按 Ctrl+V 貼上再按 Enter（網址已複製）": "If Chrome didn't open the settings page: click the address bar, press Ctrl+V, then Enter (the address is copied)",
