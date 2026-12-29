@@ -31,6 +31,7 @@ on:
       - '.github/one_window_test.py'
       - '.github/exe_version.py'
       - '.github/resume_test.py'
+      - '.github/stall_test.py'
       - '.github/check_test.py'
       - 'vh_check.py'
       - '.github/inbox_test.py'
@@ -241,6 +242,14 @@ jobs:
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: "1"
         run: python .github/resume_test.py
+
+      # 伺服器停住會放手、半成品不白費（stall_test.py）
+      - name: Stalled server test
+        timeout-minutes: 8
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+        run: python .github/stall_test.py
 
       # 下載完先看影片有沒有缺一段（vh_check.py）
       - name: Finished video check test

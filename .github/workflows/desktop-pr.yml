@@ -13,6 +13,8 @@ on:
       - '.github/inbox_test.py'
       - '.github/survive_test.py'
       - '.github/one_window_test.py'
+      - '.github/stall_test.py'
+      - '.github/resume_test.py'
       - '.github/check_test.py'
       - '.github/workflows/desktop-pr.yml'
 
@@ -47,6 +49,14 @@ jobs:
       - name: Single window test
         timeout-minutes: 8
         run: python .github/one_window_test.py
+      # 續傳不從頭來、伺服器停住會放手（本機假伺服器）
+      - name: Resume and stall test
+        timeout-minutes: 8
+        run: |
+          python .github/stall_test.py
+      - name: Interrupted download test
+        timeout-minutes: 8
+        run: python .github/resume_test.py
       # 下載完先看影片有沒有缺一段（只讀 MP4 索引），缺了重抓一次
       - name: Finished video check test
         timeout-minutes: 8
