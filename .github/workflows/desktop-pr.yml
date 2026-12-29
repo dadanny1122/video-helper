@@ -12,6 +12,7 @@ on:
       - '.github/link_app_test.py'
       - '.github/inbox_test.py'
       - '.github/survive_test.py'
+      - '.github/one_window_test.py'
       - '.github/workflows/desktop-pr.yml'
 
 permissions:
@@ -41,6 +42,10 @@ jobs:
       - name: Missing folder / locked file test
         timeout-minutes: 10
         run: python .github/survive_test.py
+      # 連點兩次只開一個視窗（兩個會互相蓋掉資料）；節點、更新交接、不同資料夾不能被擋
+      - name: Single window test
+        timeout-minutes: 8
+        run: python .github/one_window_test.py
       - name: Phone link test
         timeout-minutes: 8
         run: python .github/link_test.py
