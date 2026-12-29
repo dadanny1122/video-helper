@@ -18,8 +18,9 @@ MAX_OUTPUT_BYTES = 8 << 30          # V3 D4：單部影片最大 8 GB
 OPTIONAL = {("limits", "max_output_bytes"), ("requirements", "resources")}
 # 這些任務類型一定要帶的選用欄位
 REQUIRED_FOR = {"video.download": {("limits", "max_output_bytes")}, "test.file": {("limits", "max_output_bytes")}}
-DEFAULT_TTL_SECONDS = 3600
-MEDIA_URL_TTL_SECONDS = 1800        # V3.1：瀏覽器交來的影片位址 30 分鐘內要派出去
+# 排隊期限（瀏覽器交的、貼網址的一樣）：只管「從來沒開始過」的任務，由 Master 判斷。
+# 影片位址過期不靠它：節點用影片位址被拒時，改開網頁再試一次（nexus/sandbox/video.py）
+DEFAULT_TTL_SECONDS = 24 * 3600
 PLATFORMS = ("windows", "any")
 
 # 頂層欄位：名稱 → (型別, 必要)
@@ -51,8 +52,6 @@ def build(task_type: str, params: dict, *, idempotency_key: str | None = None, m
           ttl_seconds: int = DEFAULT_TTL_SECONDS, resources: dict | None = None) -> dict:
     """組一份 manifest（還沒驗證；交給 validate）"""
     spec = adapters.get(task_type)
-    if task_type == "video.download" and isinstance(params, dict) and params.get("media_url"):
-        ttl_seconds = min(ttl_seconds, MEDIA_URL_TTL_SECONDS)     # 影片位址有時效，排隊太久也沒用
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     return {
         "manifest_version": MANIFEST_VERSION,

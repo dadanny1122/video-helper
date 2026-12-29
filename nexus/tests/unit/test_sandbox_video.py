@@ -226,8 +226,6 @@ def test_site_refused_not_retried_and_explained(tmp_path):
 
 # ---------- V3.1：瀏覽器交來的影片位址 ----------
 def test_master_checks_media_url_same_site_and_ttl():
-    import datetime as _dt
-
     from nexus.tasks import adapters, manifest
     spec = adapters.get("video.download")
     page = "https://cn.pornhub.com/view_video.php?viewkey=658229bd52f10"
@@ -239,7 +237,7 @@ def test_master_checks_media_url_same_site_and_ttl():
     m = manifest.build("video.download", good)
     assert manifest.validate(m) == []
     left = manifest.parse_utc(m["expires_at"]) - manifest.parse_utc(m["created_at"])
-    assert left <= _dt.timedelta(seconds=1800)
+    assert left.total_seconds() == pytest.approx(24 * 3600, abs=2)      # 排隊期限跟貼網址一樣
 
 
 def test_child_downloads_media_url_without_opening_page(tmp_path):
@@ -284,7 +282,65 @@ def test_expired_media_url_message(tmp_path):
                                   "media_url": "https://ev-h.phncdn.com/v.mp4"},
                                  {"output": ws.output, "tmp": ws.tmp}, emit=lambda *a, **k: None,
                                  error_cls=ChildError, ydl_cls=Y, resolve_override=public)
-    assert e.value.code == "SITE_REFUSED" and "重新從瀏覽器送" in e.value.message
+    assert e.value.code == "SITE_REFUSED" and not e.value.retryable
+    assert "影片位址過期了，請在網頁上重新交一次" in e.value.message
+
+
+PH_PAGE = "https://www.pornhub.com/view_video.php?viewkey=abc"
+PH_MEDIA = "https://ev-h.phncdn.com/v.mp4"
+
+
+def fallback(tmp_path, media_error, page_error=None):
+    """假的 yt-dlp：影片位址回 media_error；網頁回 page_error（None＝成功）。回傳（結果或例外, 開過的網址與設定, 工作資料夾）"""
+    ws = Workspace(str(tmp_path))
+    calls = []
+
+    class Y(FakeYDL):
+        def __init__(self, opts):
+            super().__init__(opts)
+            self.o = opts
+
+        def extract_info(self, url, download=False):
+            calls.append((url, self.o))
+            err = media_error if url == PH_MEDIA else page_error
+            if err:
+                if url == PH_MEDIA:
+                    with open(f"{ws.tmp}/half.part", "wb") as f:
+                        f.write(b"x")
+                raise RuntimeError(err)
+            return {"id": "abc", "title": "網頁標題", "height": 720,
+                    "requested_formats": [{"protocol": "https", "url": PH_MEDIA}]}
+    try:
+        out = video.run_video_download({"url": PH_PAGE, "media_url": PH_MEDIA, "title": "片名"},
+                                       {"output": ws.output, "tmp": ws.tmp}, emit=lambda *a, **k: None,
+                                       error_cls=ChildError, ydl_cls=Y, resolve_override=public)
+    except ChildError as e:
+        out = e
+    return out, calls, ws
+
+
+@pytest.mark.parametrize("err", ["HTTP Error 403: Forbidden", "HTTP Error 410: Gone"])
+def test_expired_media_url_falls_back_to_page(tmp_path, err):
+    out, calls, ws = fallback(tmp_path, err)
+    assert [u for u, _ in calls] == [PH_MEDIA, PH_PAGE] and out["site"] == "Pornhub"
+    page = calls[1][1]
+    assert "force_generic_extractor" not in page and "http_headers" not in page       # 照一般開網頁的方式
+    assert page["outtmpl"]["default"].startswith("片名")                                 # 檔名照瀏覽器給的標題
+    assert os.listdir(ws.tmp) == []                                                    # 第一次的半成品清掉了
+
+
+def test_other_media_errors_do_not_open_the_page(tmp_path):
+    out, calls, _ = fallback(tmp_path, "HTTP Error 404: Not Found")
+    assert out.code == "NOT_FOUND" and [u for u, _ in calls] == [PH_MEDIA]
+
+
+@pytest.mark.parametrize("page_error,code,retry", [("HTTP Error 410: Gone", "SITE_REFUSED", False),
+                                                   ("Unsupported URL", "SITE_REFUSED", False),
+                                                   ("The read operation timed out", "NETWORK", True)])
+def test_page_fallback_also_fails(tmp_path, page_error, code, retry):
+    out, calls, _ = fallback(tmp_path, "HTTP Error 403: Forbidden", page_error)
+    assert len(calls) == 2 and (out.code, out.retryable) == (code, retry)
+    assert "影片位址過期了，請在網頁上重新交一次" in out.message
 
 
 def test_media_mode_sends_browser_user_agent(tmp_path):

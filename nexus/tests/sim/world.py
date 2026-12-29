@@ -7,7 +7,7 @@ Nexus 故障模擬器（M1，docs/nexus/12）：虛擬時間＋固定亂數，�
   沒有模擬 TLS、憑證、配對——那些由 nexus/tests/integration 用真的程序測。
 
 故障：請求弄丟、回覆弄丟、重送、延遲、卡住很久才到、節點被強制關掉／正常關閉／重開（記憶體清空、硬碟留著）、斷網、
-  Master 重開、離線超過 5 分鐘、使用者取消、舊版節點、節點更新版本、Master 有一陣子處理回報都出錯、
+  Master 重開、主機睡眠（記憶體都在、時間跳過去）、離線超過 5 分鐘、使用者取消、舊版節點、節點更新版本、Master 有一陣子處理回報都出錯、
   上一次開機的程序凍住很久才醒來把舊結果送出去（虛擬機暫停之類）。
 每一步都檢查規則（_check、exec_start），故障停止後要在有限時間內全部結束（settle）。違反就丟 Violation，裡面有種子和最後幾步。
 
@@ -46,7 +46,7 @@ from nexus.worker.outbox import DURABLE, Outbox
 T0 = 1_800_000_000.0                     # 虛擬時間的起點（不看真的時鐘）
 OLD_VERSION = "0.8.0"                    # 沒有 outbox 的節點
 HEARTBEAT, ACK_TIMEOUT, CALL_TIMEOUT = 10, 35, 30       # 跟正式版一樣：心跳 10 秒；ACK 逾時＝長輪詢 25＋10；其他請求 30
-SETTLE_LIMIT = 3 * 3600                  # 故障停止後最多再跑這麼久（排隊過期是 1 小時）
+SETTLE_LIMIT = 3 * 3600                  # 故障停止後最多再跑這麼久（比排隊過期的 24 小時短很多：任務要自己做完）
 FAILED_CODES = ("ADAPTER_ERROR", "INVALID_INPUT")
 DONE_VALUES = {s.value for s in DONE}
 STOP_SEND = ("EVENT_OUT_OF_ORDER", "INVALID_TRANSITION", "TASK_NOT_ASSIGNED", "TASK_NOT_FOUND", "CREDENTIAL_REVOKED",
@@ -359,6 +359,7 @@ class World:
         self.dir = tempfile.mkdtemp(prefix="vhsim-")
         self.trace, self.heap, self.n = [], [], 0
         self.copies, self.ghost_done = 0, set()
+        self._loop_no = 0
         self.sick_until = 0.0                                     # Master 這之前處理回報都會出錯（心跳照收）
         self.live = set()                                         # 現在真的在執行的 (task, attempt)
         self.finished = {}                                        # 真的做完的 attempt → (task, 節點會不會存結果)
@@ -495,14 +496,31 @@ class World:
         self.dispatcher.incoming.free_bytes = lambda p: 1 << 40
         self.log("Master 開")
         self._ticks = 0
-        self.at(0, lambda d=self.dispatcher: self._tick(d))
+        self._loop_no += 1
+        self.at(0, lambda d=self.dispatcher, n=self._loop_no: self._tick(d, n))
 
     def master_down(self):
         self.registry = self.tasks = self.dispatcher = None
         self.log("Master 關")
 
-    def _tick(self, d):
-        if d is not self.dispatcher:
+    def master_sleep(self, seconds):
+        """主機電腦睡眠：不是重開。同一個程序、記憶體都在，這段時間什麼都不跑；醒來後背景迴圈馬上接著跑"""
+        if not self.dispatcher:
+            return
+        keep = (self.registry, self.tasks, self.dispatcher)
+        self.registry = self.tasks = self.dispatcher = None
+        self.log(f"Master 睡眠 {seconds:.0f} 秒")
+
+        def wake():
+            self.registry, self.tasks, self.dispatcher = keep
+            self._loop_no += 1                                    # 睡前排的下一輪作廢，不要變成兩個迴圈
+            self.log("Master 醒來")
+            self._tick(self.dispatcher, self._loop_no)
+        self.at(seconds, wake)
+
+    def _tick(self, d, loop_no=None):
+        loop_no = self._loop_no if loop_no is None else loop_no
+        if d is not self.dispatcher or loop_no != self._loop_no:
             return
         self._ticks += 1
         d.sweep()
@@ -510,7 +528,7 @@ class World:
         if self._ticks % 10 == 0:
             self.registry.sweep()
         self._check()
-        self.at(d.tick, lambda: self._tick(d))
+        self.at(d.tick, lambda: self._tick(d, loop_no))
 
     def add_node(self, version=NEXUS_VERSION):
         n = Node(self, len(self.nodes), version)
@@ -551,6 +569,20 @@ class World:
         p = f"/node/{attempt_id}.mp4"
         data = self.file_bytes(p)
         return {"name": f"{attempt_id}.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "path": p}
+
+    def only_waiting_for_expiry(self) -> bool:
+        """
+        剩下沒結束的都是「從來沒開始、每一台都拒收過、只能等 24 小時排隊過期」的任務。
+        拒收一次就永遠不再派給那台是排程原本的行為（另外處理）；以前 1 小時就過期，模擬器看得到結束，現在要把時間快轉過去。
+        開始過的任務不算在內：它不會過期，卡住就是違反規則⑥。
+        """
+        if len(self.seen_t) != len(self.plan) or any(n.running or n.uploads or (n.outbox and n.outbox.task_ids()) for n in self.nodes):
+            return False
+        left = [t for t, s in self.seen_t.items() if s not in DONE_VALUES]
+        ids = {n.device_id for n in self.nodes}
+        return bool(left) and all(
+            self.seen_t[t] == "QUEUED" and not self.tasks.get(t)["attempt_count"]
+            and ids <= {a["device_id"] for a in self.tasks.tr.attempts_of(t) if a["status"] == "DECLINED"} for t in left)
 
     # ---- 規則 ----
     def exec_start(self, node, tid, aid):
@@ -690,11 +722,11 @@ def _schedule_faults(w: World, end: float):
     w.moment, w.p_slow_ack = moment, r.choice((0, .3, .6))
     for _ in range(r.randint(1, 7)):
         t, i = r.uniform(5, end), r.randrange(len(w.nodes))
-        what = r.choices(("kill", "quit", "cut", "master", "cancel", "net"), (4, 1, 2, 2, 2, 2))[0]
+        what = r.choices(("kill", "quit", "cut", "master", "cancel", "net", "sleep"), (4, 1, 2, 2, 2, 2, 2))[0]
         secs, kind = min(down(), max(1.0, end + 300 - t)), r.choice(("clean", "lossy", "slow", "awful"))
         fn = {"kill": lambda i=i, s=secs: restart(w.nodes[i], s, True),
               "quit": lambda i=i, s=secs: restart(w.nodes[i], s, False), "cut": lambda i=i, s=secs: cut(w.nodes[i], s),
-              "master": lambda s=secs: reboot_master(s), "cancel": cancel,
+              "master": lambda s=secs: reboot_master(s), "cancel": cancel, "sleep": lambda s=secs: w.master_sleep(s),
               "net": lambda k=kind: (setattr(w, "net", Net(r, k)), w.log(f"網路變成 {k}"))}[what]
         w.at(t, fn)
 
@@ -732,11 +764,20 @@ def run_seed(seed: int) -> dict:
                 n.online = True
             w.log("故障停止")
             stopped = w.now
-            settled = w.run_until(w.now + SETTLE_LIMIT, w.idle)
+            settled = w.run_until(w.now + SETTLE_LIMIT, lambda: w.idle() or w.only_waiting_for_expiry())
+            expired_wait = 0
+            if w.only_waiting_for_expiry():
+                expired_wait = sum(s == "QUEUED" for s in w.seen_t.values())
+                w.log("快轉 24 小時（排隊過期）")
+                w.now += manifest.DEFAULT_TTL_SECONDS
+                w.dispatcher.sweep()
+                w._check()
+                settled = w.idle()
             w.final_check()
             if not settled:
                 raise Violation(w, "⑥", "任務都結束了，但節點手上還有東西送不完")
             return {"seed": seed, "steps": len(w.trace), "settle": w.now - stopped, "digest": w.digest(), "tasks": count,
+                    "expired_wait": expired_wait,
                     "lost": sum(1 for (s, e), _ in w.seen_a.values() if e == "NODE_LOST_TASK"),
                     "stale": sum("'stale': True" in x for x in w.trace), "unknown": sum("→ UNKNOWN" in x for x in w.trace),
                     "ends": sorted(w.seen_t.values()), "trace": w.trace}
@@ -784,6 +825,29 @@ def finish_while_master_down(seed: int, down: float, kind="test.sleep", **opts) 
             back = w.now
             w.run_until(w.now + 3600, lambda: w.seen_t[tid] in DONE_VALUES)
             return w.seen_t[tid], len(w.execs[tid]), w.now - back
+    finally:
+        w.close()
+
+
+def sleep_while_finishing(seed: int, down: float, limit: int, work=600) -> tuple[str, str | None, int]:
+    """任務跑到一半主機睡著、睡眠中節點做完了。回傳（最後狀態、錯誤碼、執行幾次）"""
+    w = World(seed)
+    try:
+        with virtual(w):
+            w.open_db()
+            w.master_boot()
+            w.add_node()
+            params = {"url": "https://www.xvideos.com/video.abc/x", "return_to_master": True}     # 跟瀏覽器交的一樣要傳回
+            tid = w.tasks.create("video.download", params, max_runtime_seconds=limit)["task_id"]
+            w.plan[tid] = dict(seconds=work, fail=0.0, progress_every=1000, max=w.tasks.get(tid)["max_attempts"])
+            w.run_until(w.now + 60, lambda: tid in w.execs)
+            w.run_until(w.now + w.rng.uniform(5, 200))
+            w.master_sleep(down)
+            w.run_until(w.now + down + 1)
+            w.run_until(w.now + 3600, lambda: w.seen_t[tid] in DONE_VALUES)
+            w.run_until(w.now + 300)
+            t = w.tasks.get(tid)
+            return t["status"], t["error_code"], len(w.execs[tid])
     finally:
         w.close()
 
@@ -838,7 +902,8 @@ def main():
             for s in x["ends"]:
                 ends[s] = ends.get(s, 0) + 1
         print("故障停止後多久全部結束（秒）：", percentiles([x["settle"] for x in good]))
-        print("合計：", {k: sum(x[k] for x in good) for k in ("tasks", "steps", "lost", "stale", "unknown")}, "任務結局：", ends)
+        keys = ("tasks", "steps", "lost", "stale", "unknown", "expired_wait")
+        print("合計：", {k: sum(x[k] for x in good) for k in keys}, "任務結局：", ends)
     sys.exit(1 if bad else 0)
 
 

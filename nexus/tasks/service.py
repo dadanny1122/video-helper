@@ -191,8 +191,6 @@ class TaskService:
         spec = adapters.get(t["type"])
         if not spec or not spec.retry_safe or error_code in NON_RETRYABLE_ERRORS or error_code not in RETRYABLE_ERRORS:
             return False
-        if manifest.expired(json.loads(t["manifest_json"])):
-            return False
         return t["attempt_count"] < t["max_attempts"]
 
     # ---------- 查詢 ----------
