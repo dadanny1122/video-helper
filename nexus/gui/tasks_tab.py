@@ -96,7 +96,7 @@ class TasksTab:
         self.b["detail"].state(["!disabled"] if t else ["disabled"])
         self.b["cancel"].state(["!disabled"] if on and st in ("CREATED", "QUEUED", "SCHEDULED", "DISPATCHED", "ACCEPTED",
                                                                     "PREPARING", "RUNNING", "UPLOADING") else ["disabled"])
-        self.b["retry_return"].state(["!disabled"] if on and st == "FAILED" and t.get("error_code") in RETURN_ERRORS
+        self.b["retry_return"].state(["!disabled"] if on and st == "FAILED" and self.svc.can_retry_return(t)
                                      else ["disabled"])
         self.b["fail"].state(["!disabled"] if on and st == "UNKNOWN" else ["disabled"])
         self.new_btn.state(["!disabled"] if on else ["disabled"])

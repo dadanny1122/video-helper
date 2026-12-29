@@ -158,12 +158,65 @@ def test_chunks_are_refused_once_the_task_is_no_longer_returning(bench):
     assert code_of(lambda: bench.d.upload_complete(bench.dev(), uid)) == "UPLOAD_NOT_ALLOWED"
 
 
-def lost_while_returning(bench):
-    """傳回到一半被暫停再恢復 → 狀態不明（檔案在節點上）"""
+def suspend_resume(bench):
+    bench.registry.suspend(bench.did, "owner", "x")
+    assert bench.task["status"] == "UNKNOWN"
+    bench.registry.resume(bench.did, "owner", "x")
+
+
+def lost_while_returning(bench, resume_hook=True):
+    """傳回到一半被暫停再恢復。resume_hook=False：恢復時沒人接回（舊版留下來的、或通知那一下 Master 當掉）"""
+    bench.uploading()
+    if not resume_hook:
+        bench.registry.on_device_change = lambda d, st: st != "ACTIVE" and bench.d.device_changed(d, st)
+    suspend_resume(bench)
+
+
+def test_resume_puts_the_returning_task_straight_back(bench):
+    bench.uploading()
+    uid = bench.upload_open()
+    suspend_resume(bench)
+    assert bench.task["status"] == "UPLOADING" and bench.task["error_code"] is None
+    assert [a["status"] for a in bench.tasks.tr.attempts_of(bench.tid)] == ["RUNNING"]
+    m = bench.d.inbox(bench.dev(), 0)["messages"]                        # 馬上提醒，不用等 60 秒
+    assert [x["kind"] for x in m] == ["upload"] and bench.d.inbox(bench.dev(), 0)["messages"] == []
+    assert bench.d.upload_chunk(bench.dev(), uid, 0, len(DATA), SHA, io.BytesIO(DATA)) == {"received": 0}
+
+
+def test_report_arriving_before_the_resume_hook_is_not_thrown_away(bench):
+    lost_while_returning(bench, resume_hook=False)
+    uid = bench.d.incoming.of_task(bench.tid)[0]["upload_id"]
+    assert bench.event("PROGRESS")["status"] == "UPLOADING"
+    bench.d.upload_chunk(bench.dev(), uid, 0, len(DATA), SHA, io.BytesIO(DATA))
+    bench.d.upload_complete(bench.dev(), uid)
+    assert bench.event("SUCCEEDED", {"result": {"files": [bench.file]}})["status"] == "SUCCEEDED"
+
+
+def test_cancel_before_suspend_is_not_turned_back_into_returning(bench):
+    bench.uploading()
+    bench.tasks.cancel(bench.tid, "owner", "x")
+    suspend_resume(bench)
+    assert bench.task["status"] == "UNKNOWN"
+    assert bench.event("PROGRESS")["status"] == "CANCELLING"
+
+
+def test_any_failure_with_the_file_on_the_node_can_be_returned_again(bench):
     bench.uploading()
     bench.registry.suspend(bench.did, "owner", "x")
+    bench.tasks.mark_failed(bench.tid, "owner", "不等了")
     bench.registry.resume(bench.did, "owner", "x")
-    assert bench.task["status"] == "UNKNOWN"
+    bench.d.sweep()                                                      # 半成品清掉，收件紀錄還在
+    assert bench.d.can_retry_return(bench.task)
+    assert bench.d.retry_return(bench.tid)["status"] == "UPLOADING"
+    assert [x["kind"] for x in bench.d.inbox(bench.dev(), 0)["messages"]] == ["upload"]
+    assert bench.upload_open()
+
+
+def test_failure_before_any_file_cannot_be_returned(bench):
+    bench.running("test.file")
+    bench.event("FAILED", {"error_code": "INVALID_INPUT"})
+    assert bench.task["status"] == "FAILED" and not bench.d.can_retry_return(bench.task)
+    assert code_of(lambda: bench.d.retry_return(bench.tid)) == "INVALID_TRANSITION"
 
 
 def two_idle_heartbeats(bench):
@@ -175,14 +228,22 @@ def two_idle_heartbeats(bench):
     bench.advance(2)
 
 
-def test_unknown_task_with_file_on_node_is_left_for_the_user(bench):
-    lost_while_returning(bench)
+def test_unknown_task_with_file_on_node_goes_back_to_returning(bench):
+    lost_while_returning(bench, resume_hook=False)
+    assert bench.task["status"] == "UNKNOWN"
     two_idle_heartbeats(bench)
+    assert bench.task["status"] == "UPLOADING" and bench.task["attempt_count"] == 1
+
+
+def test_revoked_node_leaves_the_returning_task_for_the_user(bench):
+    bench.uploading()
+    bench.registry.revoke(bench.did, "owner", "x")
+    bench.d.sweep()
     assert bench.task["status"] == "UNKNOWN" and bench.task["attempt_count"] == 1
 
 
 def test_file_on_node_is_never_downloaded_again_automatically(bench):
-    lost_while_returning(bench)
+    lost_while_returning(bench, resume_hook=False)
     bench.event("PROGRESS")                                              # 節點回來繼續回報 → 離開「狀態不明」
     assert bench.task["status"] != "UNKNOWN"
     two_idle_heartbeats(bench)

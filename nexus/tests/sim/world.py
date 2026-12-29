@@ -8,6 +8,7 @@ Nexus 故障模擬器（M1，docs/nexus/12）：虛擬時間＋固定亂數，�
 
 故障：請求弄丟、回覆弄丟、重送、延遲、卡住很久才到、節點被強制關掉／正常關閉／重開（記憶體清空、硬碟留著）、斷網、
   Master 重開、主機睡眠（記憶體都在、時間跳過去）、離線超過 5 分鐘、使用者取消、舊版節點、節點更新版本、Master 有一陣子處理回報都出錯、
+  傳回到一半暫停節點再恢復、
   上一次開機的程序凍住很久才醒來把舊結果送出去（虛擬機暫停之類）。
 每一步都檢查規則（_check、exec_start），故障停止後要在有限時間內全部結束（settle）。違反就丟 Violation，裡面有種子和最後幾步。
 
@@ -339,7 +340,11 @@ class Node:
                     if x.code in ("UPLOAD_NOT_ALLOWED", "UPLOAD_EXPIRED", "TASK_NOT_FOUND", "TASK_NOT_ASSIGNED") and step == 0:
                         return                                    # Master 不收了，安靜停下
                     step = 0                                      # 重新問它收到哪裡（回覆弄丟時會說「已收完」）
-                    yield Sleep(1)
+                    if x.code == "DEVICE_SUSPENDED":              # uploader 照退避重試，最多 60 秒一次
+                        yield Sleep(backoff)
+                        backoff = min(60, backoff * 2)
+                    else:
+                        yield Sleep(1)
                 except OSError:
                     step = 0
                     yield Sleep(backoff)
@@ -459,12 +464,16 @@ class World:
                 if call.kind.startswith("event") and self.now < self.sick_until:
                     raise NexusError("INTERNAL_ERROR")
                 dev = self.repo.get_device(node.device_id)
+                if dev["status"] == "SUSPENDED":                  # 正式版在 registry.authenticate 擋掉每個請求
+                    raise NexusError("DEVICE_SUSPENDED")
                 value = call.fn(self, dev)
             except NexusError as x:
                 error = x
             if call.kind not in ("inbox", "heartbeat") or (value or {}).get("messages"):
                 self.log(f"{node.name} {call.kind} → {error.code if error else self._short(value)}{'（回覆弄丟）' if lost_rep else ''}")
             self._check()
+            if call.kind == "event UPLOADING" and (value or {}).get("status") == "UPLOADING":
+                self.moment("uploading", node)
             late = back
             if call.kind == "ack" and (value or {}).get("start"):
                 self.moment("accepted", node)
@@ -547,6 +556,23 @@ class World:
         self.plan[t["task_id"]] = dict(seconds=seconds, fail=fail, progress_every=progress_every, max=t["max_attempts"])
         self.log(f"新任務 {t['task_id'][:4]} {kind} {seconds}s {opts}")
         return t["task_id"]
+
+    def suspend(self, node, seconds):
+        """使用者暫停節點，seconds 秒後恢復（Master 剛好關著就等它開）"""
+        if not self.dispatcher or self.repo.get_device(node.device_id)["status"] != "ACTIVE":
+            return
+        self.log(f"使用者暫停 {node.name} {seconds:g} 秒")
+        self.registry.suspend(node.device_id, "owner", "模擬暫停")
+        self._check()
+
+        def resume():
+            if not self.dispatcher:
+                self.at(20, resume)
+                return
+            self.log(f"使用者恢復 {node.name}")
+            self.registry.resume(node.device_id, "owner", "模擬恢復")
+            self._check()
+        self.at(seconds, resume)
 
     def cancel(self, tid):
         t = self.tasks.get(tid)
@@ -688,8 +714,15 @@ def _schedule_faults(w: World, end: float):
             w.cancel(r.choice(list(w.plan)))
     down = lambda: r.choice((r.uniform(.5, 8), r.uniform(10, 120), r.uniform(310, 700)))        # noqa: E731  很快回來／一陣子／離線超過 5 分鐘
 
+    pause = random.Random(f"suspend{w.seed}")                  # 另外一條亂數：不動到原本的故障安排
+
     def moment(name, n):
         """剛接受、剛開始、剛做完的那幾秒出事，最容易弄丟東西"""
+        if name == "uploading":                                 # 傳回中暫停節點
+            if w.now <= T0 + end and pause.random() < .7:
+                secs = pause.choice((.5, 6, 60, pause.uniform(1, 300)))
+                w.at(pause.uniform(0, .2), lambda: w.suspend(n, secs))
+            return
         if w.now > T0 + end or r.random() > (.35 if name == "finished" else .15):
             return
         soon = r.uniform(.01, 3)
@@ -757,6 +790,7 @@ def run_seed(seed: int) -> dict:
             return {"seed": seed, "steps": len(w.trace), "settle": w.now - stopped, "digest": w.digest(), "tasks": count,
                     "lost": sum(1 for (s, e), _ in w.seen_a.values() if e == "NODE_LOST_TASK"),
                     "stale": sum("'stale': True" in x for x in w.trace), "unknown": sum("→ UNKNOWN" in x for x in w.trace),
+                    "returning_lost": sum("UPLOADING → UNKNOWN" in x for x in w.trace),
                     "ends": sorted(w.seen_t.values()), "trace": w.trace}
     finally:
         w.close()
@@ -879,7 +913,7 @@ def main():
             for s in x["ends"]:
                 ends[s] = ends.get(s, 0) + 1
         print("故障停止後多久全部結束（秒）：", percentiles([x["settle"] for x in good]))
-        keys = ("tasks", "steps", "lost", "stale", "unknown")
+        keys = ("tasks", "steps", "lost", "stale", "unknown", "returning_lost")
         print("合計：", {k: sum(x[k] for x in good) for k in keys}, "任務結局：", ends)
     sys.exit(1 if bad else 0)
 
