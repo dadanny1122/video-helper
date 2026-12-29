@@ -133,8 +133,9 @@ class DeviceRegistry:
 
     def registration_status(self, device_id: str, token: str) -> dict:
         """Worker 輪詢；核准後憑證只給一次"""
-        reg = self.repo.registration_by_token(device_id, token)
+        # 先讀裝置、再讀註冊：核准是一個交易同時改兩邊，先讀到「已核准」就一定讀得到憑證；反過來會拿到舊註冊配新狀態
         dev = self.repo.get_device(device_id)
+        reg = self.repo.registration_by_token(device_id, token)
         if not reg or not dev:
             raise NexusError("REGISTRATION_NOT_FOUND")
         st = DeviceStatus(dev["status"])

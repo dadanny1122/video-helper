@@ -423,3 +423,25 @@ def test_silent_client_does_not_block_others(master, worker_factory):
     finally:
         for s in silent:
             s.close()
+
+
+def test_approve_between_the_two_reads_of_a_poll(master, worker_factory):
+    """核准剛好落在查詢的兩次讀取之間：這次回 PENDING、下一次拿到憑證（不能回「找不到註冊」，節點會以為被拒絕）"""
+    w = worker_factory("pc-race")
+    w.register(master.registry.pair.new())
+    repo = master.registry.repo
+    real = {n: getattr(repo, n) for n in ("get_device", "registration_by_token")}
+
+    def approve_after_first_read(name):
+        def read(*a, **kw):
+            row = real[name](*a, **kw)
+            for n, f in real.items():                   # 只插一次；核准自己的讀取不受影響
+                setattr(repo, n, f)
+            master.registry.approve(w.device_id, "owner", "ok")
+            return row
+        return read
+
+    for n in real:                                      # 不管先讀哪一個，核准都插在它後面
+        setattr(repo, n, approve_after_first_read(n))
+    assert master.registry.registration_status(w.device_id, w.token)["status"] == "PENDING"
+    assert master.registry.registration_status(w.device_id, w.token)["certificate_pem"]
