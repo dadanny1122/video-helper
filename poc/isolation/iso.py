@@ -97,14 +97,15 @@ def fetch(p):
     if p.get("truststore"):
         import truststore
         ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    t0, h, n = time.perf_counter(), hashlib.sha256(), 0
+    t0, c0, h, n = time.perf_counter(), time.process_time(), hashlib.sha256(), 0
     with urllib.request.urlopen(p["url"], timeout=30, context=ctx if p["url"].startswith("https:") else None) as r, \
             open(os.path.join(p["ws"]["output"], "big.bin"), "wb") as f:
         while b := r.read(1 << 18):
             h.update(b)
             f.write(b)
             n += len(b)
-    return {"bytes": n, "sha256": h.hexdigest(), "secs": round(time.perf_counter() - t0, 3)}
+    return {"bytes": n, "sha256": h.hexdigest(), "secs": round(time.perf_counter() - t0, 3),
+            "cpu": round(time.process_time() - c0, 3)}
 
 
 def ytdlp(p):
@@ -170,7 +171,7 @@ class Outer:
                 f.write("not-a-real-secret")
         self.listen = Listener()
         self.listen.start()
-        self.box, self.tag = None, tag
+        self.box, self.tag, self.where = None, tag, "profile"
         self.r = {"windows": sys.getwindowsversion().build if WIN else 0, "frozen": frozen, "admin": False}
         if WIN:
             import ctypes
@@ -194,6 +195,9 @@ class Outer:
                 with jobs.Job(jobs.JobLimits()) as job:
                     if boxed:
                         self.box.allow(ws.path, "M")
+                        env = self.box.env_for(env, ws, self.where)
+                        if do == "show_env":
+                            args = [os.path.join(os.environ["SYSTEMROOT"], "System32", "cmd.exe"), "/d", "/c", "set"]
                         rc, out, secs = self.box.spawn_wait(args, cwd=ws.tmp, env=env, job=job, timeout=timeout)
                     else:
                         t0 = time.perf_counter()
@@ -209,6 +213,10 @@ class Outer:
                 if left:
                     return {"error": f"還有 {left} 個程序沒停"}
             text = out.decode("utf-8", "replace")
+            if do == "show_env":
+                real = os.environ["LOCALAPPDATA"].lower()
+                got = dict(x.split("=", 1) for x in text.splitlines() if "=" in x)
+                return {k: got.get(k, "").lower().replace(real, "<LocalAppData>") for k in ("LOCALAPPDATA", "TEMP", "TMP")}
             for line in reversed(text.splitlines()):
                 if line.startswith("@@"):
                     return {**json.loads(line[2:]), "total": round(secs, 3)}
@@ -241,8 +249,19 @@ class Outer:
         if WIN:
             import box
             self.box = box.Box("VideoHelper.IsoSpike." + self.tag[-8:])
-            r["boxed_no_grant"] = self.run(True, "start").get("error", "ok")        # 沒給權限時開不開得起來
+            r["env"] = {}
+            for w in ("broken", "profile"):                                 # 證明原因：同一個容器，只差 LOCALAPPDATA
+                self.where = w
+                r["env"][w] = self.run(True, "show_env")
+            r["no_grant"] = self.run(True, "start").get("error", "ok")               # 沒給 EXE 權限時開不開得起來
             self.box.allow(self.exe, "RX")
+            r["temp"] = {}
+            for w in ("broken", "workspace", "profile"):                    # 最後一個成功的留著用；profile 是首選
+                self.where = w
+                x = self.run(True, "start")
+                r["temp"][w] = "ok" if "error" not in x else (x["error"] + " " + x.get("tail", "")[-200:]).strip()
+            self.where = next((w for w in ("profile", "workspace") if r["temp"][w] == "ok"), "profile")
+            r["used"] = self.where
         before = self.listen.hits
         r["boxed"] = self.run(True, "survey")
         time.sleep(.5)
@@ -253,15 +272,20 @@ class Outer:
         r["truststore_boxed"] = self.run(True, "fetch", url=base + "/index.m3u8", truststore=True)
         for name, b in (("plain", False), ("boxed", True)):
             r["start_" + name] = [self.run(b, "start").get("total") for _ in range(3)]
-        speed = {"plain": [], "boxed": []}
+        speed, cpu = {"plain": [], "boxed": []}, {"plain": [], "boxed": []}
+        self.run(False, "fetch", url=BIG[0], timeout=300)                   # 先抓一次不算，免得第一個吃虧
         for i in range(self.a.rounds):
             for name in (("plain", "boxed") if i % 2 else ("boxed", "plain")):       # 輪流先跑，不讓先後影響
                 x = self.run(name == "boxed", "fetch", url=BIG[0], timeout=300)
                 speed[name].append(x["secs"] if x.get("sha256") == BIG[1] else x.get("error", "內容不對"))
-        r["speed"] = speed
+                cpu[name].append(x.get("cpu"))
+        r["speed"], r["cpu"] = speed, cpu
 
     def judge(self):
         r, bad = self.r, []
+        if "error" in r["boxed"] or "error" in r["plain"]:                  # 根本沒開起來，不要說成「沒擋住」
+            r["bad"] = [f"{k} 沒開起來：{r[k]}" for k in ("plain", "boxed") if "error" in r[k]]
+            return
         for k in MUST_BLOCK:
             if not WIN and k not in r["plain"]:
                 continue
@@ -292,6 +316,8 @@ class Outer:
             self.box.close()
             if self.box.granted:
                 note("檔案權限沒有還原")
+            if self.box.folder_left:
+                note("容器的資料夾沒刪掉")
         self.undo_trial()
         for k in ("home", "beside_exe"):
             if os.path.exists(self.paths[k]):

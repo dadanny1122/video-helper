@@ -34,9 +34,12 @@ def _api():
     k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(SECURITY_ATTRIBUTES),
                                 wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     k32.CreateFileW.restype = wintypes.HANDLE
+    e = ctypes.WinDLL("userenv")
+    e.GetAppContainerFolderPath.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
+    e.GetAppContainerFolderPath.restype = ctypes.c_long
     adv.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     adv.ConvertSidToStringSidW.restype = wintypes.BOOL
-    return k32, adv
+    return k32, adv, e
 
 
 class Box(A.Container):
@@ -45,12 +48,36 @@ class Box(A.Container):
     def __init__(self, name):
         self.granted = []
         super().__init__(name)
-        self.k32b, self.advb = _api()
+        self.profile = name
+        self.k32b, self.advb, self.envb = _api()
         p = ctypes.c_void_p()
         if not self.advb.ConvertSidToStringSidW(self.sid, ctypes.byref(p)):
             raise A.ProbeError(f"拿不到容器的 SID 字串（{ctypes.get_last_error()}）")
         self.sid_text = ctypes.wstring_at(p.value)
         self.k32.LocalFree(p)
+        q = ctypes.c_void_p()                       # …\\AppData\\Local\\Packages\\<名稱>\\AC，Windows 建容器時就開好、容器可讀寫
+        self.folder = ""
+        if self.envb.GetAppContainerFolderPath(self.sid_text, ctypes.byref(q)) >= 0 and q.value:
+            self.folder = ctypes.wstring_at(q.value)
+            ctypes.windll.ole32.CoTaskMemFree(q)
+
+    def env_for(self, env, ws, where="profile"):
+        """Windows 開容器裡的程式時，會把 LOCALAPPDATA、TEMP、TMP 改成
+        <給它的 LOCALAPPDATA>\\Packages\\<名稱>\\AC（\\Temp），不管我們原本給什麼。那個位置不存在的話，
+        單一 EXE 解壓縮會退回用「.」，python312.dll 就載入失敗（第一次 CI 就是這樣）。
+
+        profile：給真的 LOCALAPPDATA，用 Windows 幫容器開好的資料夾，刪容器時一起刪（路徑也短）
+        workspace：指到工作資料夾，自己先把位置開好；broken：照舊（重現問題用）"""
+        env = dict(env)
+        if where == "profile":
+            if not self.folder:
+                raise A.ProbeError("拿不到容器的資料夾")
+            env["LOCALAPPDATA"] = os.environ["LOCALAPPDATA"]
+            os.makedirs(os.path.join(self.folder, "Temp"), exist_ok=True)
+        elif where == "workspace":
+            env["LOCALAPPDATA"] = ws.tmp
+            os.makedirs(os.path.join(ws.tmp, "Packages", self.profile, "AC", "Temp"), exist_ok=True)
+        return env
 
     def _icacls(self, *args):
         exe = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "icacls.exe")
@@ -136,3 +163,5 @@ class Box(A.Container):
                 left.append(p)
         self.granted = left
         super().close()
+        top = os.path.dirname(self.folder) if self.folder else ""
+        self.folder_left = bool(top) and os.path.basename(top).lower() == self.profile.lower() and os.path.exists(top)
