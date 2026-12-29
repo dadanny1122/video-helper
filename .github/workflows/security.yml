@@ -18,6 +18,7 @@ on:
       - '.github/webui_fake.js'
       - '.github/i18n_check.py'
       - '.github/userscript_i18n_test.js'
+      - '.github/userscript_autoskip_test.js'
       - '.github/userscript_report_test.js'
       - '.github/userscript_mobile_test.js'
       - '.github/userscript_later_test.js'
@@ -78,6 +79,8 @@ jobs:
           node .github/userscript_i18n_test.js video-helper.user.js webui-shots/userscript-en
       - name: Phone layout test (Pixel emulation, download, panic gestures)
         run: node .github/userscript_mobile_test.js video-helper.user.js
+      - name: Ad-skip test (only inside the player, never the main video)
+        run: node .github/userscript_autoskip_test.js video-helper.user.js
       - name: Report button test (no video URL leaks)
         run: node .github/userscript_report_test.js video-helper.user.js
       - name: Download-later test (only page URL and title are sent)
