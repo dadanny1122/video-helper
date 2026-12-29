@@ -13,6 +13,7 @@
 """
 import contextlib
 import os
+import re
 import shutil
 import socket
 import sys
@@ -100,6 +101,9 @@ def uninstall_net_guard():
         _installed.clear()
 
 
+FRAGMENT_FAILED = re.compile(r"\[download\] got error: .*giving up after|fragment \d+ not found", re.I | re.S)
+
+
 # ---------- 錯誤分類（跟電腦版 classify_error 同精神：重試有沒有用） ----------
 def classify(msg: str) -> tuple[str, bool]:
     m = (msg or "").lower()
@@ -112,6 +116,8 @@ def classify(msg: str) -> tuple[str, bool]:
         return "SITE_REFUSED", False                  # 網站擋程式（例如 Pornhub 對非瀏覽器回 410）：重試也沒用
     if any(k in m for k in ("no space left", "not enough space", "errno 28", "disk full")):
         return "DISK_FULL", False
+    if FRAGMENT_FAILED.search(m):                     # 下載到一半缺了一片（就算是 404）：重試會重新拿清單
+        return "NETWORK", True
     if any(k in m for k in ("404", "not found", "has been removed", "video unavailable", "is unavailable",
                             "private video", "has been deleted", "no longer available")):
         return "NOT_FOUND", False
@@ -149,6 +155,7 @@ def build_opts(ws: dict, quality: str, max_bytes: int, hook, *, referer: str | N
         "proxy": "",                                   # 不用系統代理
         "cookiefile": None, "cachedir": False,
         "socket_timeout": 30, "retries": 3, "fragment_retries": 5,
+        "skip_unavailable_fragments": False,          # 缺一片就算失敗；預設是跳過，影片會變短卻回報成功
         "max_filesize": max_bytes,
         "progress_hooks": [hook],
         # V3.1：直接下載瀏覽器交來的影片位址（不開網頁）：一定用通用下載器、帶 Referer、檔名用瀏覽器給的標題
@@ -263,6 +270,8 @@ def run_video_download(params: dict, ws: dict, *, emit, error_cls, ydl_cls=None,
         else:
             code, retry = classify(f"{type(e).__name__}: {e}")
             msg = str(e).replace(NET_MARK, "").strip()
+            if code == "SITE_REFUSED" and FRAGMENT_FAILED.search(msg):
+                code, retry = "NETWORK", True           # 下載到一半才被拒（位址過期）：重試會拿新的位址
         if expired and code != "DISK_FULL":
             if code in ("SITE_REFUSED", "NOT_FOUND", "INVALID_INPUT", "ADAPTER_ERROR"):
                 code, retry = "SITE_REFUSED", False     # 網頁也拿不到：只能請使用者重新交

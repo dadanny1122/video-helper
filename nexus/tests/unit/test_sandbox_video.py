@@ -1,7 +1,9 @@
 """V3 PR5：沙箱裡的 video.download——socket 層網路檢查、錯誤分類、yt-dlp 設定（用假的 YoutubeDL，開發環境連不到真網站）"""
+import http.server
 import os
 import socket
 import sys
+import threading
 
 import pytest
 
@@ -347,3 +349,114 @@ def test_media_mode_sends_browser_user_agent(tmp_path):
     ws = Workspace(str(tmp_path))
     o = video.build_opts({"output": ws.output, "tmp": ws.tmp}, "best", 1, lambda d: None, referer="https://www.pornhub.com/x")
     assert o["http_headers"]["User-Agent"].startswith("Mozilla/5.0") and "Chrome" in o["http_headers"]["User-Agent"]
+
+
+# ---------- T10：缺切片不能回報成功（真的 yt-dlp＋本機假影片伺服器） ----------
+SEGMENTS = 15
+SEG = b"x" * 1000
+
+
+@pytest.fixture
+def hls(monkeypatch):
+    """回傳 run(broken, media=...)：broken＝{"media"／"page": (壞掉的切片編號, HTTP 狀態)}。
+    只把網址換成本機伺服器，下載用的是 build_opts＋真的 yt-dlp。"""
+    yt_dlp = pytest.importorskip("yt_dlp")
+    broken = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            _, side, name = self.path.split("/")
+            if name == "index.m3u8":
+                lines = ["#EXTM3U", "#EXT-X-TARGETDURATION:4", "#EXT-X-PLAYLIST-TYPE:VOD"]
+                for i in range(SEGMENTS):
+                    lines += ["#EXTINF:4,", f"{i}.ts"]
+                body = "\n".join(lines + ["#EXT-X-ENDLIST"]).encode()
+            else:
+                missing, status = broken.get(side, ((), 404))
+                if int(name.split(".")[0]) in missing:
+                    self.send_error(status)
+                    return
+                body = SEG
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    opened = []
+
+    class Y(yt_dlp.YoutubeDL):
+        def __init__(self, opts):
+            super().__init__({**opts, "fixup": "never", "fragment_retries": 1, "retries": 1})
+
+        def extract_info(self, url, *a, **k):
+            side = "media" if url == PH_MEDIA else "page"
+            opened.append(side)
+            return super().extract_info(f"{base}/{side}/index.m3u8", *a, **k)
+
+    # 本機伺服器不在網站清單裡：網路檢查另外有測試，這裡關掉
+    monkeypatch.setattr(video, "install_net_guard", lambda **_: None)
+    monkeypatch.setattr(video.guard, "static_check", lambda u, **_: "www.pornhub.com")
+
+    def run(tmp_path, what=None, *, media=True):
+        broken.clear()
+        broken.update(what or {})
+        opened.clear()
+        ws = Workspace(str(tmp_path))
+        try:
+            out = video.run_video_download({"url": PH_PAGE, **({"media_url": PH_MEDIA} if media else {})},
+                                           {"output": ws.output, "tmp": ws.tmp}, emit=lambda *a, **k: None,
+                                           error_cls=ChildError, ydl_cls=Y)
+        except ChildError as e:
+            out = e
+        sizes = [os.path.getsize(os.path.join(ws.output, n)) for n in os.listdir(ws.output)]
+        return out, list(opened), sizes
+
+    yield run
+    server.shutdown()
+    server.server_close()
+
+
+def test_complete_hls_video_succeeds(tmp_path, hls):
+    out, opened, sizes = hls(tmp_path)
+    assert isinstance(out, dict) and opened == ["media"] and sizes == [SEGMENTS * len(SEG)]
+
+
+@pytest.mark.parametrize("missing", [(0,), (7,), (14,), (3, 4, 5, 6, 7)], ids=["head", "middle", "tail", "five"])
+def test_missing_fragment_is_a_retryable_failure(tmp_path, hls, missing):
+    out, _, sizes = hls(tmp_path, {"media": (missing, 404)})
+    assert isinstance(out, ChildError), sizes
+    assert (out.code, out.retryable) == ("NETWORK", True) and sizes == []
+
+
+@pytest.mark.parametrize("status", [403, 410])
+def test_fragments_refused_midway_reopens_page(tmp_path, hls, status):
+    """第 8 片起位址過期：改開網頁拿新位址，拿到完整影片"""
+    out, opened, sizes = hls(tmp_path, {"media": (range(7, SEGMENTS), status)})
+    assert opened == ["media", "page"] and isinstance(out, dict) and sizes == [SEGMENTS * len(SEG)]
+
+
+@pytest.mark.parametrize("media", [True, False], ids=["media_url", "page_only"])
+def test_fragments_refused_midway_never_saves_short_video(tmp_path, hls, media):
+    refused = (range(7, SEGMENTS), 403)
+    out, opened, sizes = hls(tmp_path, {"media": refused, "page": refused}, media=media)
+    assert opened == (["media", "page"] if media else ["page"])
+    assert isinstance(out, ChildError), sizes
+    assert (out.code, out.retryable) == ("NETWORK", True) and sizes == []
+
+
+@pytest.mark.parametrize("msg,code,retry", [
+    ("ERROR: fragment 1 not found, unable to continue", "NETWORK", True),
+    ("ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 5 retries", "NETWORK", True),
+    ("ERROR: \r[download] Got error: HTTP Error 429: Too Many Requests. Giving up after 5 retries",
+     "RATE_LIMITED", True),
+    ("ERROR: \r[download] Got error: [Errno 28] No space left on device. Giving up after 5 retries",
+     "DISK_FULL", False),
+])
+def test_fragment_errors_are_classified(msg, code, retry):
+    assert video.classify(msg) == (code, retry)
