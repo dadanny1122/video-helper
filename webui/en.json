@@ -582,6 +582,7 @@
   "網站伺服器出錯（5xx）": "Site server error (5xx)",
   "網站拒絕存取（403）": "Access denied by the site (403)",
   "網站自己的": "The site's own",
+  "資料夾不見了": "Folder is missing",
   "網路不穩": "Unstable network",
   "網速紀錄": "Speed record",
   "網速紀錄已清除": "Speed record cleared",

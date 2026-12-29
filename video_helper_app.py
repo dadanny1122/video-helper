@@ -1684,6 +1684,11 @@ ERROR_RULES = (
      "硬碟空間不足", False, 0, "清出空間後按「▶ 繼續」"),
     ("http_429", r"\b429\b|too many requests",
      "請求太頻繁（429）", True, 90, ""),
+    # 下面兩條要排在 404 前面：yt-dlp 的「ffmpeg not found」不是影片不存在
+    ("ffmpeg", r"ff(?:mpeg|probe)\b[^.:]{0,30}\bnot (?:found|installed)",
+     "影片處理失敗", False, 0, "原始檔已保留；把錯誤日誌回報給作者"),
+    # 只靠 Windows 錯誤代碼認（WIN_ERRORS）。資料夾真的不在時 on_download_error 會先暫停佇列；這裡是「還在」的情形，試幾次
+    ("folder_gone", r"(?!)", "資料夾不見了", True, 10, ""),
     ("http_410", r"\b410\b",
      "網站擋下載程式（410）", False, 0, "請到影片網頁按「⬇ 下載」→「🖥 送到電腦版」，不要直接貼網址"),
     ("http_403", r"\b40[13]\b|forbidden|login required|需要登入",
@@ -1704,11 +1709,18 @@ ERROR_RULES = (
 )
 
 
+# Windows 的錯誤訊息跟著系統語言走（中文系統沒有英文關鍵字），所以先看代碼
+WIN_ERRORS = {**dict.fromkeys((10050, 10051, 10052, 10053, 10054, 10061, 10064, 10065), "network"),
+              10060: "timeout", **dict.fromkeys((3, 21, 53), "folder_gone")}
+
+
 def classify_error(msg):
-    """錯誤訊息 → {kind, label, retry, base, hint}；認不出來的保守重試 1 次"""
+    """錯誤訊息 → {kind, label, retry, base, hint}；先看 Windows 錯誤代碼，再看文字；認不出來的保守重試 1 次"""
     low = str(msg).lower()
+    codes = [getattr(msg, "winerror", None), *map(int, re.findall(r"winerror (\d+)", low))]
+    by_code = next((WIN_ERRORS[c] for c in codes if c in WIN_ERRORS), None)
     for kind, pat, label, retry, base, hint in ERROR_RULES:
-        if re.search(pat, low):
+        if (kind == by_code) if by_code else re.search(pat, low):
             return {"kind": kind, "label": label, "retry": retry, "base": base, "hint": hint,
                     "max": RETRY_MAX_NET if kind in ("timeout", "network") else RETRY_MAX}
     return {"kind": "unknown", "label": "不明錯誤", "retry": True, "base": 30, "hint": "", "max": 1}

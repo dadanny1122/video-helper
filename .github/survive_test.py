@@ -5,6 +5,7 @@ python .github/survive_test.py [只跑名字含這些字的題目…]
 ・設定／紀錄／佇列被別的程式鎖住：等一下；還是不行就結束，硬碟上的內容一個字都不改
 ・設定檔某一欄型別不對：那一欄用預設值，原檔留 .bad
 ・匯入備份：型別不對整個拒絕；要嘛全做、要嘛都不做
+・Windows 的網路錯誤：看錯誤代碼認（中文系統的訊息沒有英文關鍵字），斷線逾時重試 8 次
 
 每一題自己開一個子程式，資料夾、設定全在暫存目錄（HOME 也換掉，不會碰到真正的「下載」資料夾）。
 """
@@ -127,6 +128,99 @@ TESTS = []
 def ok(cond, what):
     if not cond:
         raise AssertionError(what)
+
+
+# ---------- Windows 的錯誤代碼（中文系統的訊息沒有英文關鍵字） ----------
+
+WIN_NET = """
+10053|連線已被您主機上的軟體中止。|An established connection was aborted by the software in your host machine|network
+10054|遠端主機已強制關閉一個現存的連線。|An existing connection was forcibly closed by the remote host|network
+10060|連線嘗試失敗，因為連線對象有一段時間並未正確回應。|A connection attempt failed because the connected party did not properly respond|timeout
+10061|無法連線，因為目標電腦拒絕連線。|No connection could be made because the target machine actively refused it|network
+10051|通訊端操作嘗試連線到一個無法連線的網路。|A socket operation was attempted to an unreachable network|network
+10065|通訊端操作嘗試連線到一個無法連線的主機。|A socket operation was attempted to an unreachable host|network
+"""
+
+
+@test
+def windows_error_table():
+    r = child(r'''
+rows = [
+    ("[WinError 10050] 通訊端操作遇到網路已停止運作。", "network"),
+    ("[WinError 10052] 由於保持作用的活動偵測到失敗，所以連線已中斷。", "network"),
+    ("<urlopen error [WinError 10064] 通訊端操作失敗，因為目的地主機已停止運作。>", "network"),
+    ("ERROR: [download] Got error: [WinError 10054] 遠端主機已強制關閉一個現存的連線。", "network"),
+    ("ERROR: unable to download video data: <urlopen error [WinError 10060] 連線嘗試失敗>", "timeout"),
+    ("[WinError 3] 系統找不到指定的路徑。: 'E:\\Videos'", "folder_gone"),
+    ("[WinError 21] 裝置尚未就緒。", "folder_gone"),
+    ("[WinError 53] 找不到網路路徑。: '\\\\nas\\v'", "folder_gone"),
+    (OSError(0, "連線已中止", None, 10053) if os.name == "nt" else "[WinError 10053] x", "network"),
+    ("ffprobe and ffmpeg not found. Please install or provide the path using --ffmpeg-location", "ffmpeg"),
+    ("ERROR: ffmpeg not found. Please install", "ffmpeg"),
+    ("You have requested merging of multiple formats but ffmpeg is not installed", "ffmpeg"),
+    # 其他分類不變
+    ("HTTP Error 404: Not Found", "http_404"),
+    ("HTTP Error 403: Forbidden", "http_403"),
+    ("HTTP Error 410: Gone", "http_410"),
+    ("HTTP Error 429: Too Many Requests", "http_429"),
+    ("HTTP Error 503: Service Unavailable", "http_5xx"),
+    ("[Errno 28] No space left on device", "disk_full"),
+    ("[WinError 112] 磁碟空間不足。", "disk_full"),
+    ("The read operation timed out", "timeout"),
+    ("Connection reset by peer", "network"),
+    ("[Errno 11001] getaddrinfo failed", "network"),
+    ("ERROR: Unsupported URL: https://example.test/", "invalid_url"),
+    ("ERROR: Postprocessing: ffmpeg exited with code 1", "ffmpeg"),
+    ("[Errno 13] Permission denied: 'C:\\x.mp4'", "unknown"),
+    ("[WinError 5] 存取被拒。", "unknown"),
+    ("[WinError 100540] x", "unknown"),
+]
+out(n=len(rows), wrong=[[str(m), k, a.classify_error(m)["kind"]] for m, k in rows if a.classify_error(m)["kind"] != k])
+''')
+    ok(r["n"] >= 20 and not r["wrong"], f"分類不對（訊息, 應該, 實際）：{r['wrong']}")
+
+
+@test
+def windows_network_errors_retry_eight_times():
+    r = child(r'''
+base_settings()
+r, app, host = open_app()
+app.queue_paused = True
+got = []
+for i, line in enumerate(x for x in WIN_NET.strip().splitlines()):
+    code, zh, en, kind = line.split("|")
+    for lang, m in (("zh", zh), ("en", en)):
+        t = task(app, len(got), good)
+        n = 0
+        while t["status"] != a.FAILED and n < 20:
+            t["status"] = a.RUNNING
+            app.on_download_error((t["id"], f"<urlopen error [WinError {code}] {m}>"))
+            n += t["status"] == a.RETRY_WAIT
+        got.append([code, lang, n, a.classify_error(f"[WinError {code}] {m}")["kind"] == kind])
+out(got=got)
+'''.replace("WIN_NET.strip()", repr(WIN_NET.strip()) + ".strip()"))
+    ok(len(r["got"]) == 12 and all(n == 8 and k for _, _, n, k in r["got"]), f"（代碼, 語言, 重試次數, 分類對）：{r['got']}")
+
+
+@test
+def folder_error_code_while_folder_is_there():
+    r = child(r'''
+base_settings()
+r, app, host = open_app()
+drain(r, .8)
+calls, real = [], app.download_fn
+def flaky(url, f, folder, **k):
+    if "abc1/" in url:
+        calls.append(1)
+        raise OSError("[WinError 53] 找不到網路路徑。")
+    return real(url, f, folder, **k)
+app.download_fn = flaky
+t = task(app, 1, good); u = task(app, 2, good)
+drain(r, 25, lambda: t["status"] == a.FAILED and u["status"] == a.DONE)
+out(calls=len(calls), status=[t["status"], u["status"]], paused=app.queue_paused, note=[str(h.get("error")) for h in app.history.items])
+''')
+    ok(r["calls"] == 4 and r["status"] == ["失敗", "完成"] and not r["paused"], f"資料夾明明在：試幾次就好，不能讓整個佇列停住：{r}")
+    ok("資料夾不見了" in str(r["note"]), f"失敗原因沒說清楚：{r}")
 
 
 # ---------- 下載資料夾不見了 ----------
