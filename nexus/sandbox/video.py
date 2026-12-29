@@ -11,6 +11,7 @@
   ・不用系統代理、不讀 Cookie、不寫快取
 誠實說明：這是 Python 程式自己擋，不是 OS 防火牆。
 """
+import contextlib
 import os
 import shutil
 import socket
@@ -31,6 +32,7 @@ QUALITY_FORMATS = {
     "720": "bv*[height<=720]+ba/b[height<=720]/b",
     "480": "bv*[height<=480]+ba/b[height<=480]/b",
 }
+EXPIRED_MEDIA = "影片位址過期了，請在網頁上重新交一次。原始訊息："
 
 
 class GuardBlocked(OSError):
@@ -162,6 +164,18 @@ def _safe_title(t: str) -> str:
     return sanitize_filename(str(t))[:100].replace("%", "%%") or "video"
 
 
+def _clear(ws: dict):
+    """改開網頁重下載之前，丟掉用舊位址下到一半的東西（只清這個任務自己的工作資料夾）"""
+    for d in (ws["output"], ws["tmp"]):
+        with os.scandir(d) as it:
+            for e in list(it):
+                if e.is_dir(follow_symlinks=False):
+                    shutil.rmtree(e.path, ignore_errors=True)
+                else:
+                    with contextlib.suppress(OSError):
+                        os.remove(e.path)
+
+
 def run_video_download(params: dict, ws: dict, *, emit, error_cls, ydl_cls=None, resolve_override=None) -> dict:
     url = str(params.get("url", ""))
     media = params.get("media_url")
@@ -199,11 +213,11 @@ def run_video_download(params: dict, ws: dict, *, emit, error_cls, ydl_cls=None,
     if ydl_cls is None:
         import yt_dlp
         ydl_cls = yt_dlp.YoutubeDL
-    try:
-        opts = build_opts(ws, quality, max_bytes, hook, referer=url if media else None,
-                          title=params.get("title") if media else None)
+    def fetch(target: str, referer: str | None) -> dict:
+        """下載一次。referer 有值＝target 是瀏覽器交來的影片位址；None＝開網頁"""
+        opts = build_opts(ws, quality, max_bytes, hook, referer=referer, title=params.get("title") if media else None)
         with ydl_cls(opts) as ydl:
-            info = ydl.extract_info(str(media) if media else url, download=False)
+            info = ydl.extract_info(target, download=False)
             if not isinstance(info, dict):
                 raise error_cls("NOT_FOUND", "找不到影片資訊")
             if info.get("_type") in ("playlist", "multi_video"):
@@ -224,13 +238,35 @@ def run_video_download(params: dict, ws: dict, *, emit, error_cls, ydl_cls=None,
             if size > max_bytes:
                 raise error_cls("TOO_BIG", f"檔案太大（約 {size // (1 << 20)} MB）")
             ydl.process_ie_result(info, download=True)
-    except error_cls:
-        raise
+        return info
+
+    expired = False                                     # 影片位址被拒、已經改開網頁
+    try:
+        if not media:
+            info = fetch(url, None)
+        else:
+            try:
+                info = fetch(str(media), url)
+            except error_cls:
+                raise
+            except Exception as e:
+                if classify(f"{type(e).__name__}: {e}")[0] != "SITE_REFUSED":
+                    raise
+                expired = True                          # 位址過期（403／410…）→ 用網頁網址再試一次
+                _clear(ws)
+                info = fetch(url, None)
     except Exception as e:                              # yt-dlp 的 DownloadError 等：照訊息分類
-        code, retry = classify(f"{type(e).__name__}: {e}")
-        msg = str(e).replace(NET_MARK, "").strip()
-        if code == "SITE_REFUSED" and media:
-            msg = "影片位址過期或被網站拒絕（瀏覽器給的位址有時效，也可能只能在同一個網路用），請重新從瀏覽器送。原始訊息：" + msg
+        if isinstance(e, error_cls):
+            if not expired or e.code == "TOO_BIG":
+                raise
+            code, retry, msg = e.code, e.retryable, e.message
+        else:
+            code, retry = classify(f"{type(e).__name__}: {e}")
+            msg = str(e).replace(NET_MARK, "").strip()
+        if expired and code != "DISK_FULL":
+            if code in ("SITE_REFUSED", "NOT_FOUND", "INVALID_INPUT", "ADAPTER_ERROR"):
+                code, retry = "SITE_REFUSED", False     # 網頁也拿不到：只能請使用者重新交
+            msg = EXPIRED_MEDIA + msg
         elif code == "SITE_REFUSED":
             msg = ("網站拒絕讓程式直接開網頁（不是瀏覽器）。Pornhub 等網站會這樣：請在瀏覽器的下載面板按"
                    "「🖧 交給節點」（瀏覽器會把影片位址一起交過來），或改用「送到電腦版」。原始訊息：" + msg)

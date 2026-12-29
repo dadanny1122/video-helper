@@ -47,6 +47,7 @@ FILE_TASKS = ("video.download", "test.file")
 RECONCILE_GRACE_SECONDS = 45
 # Master 重開後，先等節點把關機期間做完的結果補送過來（節點最多 30 秒試一次），再判斷之前接的任務有沒有逾時
 BOOT_GRACE_SECONDS = 120
+SLEEP_GAP_SECONDS = 30                   # 兩次清查隔這麼久（平常每秒一次）＝電腦睡過或卡住 → 當成剛開機，一樣先等補送
 CANCEL_REQUESTED = "CANCEL_REQUESTED"    # UNKNOWN 任務的 error_code：失聯前使用者已經按了取消（節點回來不能重跑它）
 
 
@@ -86,6 +87,7 @@ class Dispatcher:
         self.on_returned = None
         self._nudged = {}
         self.booted_at = _now().replace(microsecond=0)     # 資料庫的時間只到秒，比較時要一樣
+        self._swept_at = None
 
     # ---------- 背景迴圈：排程＋清查 ----------
     def start(self):
@@ -486,6 +488,10 @@ class Dispatcher:
     def sweep(self, now: dt.datetime | None = None):
         now = now or _now()
         changed = []
+        if self._swept_at and (now - self._swept_at).total_seconds() > SLEEP_GAP_SECONDS:
+            log.info("兩次清查隔了 %.0f 秒（電腦睡眠或卡住），先等節點補送再判斷逾時", (now - self._swept_at).total_seconds())
+            self.booted_at = now.replace(microsecond=0)
+        self._swept_at = now
         # 1) 派出去沒 ACK、lease 過期 → 收回（確定沒開始）
         for t in self.tr.list_tasks([S.DISPATCHED.value]):
             a = self.tr.get_attempt(t["current_attempt_id"]) if t["current_attempt_id"] else None
@@ -506,13 +512,13 @@ class Dispatcher:
                 continue
             limit = json.loads(t["manifest_json"])["limits"]["max_runtime_seconds"]
             if parse_utc(a["accepted_at"]) < self.booted_at and (now - self.booted_at).total_seconds() < BOOT_GRACE_SECONDS:
-                continue                                  # Master 關機期間它可能早就做完了，等它補送
+                continue                                  # Master 關機／睡眠期間它可能早就做完了，等它補送
             if (now - parse_utc(a["accepted_at"])).total_seconds() > limit + TIMEOUT_GRACE_SECONDS:
                 self.timeout_cancels.setdefault(a["device_id"], {})[t["task_id"]] = a["attempt_id"]
                 changed += self._guard(lambda c, t=t, a=a: self._timeout(c, t, a))
-        # 4) 過期還在排隊的 → 取消
+        # 4) 排隊過期的 → 取消（只管從來沒開始過的；開始過、等重試的不看期限）
         for t in self.tr.list_tasks([S.QUEUED.value]):
-            if manifest.expired(json.loads(t["manifest_json"])):
+            if not t["attempt_count"] and manifest.expired(json.loads(t["manifest_json"])):
                 changed += self._guard(lambda c, t=t: self.svc._transition(
                     c, self.tr.get_task(t["task_id"], c), S.CANCELLED, "dispatcher", "任務已過期（expires_at）",
                     error_code="QUEUE_EXPIRED", error_message="排隊太久，一直沒有節點接（超過任務的有效時間）"))

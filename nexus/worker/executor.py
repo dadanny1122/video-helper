@@ -439,8 +439,7 @@ class Executor:
             return "RESOURCE_LIMIT"
         if req.get("min_disk_mb") and res.get("disk_free_mb", 0) < req["min_disk_mb"]:
             return "RESOURCE_LIMIT"
-        if manifest.expired(mf):
-            return "EXPIRED"
+        # 不看 manifest.expired：排隊期限只由 Master 判斷（開始過的任務重試時超過期限也要接）
         return ""
 
     # ---- 回報事件（每個任務自己一條連線；seq 從 start_seq 開始往上） ----
