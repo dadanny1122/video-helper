@@ -16,6 +16,7 @@ on:
       - '.github/stall_test.py'
       - '.github/resume_test.py'
       - '.github/check_test.py'
+      - '.github/awake_test.py'
       - '.github/workflows/desktop-pr.yml'
 
 permissions:
@@ -61,6 +62,10 @@ jobs:
       - name: Finished video check test
         timeout-minutes: 8
         run: python .github/check_test.py
+      # 下載時擋睡眠、結束就放開（假 API；另外用 powercfg /requests 看真的 API 一次）
+      - name: Stay awake test
+        timeout-minutes: 8
+        run: python .github/awake_test.py
       - name: Phone link test
         timeout-minutes: 8
         run: python .github/link_test.py

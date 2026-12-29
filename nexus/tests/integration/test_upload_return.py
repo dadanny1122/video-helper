@@ -247,9 +247,7 @@ def test_old_protocol_not_scheduled_for_return(m):
 
 def _raw_put(m, a, path, body: bytes, env=None, sha="0" * 64):
     from nexus.protocol.messages import envelope
-    certfile, keyfile, pw = a.store.tls_material()
-    ctx = ssl.create_default_context(cadata=a.store.ca_pem())
-    ctx.load_cert_chain(certfile, keyfile, password=pw)
+    ctx = a._auth_client()._context()      # 跟節點實際連線用同一套 TLS 設定
     c = http.client.HTTPSConnection(m.host, m.port, context=ctx, timeout=10)
     env = env or envelope(f"worker:{a.store.state['device_id']}")
     c.request("PUT", "/api/v1" + path, body=body, headers={"X-VH-Envelope": json.dumps(env), "X-VH-Chunk-SHA256": sha,

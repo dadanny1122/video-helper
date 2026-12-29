@@ -2,15 +2,17 @@
 Nexus 故障模擬器（M1，docs/nexus/12）：虛擬時間＋固定亂數，幾秒鐘跑完「好幾台節點、幾十分鐘、各種故障」。
 
 真的（跟正式版同一份程式）：Database（SQLite）、DeviceRegistry、TaskService、Scheduler、Dispatcher、Incoming、Outbox、
-  Executor.reported_ids（心跳要報哪些任務）。
-模擬的：網路、時間、節點的執行緒（照 executor.py 的順序寫成一步一步的 generator：拿任務、ACK、回報、補送、傳回、心跳）。
-  沒有模擬 TLS、憑證、配對——那些由 nexus/tests/integration 用真的程序測。
+  節點的 Executor（拿任務、ACK、回報、補送）和 Uploader（傳回）——跑在虛擬時間的執行緒上（vthreads.py）。
+模擬的：網路、時間、連線（沒有 TLS、憑證、配對——那些由 nexus/tests/integration 用真的程序測）、心跳迴圈、
+  任務本身做的事（睡幾秒、寫一個小檔案）。
+  舊版節點（沒有 outbox，手上沒有那一版的程式）另外用一步一步的 generator 假裝（class Node）。
 
 故障：請求弄丟、回覆弄丟、重送、延遲、卡住很久才到、節點被強制關掉／正常關閉／重開（記憶體清空、硬碟留著）、斷網、
   Master 重開、主機睡眠（記憶體都在、時間跳過去）、離線超過 5 分鐘、使用者取消、舊版節點、節點更新版本、Master 有一陣子處理回報都出錯、
   傳回到一半暫停節點再恢復、
   上一次開機的程序凍住很久才醒來把舊結果送出去（虛擬機暫停之類）。
-每一步都檢查規則（_check、exec_start），故障停止後要在有限時間內全部結束（settle）。違反就丟 Violation，裡面有種子和最後幾步。
+每一步都檢查規則（_check、exec_start、check_report_delay＝回報不可以拖慢任務），
+故障停止後要在有限時間內全部結束（settle）。違反就丟 Violation，裡面有種子和最後幾步。
 
 同一個種子結果完全一樣。單獨重跑（印出全部步驟）：
   python -m nexus.tests.sim.world --seed 123 --trace
@@ -38,9 +40,12 @@ from nexus.master import registry as registry_mod
 from nexus.master.connections import ConnectionRegistry
 from nexus.storage.db import Database
 from nexus.storage.repo import Repo
-from nexus.tasks import dispatch, manifest, scheduler, service
+from nexus.tasks import adapters, dispatch, manifest, scheduler, service
 from nexus.tasks.states import DONE
+from nexus.tests.sim import vthreads
+from nexus.worker import executor as executor_mod
 from nexus.worker import outbox as outbox_mod
+from nexus.worker import uploader as uploader_mod
 from nexus.worker.executor import Executor
 from nexus.worker.outbox import DURABLE, Outbox
 
@@ -49,6 +54,8 @@ OLD_VERSION = "0.8.0"                    # 沒有 outbox 的節點
 HEARTBEAT, ACK_TIMEOUT, CALL_TIMEOUT = 10, 35, 30       # 跟正式版一樣：心跳 10 秒；ACK 逾時＝長輪詢 25＋10；其他請求 30
 SETTLE_LIMIT = 3 * 3600                  # 故障停止後最多再跑這麼久（比排隊過期的 24 小時短很多：任務要自己做完）
 FAILED_CODES = ("ADAPTER_ERROR", "INVALID_INPUT")
+REPORT_DELAY = 5                         # 秒。規則⑦：回報最多讓任務多花這麼久（不算第一次送出去等網路的時間）
+SIM_ADAPTERS = ("test.sleep", "test.file", "video.download")
 DONE_VALUES = {s.value for s in DONE}
 STOP_SEND = ("EVENT_OUT_OF_ORDER", "INVALID_TRANSITION", "TASK_NOT_ASSIGNED", "TASK_NOT_FOUND", "CREDENTIAL_REVOKED",
              "CREDENTIAL_EXPIRED", "CREDENTIAL_MISMATCH", "DEVICE_NOT_ACTIVE")
@@ -75,7 +82,10 @@ def virtual(world):
     patches = [(m, "dt", fake_dt) for m in (dispatch, service, scheduler, registry_mod, manifest)]
     patches += [(models, "datetime", VDateTime), (outbox_mod, "time", fake_time),
                 (uuid, "uuid4", lambda: uuid.UUID(int=world.ids.getrandbits(128), version=4)),
-                (outbox_mod.os, "fsync", lambda fd: None)]          # 模擬裡「當掉」不會弄丟已寫的檔；真的 fsync 由單元測試測
+                (outbox_mod.os, "fsync", lambda fd: None),          # 模擬裡「當掉」不會弄丟已寫的檔；真的 fsync 由單元測試測
+                (executor_mod, "time", world.rt.time), (executor_mod, "threading", world.rt.threading),
+                (uploader_mod, "time", world.rt.time),
+                (executor_mod, "RUNNERS", dict(executor_mod.RUNNERS, **{k: world.run_task for k in SIM_ADAPTERS}))]
     old = [(o, n, getattr(o, n)) for o, n, _ in patches]
     env, state, lg = os.environ.get("VH_NEXUS_ROOT"), random.getstate(), logging.getLogger("nexus")
     level = lg.level
@@ -135,6 +145,8 @@ class Node:
         self.w, self.name, self.version = world, f"n{i}", version
         self.device_id = str(uuid.uuid4())
         self.path = os.path.join(world.dir, f"outbox-{i}.json")
+        self.dl = os.path.join(world.dir, f"dl-{i}")             # 下載資料夾：是這台電腦的，重開、更新版本都在
+        os.makedirs(self.dl, exist_ok=True)
         self.epoch, self.up, self.online = 0, False, True
         self.ghost = False                                        # 上一次開機留下來、凍住又醒來的程序（見 World.freeze）
         self.lock = threading.Lock()                              # Executor.reported_ids 會用
@@ -304,7 +316,7 @@ class Node:
             if mf["type"] == "test.sleep":
                 yield from self.send(tid, e, "SUCCEEDED", {"result": {"slept": mf["params"]["seconds"]}})
                 return
-            files = [w.make_file(e["attempt_id"])]
+            files = [w.make_file(self, e["attempt_id"])]
             r = yield from self.send(tid, e, "UPLOADING", {"result": {"files": files}})
             if r.get("status") == "UPLOADING":
                 self.uploads[tid] = e
@@ -317,7 +329,7 @@ class Node:
     def upload(self, tid, e, files):
         """傳回（uploader.py 的簡化版：一個檔、一段）；連不上就一直退避重試"""
         try:
-            data = self.w.file_bytes(files[0]["path"])
+            data = self.w.file_bytes(e["attempt_id"])
             sha, backoff, step, uid = hashlib.sha256(data).hexdigest(), 1, 0, None
             while step < 3:
                 if e["cancel"]:
@@ -355,6 +367,125 @@ class Node:
                 self.uploads.pop(tid)
 
 
+# ---------- 真的節點（executor.py＋uploader.py） ----------
+class Client:
+    """代替 NexusClient：請求走模擬的網路，呼叫的那條虛擬執行緒停著等回覆"""
+    def __init__(self, node, timeout):
+        self.n, self.timeout = node, timeout
+
+    def close(self):
+        pass
+
+    def call(self, kind, fn, timeout=None):
+        w = self.n.w
+        me, t0 = w.rt.current(), w.now
+        value, error = me.block(lambda wake: w.request(
+            me.proc.node, Call(kind, fn, timeout or self.timeout),
+            lambda value=None, error=None: wake((value, error))))
+        me.waits.append((w.now - t0, error is None))
+        if error:
+            raise error
+        return value
+
+    def inbox(self, device_id, wait):
+        r = self.call("inbox", lambda w, dev: w.dispatcher.inbox(dev, 0))
+        if not r["messages"]:
+            self.n.w.rt.sleep(2)                                  # 代替長輪詢
+        return r
+
+    def task_ack(self, device_id, task_id, attempt_id, lease_id, accept, reason=""):
+        body = dict(task_id=task_id, attempt_id=attempt_id, lease_id=lease_id, accept=accept, reason=reason)
+        return self.call("ack", lambda w, dev: w.dispatcher.ack(dev, body))
+
+    def task_event(self, task_id, attempt_id, seq, etype, data=None, event_id=None):
+        body = dict(event_id=event_id, attempt_id=attempt_id, seq=seq, type=etype, data=data or {})
+        return self.call("event " + etype, lambda w, dev: w.dispatcher.event(dev, task_id, body))
+
+    def upload_open(self, task_id, attempt_id, index):
+        return self.call("upload_open", lambda w, dev: w.dispatcher.upload_open(
+            dev, task_id, {"attempt_id": attempt_id, "file_index": index}))
+
+    def upload_chunk(self, upload_id, n, data):
+        sha = hashlib.sha256(data).hexdigest()
+        return self.call("upload_chunk", lambda w, dev: w.dispatcher.upload_chunk(
+            dev, upload_id, n, len(data), sha, io.BytesIO(data)))
+
+    def upload_complete(self, upload_id):
+        return self.call("upload_complete", lambda w, dev: w.dispatcher.upload_complete(dev, upload_id))
+
+
+class NodeConfig(dict):
+    def __init__(self, path, **kw):
+        super().__init__(**kw)
+        self.path = path
+
+
+class RealNode(Node):
+    """節點本體是正式版的 Executor；這裡只負責它要的 agent（設定、身分、資源）和開機、當掉、關閉、凍住"""
+    def __init__(self, world, i, version):
+        self.proc = self.ex = None
+        super().__init__(world, i, version)
+        self.path = os.path.join(world.dir, f"node{i}", "outbox.json")
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+
+    def _clear(self):
+        self.ex, self.ok = None, False
+
+    running = property(lambda self: self.ex.running if self.ex else {})
+    uploads = property(lambda self: self.ex.uploads if self.ex else {})
+    outbox = property(lambda self: self.ex.outbox if self.ex else None)
+    state = property(lambda self: "ACTIVE" if self.ok else "RECONNECTING")        # executor 看的是 agent.state
+
+    def boot(self):
+        if self.proc:
+            self.proc.kill()                                      # 上一個程序（正在關）一定要先結束
+        self.epoch, self.up = self.epoch + 1, True
+        self._clear()
+        self.cfg = NodeConfig(os.path.join(os.path.dirname(self.path), "worker.json"),
+                              download_dir=self.dl, accept_tasks=True, max_concurrency=1)
+        self.store = types.SimpleNamespace(state={"device_id": self.device_id, "credential_expires_at": "", "master_url": ""},
+                                           has_credential=lambda: True)
+        self.probe = types.SimpleNamespace(snapshot=lambda: {"memory_available_mb": 9999, "disk_free_mb": 99999})
+        self.proc = self.w.rt.starting = vthreads.Proc(self)
+        self.ex = Executor(self, {k: adapters.ADAPTERS[k].version for k in SIM_ADAPTERS})
+        self.ex._new_client = lambda timeout=30.0: Client(self, timeout)
+        self.ex.start()
+        self.w.spawn(self, self.heartbeats())
+
+    def work(self, params, ctx):
+        """任務本身做的事；劇本可以覆寫（例如「這台一定失敗」）"""
+        return self.w.work(params, ctx)
+
+    def die(self):
+        self.epoch, self.up = self.epoch + 1, False
+        for t, e in list(self.running.items()):
+            self.w.live.discard((t, e["attempt_id"]))
+        if self.ex:
+            self.ex.outbox._save = lambda: None                   # 死掉之後收尾的 finally 不能再寫硬碟
+            self.proc.kill()
+        self._clear()
+
+    def quit(self):
+        """agent.stop() 的順序：executor.stop()（停任務、最多等 3＋3 秒）→ 跟 Master 說要下線 → 程序結束"""
+        self.epoch, self.up = self.epoch + 1, False
+        ex, proc = self.ex, self.proc
+
+        def stop():
+            ex.stop()
+            self.w.send_only(self, Call("disconnect", lambda w, dev: w.registry.disconnect(dev)))
+            self.w.at(.01, lambda: self.die() if self.ex is ex else proc.kill())
+        self.w.rt.starting = proc
+        self.w.rt.Thread(target=stop).start()
+
+    def freeze_process(self):
+        """只剩跑任務的執行緒會再醒來（跟舊節點的 ghost 一樣）"""
+        self.proc.kill(keep=lambda t: t.name.startswith("task-"))
+        self.proc.freeze()
+
+    def thaw_process(self):
+        self.proc.thaw()
+
+
 # ---------- 世界 ----------
 class World:
     def __init__(self, seed: int):
@@ -364,6 +495,8 @@ class World:
         self.dir = tempfile.mkdtemp(prefix="vhsim-")
         self.trace, self.heap, self.n = [], [], 0
         self.copies, self.ghost_done = 0, set()
+        self.rt, self.procs, self.crash = vthreads.Runtime(self), [], None
+        self.took = []                                            # (多花幾秒, attempt) 給統計用
         self._loop_no = 0
         self.sick_until = 0.0                                     # Master 這之前處理回報都會出錯（心跳照收）
         self.live = set()                                         # 現在真的在執行的 (task, attempt)
@@ -417,8 +550,8 @@ class World:
         這時任務多半已經重派 → Master 一定要認出那是過期的 attempt，不能算到新的頭上。
         """
         self.copies += 1
-        new = Node(self, 100 + self.copies, n.version)
-        new.device_id, new.name, new.online = n.device_id, n.name, n.online
+        new = type(n)(self, 100 + self.copies, n.version)
+        new.device_id, new.name, new.online, new.dl = n.device_id, n.name, n.online, n.dl
         if n.keeps and os.path.exists(n.path):
             shutil.copyfile(n.path, new.path)
         self.nodes[self.nodes.index(n)] = new
@@ -427,13 +560,78 @@ class World:
             self.live.discard((t, e["attempt_id"]))
         self.log(f"{new.name} 程序凍住 {seconds:.0f} 秒，另外重開一份")
         self.at(5, new.boot)
+        real = isinstance(n, RealNode)
+        if real:
+            n.freeze_process()
 
         def thaw():
             n.epoch = epoch
+            if real:
+                n.thaw_process()
+                return
             for step in n.parked:
                 step()
         n.parked = []
         self.at(seconds, thaw)
+
+    # ---- 任務本身做的事（代替 run_sleep／run_test_file；在節點的任務執行緒裡跑） ----
+    def run_task(self, params, ctx):
+        try:
+            return self.rt.current().proc.node.work(params, ctx)
+        except (executor_mod.AdapterFailure, executor_mod.Cancelled, executor_mod.TimedOut):
+            raise                                                 # 任務正常的結局
+        except Exception as e:
+            # 違反規則（或模擬器自己寫壞）：executor 的 except Exception 會把它當成「任務失敗」吞掉 → 帶回主執行緒丟出
+            self.crash = e
+            raise vthreads.Killed from e
+
+    def work(self, params, ctx):
+        me = self.rt.current()
+        n, tid = me.proc.node, ctx.task_id
+        e = n.ex.running[tid]
+        aid = e["attempt_id"]
+        if not e["cancel"].is_set() and not n.ghost:
+            self.exec_start(n, tid, aid)
+        p, start = self.plan[tid], self.now
+        total, failed, longest = p["seconds"], 0.0, 0.0
+        try:
+            for i in range(total):
+                ctx.sleep(1)
+                if (i + 1) % p["progress_every"]:
+                    continue
+                me.waits, t0 = [], self.now
+                ctx.progress((i + 1) / total)
+                if me.proc.was_frozen or not me.waits:
+                    continue                                      # 凍住的時間不是回報造成的
+                took, (first, ok) = self.now - t0, me.waits[0]
+                if not ok:
+                    failed, longest = failed + took, max(longest, took)
+                self.check_report_delay(tid, took - first, failed - longest, self.now - start)
+        finally:
+            self.live.discard((tid, aid))
+        if not me.proc.was_frozen:
+            self.took.append(self.now - start - total)
+        if self.rng.random() < p["fail"]:
+            raise executor_mod.AdapterFailure(self.rng.choice(FAILED_CODES), "壞了")
+        if n.ghost:
+            self.ghost_done.add(aid)
+        else:
+            self.finished[aid] = (tid, True)                      # 真的做完了（executor 的下一步就是存進 outbox）
+        self.moment("finished", n)
+        if "seconds" in params:
+            return {"slept": params["seconds"]}
+        return {"files": [self.make_file(n, aid)]}
+
+    def check_report_delay(self, tid, extra, repeated, elapsed):
+        """
+        規則⑦（#119：10 秒的工作曾經拖到 123 秒）。進度是在做事的那條執行緒裡送的：
+          extra    這一次回報，除了第一次送出去等網路以外多停了多久（重試、退避）
+          repeated 送不出去的回報一共花掉多少（最久的那一次不算）——要靠「歇一陣再報」壓在一成以內
+        """
+        if extra > REPORT_DELAY:
+            raise Violation(self, "⑦", f"任務 {tid[:4]} 一次進度回報讓任務多停了 {extra:.1f} 秒")
+        if repeated > REPORT_DELAY + elapsed / 10:
+            raise Violation(self, "⑦", f"任務 {tid[:4]} 做了 {elapsed:.0f} 秒，送不出去的回報反覆卡住，多花了 {repeated:.1f} 秒")
 
     def send_only(self, node, call):
         self.request(node, call, lambda value=None, error=None: None)
@@ -540,7 +738,7 @@ class World:
         self.at(d.tick, lambda: self._tick(d, loop_no))
 
     def add_node(self, version=NEXUS_VERSION):
-        n = Node(self, len(self.nodes), version)
+        n = (Node if version == OLD_VERSION else RealNode)(self, len(self.nodes), version)
         with self.db.tx() as c:
             self.repo.insert_device(c, dict(device_id=n.device_id, name=n.name, platform="windows", agent_version=version,
                                             protocol_version=PROTOCOL_VERSION, status="ACTIVE", public_key_fingerprint=n.name,
@@ -588,12 +786,14 @@ class World:
 
     # ---- 檔案（內容由 attempt 決定，節點重開也算得出來） ----
     @staticmethod
-    def file_bytes(path):
-        return ("檔案 " + path).encode()
+    def file_bytes(attempt_id):
+        return ("檔案 " + attempt_id).encode()
 
-    def make_file(self, attempt_id):
-        p = f"/node/{attempt_id}.mp4"
-        data = self.file_bytes(p)
+    def make_file(self, node, attempt_id):
+        p = os.path.join(node.dl, f"{attempt_id}.mp4")
+        data = self.file_bytes(attempt_id)
+        with open(p, "wb") as f:
+            f.write(data)
         return {"name": f"{attempt_id}.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "path": p}
 
     # ---- 規則 ----
@@ -676,7 +876,16 @@ class World:
                 for r in self.db.conn().execute(q)]
         return hashlib.sha256(("\n".join(self.trace) + repr(rows)).encode()).hexdigest()
 
+    def upgrade(self, n):
+        """舊版節點關掉、換成新版再開：同一個身分，換成真的節點程式（舊版沒有 outbox，沒有東西要搬）"""
+        new = RealNode(self, self.nodes.index(n), NEXUS_VERSION)
+        new.device_id, new.name, new.online, new.dl = n.device_id, n.name, n.online, n.dl
+        self.nodes[self.nodes.index(n)] = new
+        return new
+
     def close(self):
+        for proc in self.procs:
+            proc.kill()
         self.db.close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
@@ -692,11 +901,12 @@ def _schedule_faults(w: World, end: float):
         (n.die if kill else n.quit)()
 
         def back():
-            if not n.keeps and r.random() < .5:
-                n.version = NEXUS_VERSION
+            node = n
+            if not n.keeps and n in w.nodes and r.random() < .5:
+                node = w.upgrade(n)
                 w.log(f"{n.name} 更新成新版")
-            w.log(f"{n.name} 重開")
-            n.boot()
+            w.log(f"{node.name} 重開")
+            node.boot()
         w.at(down, back)
 
     def cut(n, secs):
@@ -836,6 +1046,23 @@ def finish_while_master_down(seed: int, down: float, kind="test.sleep", **opts) 
             back = w.now
             w.run_until(w.now + 3600, lambda: w.seen_t[tid] in DONE_VALUES)
             return w.seen_t[tid], len(w.execs[tid]), w.now - back
+    finally:
+        w.close()
+
+
+def work_time_while_master_down(seed: int, down: float, seconds=10) -> float:
+    """任務一開始做，Master 就關掉 down 秒。回傳做事本身花了幾秒（照理就是 seconds）"""
+    w = World(seed)
+    try:
+        with virtual(w):
+            w.open_db()
+            w.master_boot()
+            w.add_node()
+            tid = w.add_task(seconds=seconds, progress_every=1)
+            assert w.run_until(w.now + 60, lambda: tid in w.execs)
+            w.master_down()
+            assert w.run_until(w.now + down, lambda: w.took), "Master 關著的這段時間沒做完"
+            return seconds + w.took[0]
     finally:
         w.close()
 

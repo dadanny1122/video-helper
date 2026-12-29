@@ -10,7 +10,8 @@ import pytest
 
 from nexus import NEXUS_VERSION, PROTOCOL_VERSION
 from nexus.tests.sim import world as W
-from nexus.tests.sim.world import DONE_VALUES, T0, Node, Sleep, World, virtual
+from nexus.tests.sim.world import DONE_VALUES, T0, RealNode, World, virtual
+from nexus.worker.executor import AdapterFailure
 
 
 @contextlib.contextmanager
@@ -127,22 +128,18 @@ def test_silent_node_is_skipped_for_a_while(fetch):
         assert w.tasks.get(tid)["assigned_device_id"] == b.device_id
 
 
-class Bad(Node):
+class Bad(RealNode):
     """收下任務 3 秒後一律回報失敗；別的節點照常做"""
     code = "NETWORK"
 
-    def run(self, tid, e, mf):
-        yield from self.send(tid, e, "PREPARING")
-        yield from self.send(tid, e, "RUNNING")
-        yield Sleep(3)
-        e["ended"] = True
-        yield from self.send(tid, e, "FAILED", {"error_code": self.code, "message": "這台有問題"})
-        self.running.pop(tid, None)
+    def work(self, params, ctx):
+        ctx.sleep(3)
+        raise AdapterFailure(self.code, "這台有問題")
 
 
 def bad_node(w, monkeypatch, code):
     with monkeypatch.context() as m:
-        m.setattr(W, "Node", Bad)
+        m.setattr(W, "RealNode", Bad)
         n = w.add_node()
     n.code = code
     return n
