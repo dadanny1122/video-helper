@@ -226,6 +226,30 @@ out(calls=len(calls), status=[t["status"], u["status"]], paused=app.queue_paused
     ok("資料夾不見了" in str(r["note"]), f"失敗原因沒說清楚：{r}")
 
 
+# ---------- 壞資料、只刪自己的檔案 ----------
+
+@test
+def queue_over_limit_says_so_and_cancel_keeps_other_video():
+    r = child(r'''
+base_settings()
+r, app, host = open_app()
+app.queue_paused = True
+fmt = {"id": "1", "height": 720}
+for i in range(VQ.MAX_TASKS + 1):
+    app.queue.add({"url": page(i), "title": "t", "fmt": dict(fmt), "out": good, "size": 1})
+app.save_queue(); app.save_queue(); app.refresh_queue(); app.web_publish()
+said = [n["text"] for n in host.state.get("notices", []) if "超過" in n["text"]]
+kept = len(json.loads(read(QUEUE))["tasks"])
+head = app.qhead.cget("text")
+for n in ("Mr.mp4.part", "Mr.Fox.mp4"):
+    open(os.path.join(good, n), "w").close()
+app.drop_partials({"root": os.path.join(good, "Mr"), "out": good, "sig": "https:1"})
+out(said=len(said), kept=kept, head=head, files=sorted(os.listdir(good)))
+''')
+    ok(r["said"] == 1 and r["kept"] == 500 and "只記得前 500 部" in r["head"], f"超過 500 部要說：{r}")
+    ok(r["files"] == ["Mr.Fox.mp4"], f"只能刪自己的半成品：{r}")
+
+
 # ---------- 下載資料夾不見了 ----------
 
 @test

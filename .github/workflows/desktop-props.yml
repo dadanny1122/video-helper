@@ -1,0 +1,63 @@
+# 壞資料的屬性測試＋切片清單的差異測試（合起來幾秒鐘）
+#   test_desktop_props.py：壞掉的佇列／收件匣／紀錄／備份檔、只刪自己的半成品…
+#   hls/test_hls_diff.py：同一份 m3u8，腳本、手機版（照 Hls.kt 翻寫）、電腦版要讀出一樣的結果
+#   只跑測試：不打包、不簽章、不發布
+name: desktop-props
+on:
+  pull_request:
+    paths:
+      - 'vh_*.py'
+      - 'video_helper_app.py'
+      - 'video-helper.user.js'
+      - 'webui/**'
+      - 'nexus/sandbox/workspace.py'
+      - 'android/app/src/main/java/io/github/dadanny1122/videohelper/Hls.kt'
+      - 'requirements.txt'
+      - 'requirements-dev.txt'
+      - '.github/test_desktop_props.py'
+      - '.github/hls/**'
+      - '.github/workflows/desktop-props.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'vh_*.py'
+      - 'video_helper_app.py'
+      - 'video-helper.user.js'
+      - 'webui/**'
+      - 'nexus/sandbox/workspace.py'
+      - 'android/app/src/main/java/io/github/dadanny1122/videohelper/Hls.kt'
+      - 'requirements.txt'
+      - 'requirements-dev.txt'
+      - '.github/test_desktop_props.py'
+      - '.github/hls/**'
+      - '.github/workflows/desktop-props.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-props-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install packages (pinned + hash-checked)
+        shell: bash
+        run: |
+          pip install --require-hashes -r requirements-dev.txt
+          pip install --require-hashes -r requirements.txt
+      - name: Bad data and parser difference tests
+        timeout-minutes: 8
+        run: python -m pytest .github/test_desktop_props.py .github/hls/test_hls_diff.py -q

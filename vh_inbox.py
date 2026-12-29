@@ -269,7 +269,7 @@ class Inbox:
         phone = src not in ("", BROWSER)
         if (not isinstance(g("ticket"), str) or not _TICKET.fullmatch(g("ticket")) or not isinstance(src, str)
                 or (phone and not _TICKET.fullmatch(src)) or not isinstance(jid, str) or (phone and not _JID.fullmatch(jid))
-                or type(at) is not int or not 0 <= time.time() - at + 86400 <= (VQ.KEEP_DAYS + 1) * 86400):
+                or type(at) is not int or not 0 <= at < 1 << 53 or not 0 <= time.time() - at + 86400 <= (VQ.KEEP_DAYS + 1) * 86400):
             return None
         x = {"ticket": g("ticket"), "src": src, "id": jid if phone else "", "at": at, "status": status}
         if status == NEW:

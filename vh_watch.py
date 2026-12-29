@@ -220,7 +220,10 @@ class Shelf:
             if not stat.S_ISREG(st.st_mode):
                 continue
             t = _JUNK.sub("", str(r.get("title") or "")).strip()
-            host = (urllib.parse.urlsplit(str(r.get("url") or "")).hostname or "") if "//" in str(r.get("url") or "") else ""
+            try:
+                host = (urllib.parse.urlsplit(str(r.get("url") or "")).hostname or "") if "//" in str(r.get("url") or "") else ""
+            except ValueError:                            # 紀錄裡壞掉的網址：只是不顯示網站，不能害整頁都看不到
+                host = ""
             h = r.get("height")
             out.append({"id": vid, "ver": self._ver(st), "title": "" if re.match(r"https?://", t, re.I) else t[:200],
                         "site": ".".join(host.split(".")[-2:])[:60], "height": h if type(h) is int else 0, "size": st.st_size,

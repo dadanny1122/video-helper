@@ -2,7 +2,7 @@
 
 ・QueueStore：還沒下載完的任務存進 queue.json，當機、停電、關掉程式之後還在
 ・pick_root：檔名撞到別的影片就加「 (2)」，絕對不蓋掉、不接到別人的檔案上
-・own_files／drop_files：只刪「這個任務自己的」暫存檔，而且一定要在它的下載資料夾裡
+・drop_files：只刪「這次下載自己建立的」檔名（認不出來就留著），而且一定要在它的下載資料夾裡
 ・write_json／read_json：先寫暫存檔、確定寫進硬碟才換掉；讀到壞掉的檔案先留一份，不會被空的蓋過去
 """
 import glob
@@ -59,7 +59,7 @@ def read_json(path, kind, default):
         if not isinstance(data, kind):
             raise ValueError("格式不對")
         return data
-    except ValueError as e:                     # JSONDecodeError、UnicodeDecodeError 都是 ValueError
+    except (ValueError, RecursionError) as e:   # JSONDecodeError、UnicodeDecodeError 都是 ValueError；幾萬層括號是 RecursionError
         log.error("%s 壞掉了（%s），改名成 .bad 留著", os.path.basename(path), e)
         try:
             os.replace(path, path + ".bad")
@@ -101,12 +101,27 @@ def own_files(root, temp_only=False):
     return sorted(out)
 
 
-def drop_files(root, folder, temp_only=False):
+def made_files(root, temp_only=False, sig=""):
+    """own_files 裡面「確定是這次下載建立的」，只有這些可以刪。
+    own_files 只看名字，「Mr」會認到別部影片「Mr.Fox.mp4」（像 .f<格式>.mp4），「A」會認到「A.temp.mp4」。
+    ・.f<格式>.mp4：格式代號要是這次下載的（sig＝「協定:代號+協定:代號」）
+    ・.temp.mp4：轉檔途中才有，那時原始檔一定還在；完成後的清理（temp_only）不碰"""
+    ids = "|".join(re.escape(i) for i in (p.partition(":")[2] for p in str(sig or "").split("+")) if i)
+    src = rf"(?:\.f(?:{ids}))?\.{_EXT}" if ids else rf"\.{_EXT}"
+    ours = re.compile(rf"^{src}{_TMP}?$", re.I)
+    found = own_files(root)
+    converting = not temp_only and any(re.match(rf"^{src}$", p[len(root):], re.I) for p in found)
+    return [p for p in found
+            if (ours.match(p[len(root):]) and (not temp_only or TEMP_ONLY.search(p[len(root):])))
+            or (converting and re.match(rf"^\.temp\.{_EXT}$", p[len(root):], re.I))]
+
+
+def drop_files(root, folder, temp_only=False, sig=""):
     """刪掉這個下載留下的檔案，回傳刪了幾個"""
     if not root or not inside(root, folder):
         return 0
     n = 0
-    for p in own_files(root, temp_only):
+    for p in made_files(root, temp_only, sig):
         try:
             os.remove(p)
             n += 1
@@ -205,7 +220,7 @@ class QueueStore:
                 continue
             bad += 1
             if isinstance(d, dict) and isinstance(d.get("out"), str):      # 不要的任務，半成品也不留
-                drop_files(str(d.get("root") or ""), d["out"], temp_only=True)
+                drop_files(str(d.get("root") or ""), d["out"], temp_only=True, sig=d.get("sig"))
         return out, bad
 
     def save(self, rows):

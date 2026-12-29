@@ -680,6 +680,8 @@ def import_backup(path):
             continue
         if k == "close_action" and v not in CLOSE_CHOICES:
             continue
+        if k == "download_dir" and v is None:     # 沒選過資料夾
+            v = ""
         if k == "download_dir" and v and (not isinstance(v, str) or VX.is_network_path(v)):
             warns.append("備份裡的下載資料夾在網路上，沒有套用；要用的話請自己在設定裡選")
             continue
@@ -2394,7 +2396,7 @@ def run_download(url, fmt, out_dir, on_progress=None, on_stage=None, cancel_even
     except Exception:
         log.exception("重新下載沒成功，保留第一次的檔案：%s", log_url(url))
         if stats.get("root") != first_root:
-            VQ.drop_files(stats.get("root"), out_dir)
+            VQ.drop_files(stats.get("root"), out_dir, sig=stats.get("sig"))
     return path, warning
 
 
@@ -2519,7 +2521,7 @@ def _download_once(url, fmt, out_dir, on_progress, on_stage, cancel_event, name_
             root, sig = prev.get("root") or "", _media_sig(info)
             if root and VQ.inside(root, out_dir):
                 if prev.get("sig") != sig:              # 一般下載的 .part 不能接到不同的檔案上（分段的會自己比對內容）
-                    for f in VQ.own_files(root):
+                    for f in VQ.made_files(root, sig=prev.get("sig")):
                         if not re.search(r"\.part\d+$|\.parts\.json$", f):
                             os.remove(f)
             else:
@@ -2547,7 +2549,7 @@ def _download_once(url, fmt, out_dir, on_progress, on_stage, cancel_event, name_
                     st["resumed"] = True
                 stall[:] = [_Stall()]
                 ydl.process_ie_result(info, download=True)
-        VQ.drop_files(root, out_dir, temp_only=True)    # 完成了：換過下載方式留下的半成品清掉
+        VQ.drop_files(root, out_dir, temp_only=True, sig=sig)    # 完成了：換過下載方式留下的半成品清掉
     except BaseException as e:
         # yt-dlp 會把進度回呼裡丟出的例外包起來，所以也要檢查 cancel_event
         cancelled = isinstance(e, (Cancelled, Paused)) or (cancel_event is not None and cancel_event.is_set())
@@ -2556,7 +2558,8 @@ def _download_once(url, fmt, out_dir, on_progress, on_stage, cancel_event, name_
             raise Paused() from None
         root = (stats or {}).get("root") or ((stats or {}).get("resume") or {}).get("root") or ""
         if cancelled:
-            n = cleanup_partials(touched, include_complete=True) + VQ.drop_files(root, out_dir)
+            made = (stats or {}).get("sig") or ((stats or {}).get("resume") or {}).get("sig") or ""
+            n = cleanup_partials(touched, include_complete=True) + VQ.drop_files(root, out_dir, sig=made)
             log.info("已取消：%s（清掉 %d 個殘檔）", log_url(url), n)
             raise Cancelled() from None
         # 影片已經下載完，只是最後的修正／轉檔失敗 → 保留檔案，不要讓使用者白等
@@ -4793,8 +4796,15 @@ class App:
         else:
             self.inbox.purge()
         self.qstore.save(rows)                          # 再拿掉做完的、放進新的
+        self.warn_queue_full(len(rows) > VQ.MAX_TASKS)
         if self.qstore.ok:                              # 任務確定在硬碟上了，收件匣才能把網址丟掉
             self.inbox.queued([k for d in rows[:VQ.MAX_TASKS] for k in d.get("tickets", ())])
+
+    def warn_queue_full(self, full):
+        """queue.json 只記得前 VQ.MAX_TASKS 部：超過就說一聲（降回來再超過會再說一次）"""
+        told, self.queue_full = getattr(self, "queue_full", False), full
+        if full and not told:
+            self.add_notice("⚠", f"佇列超過 {VQ.MAX_TASKS} 部：關掉程式後只會記得前 {VQ.MAX_TASKS} 部，其他的要重新加入", "dl")
 
     # ----- 收件不遺失（vh_inbox.py、docs/infra/13-收件不遺失.md）-----
 
@@ -4872,7 +4882,7 @@ class App:
     def drop_partials(self, t):
         """這個任務不要了：半成品一起刪（只刪它自己的）"""
         if t and t.get("root"):
-            VQ.drop_files(t["root"], t["out"])
+            VQ.drop_files(t["root"], t["out"], sig=t.get("sig"))
             t.update(root="", sig="", progress=0)
 
     def pump(self):
@@ -4984,7 +4994,8 @@ class App:
         lim = self.settings["rate_limit_mbps"]
         self.qhead.config(text=f"下載佇列（依序下載）　下載中 {r}　排隊中 {w}" + (f"　暫停 {p}" if p else "")
                           + (f"　還沒讀取 {len(self.unread)}" if self.unread else "")
-                          + ("　⏸ 已暫停" if self.queue_paused else "") + (f"　速度上限 {lim:g} Mbps" if lim else ""))
+                          + ("　⏸ 已暫停" if self.queue_paused else "") + (f"　速度上限 {lim:g} Mbps" if lim else "")
+                          + (f"　⚠ 關掉後只記得前 {VQ.MAX_TASKS} 部" if getattr(self, "queue_full", False) else ""))
 
     def cancel(self):
         t = self.queue.running()

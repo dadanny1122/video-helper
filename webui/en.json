@@ -1015,6 +1015,14 @@
  },
  "patterns": [
   [
+   "佇列超過 {a} 部：關掉程式後只會記得前 {b} 部，其他的要重新加入",
+   "More than {a} videos in the queue: only the first {b} are remembered after closing, add the rest again"
+  ],
+  [
+   "關掉後只記得前 {a} 部",
+   "Only the first {a} are remembered after closing"
+  ],
+  [
    "連線逾時：{a} 秒幾乎沒有收到資料",
    "Connection timed out: almost no data for {a} seconds"
   ],
