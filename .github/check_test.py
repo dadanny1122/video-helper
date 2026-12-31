@@ -20,7 +20,7 @@ sys.path.insert(0, ROOT)
 import vh_check as VC  # noqa: E402
 import video_helper_app as a  # noqa: E402
 
-logging.getLogger("vh").disabled = True
+VC.log.disabled = True
 PASS, FAIL = [], []
 
 
@@ -210,6 +210,7 @@ open(f, "wb").close()
 rec = {"status": a.DONE, "file": f, "url": PAGE, "error": "完成，但 0:28～0:32 可能缺一段"}
 ok(a.find_downloaded([rec], PAGE) is None and a.find_downloaded([dict(rec, error="")], PAGE), "缺一段的不會被當成「已經下載過」跳過")
 
+ok(VC.log.name.split(".")[0] == a.log.name, f"檢查結果要寫得進錯誤日誌（{VC.log.name}）")
 print(f"\n通過 {len(PASS)}、失敗 {len(FAIL)}")
 if FAIL:
     print("::error title=影片檢查::" + "；".join(FAIL)[:900])

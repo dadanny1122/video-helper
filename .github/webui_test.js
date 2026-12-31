@@ -149,6 +149,27 @@ const ok = (c, msg) => { console.log((c ? '✅ ' : '❌ ') + msg); if (!c) fails
       ok(acts2.some((a) => a[0] === 'subtitles' && a[1].length === 2), '勾選的一起做 AI 字幕');
       ok(acts2.some((a) => a[0] === 'redownload' && a[1] === 'hef'), '雙擊失敗的 → 重新下載');
       await page.screenshot({ path: path.join(out, 'dl-dark-2.png') });
+      // ---- 紀錄很多筆：「載入更多」一路拿到最後（電腦版一次最多給 200 筆） ----
+      const many = Array.from({ length: 730 }, (_, i) => ({ key: 'm' + i, title: '紀錄 ' + i, site: 'youporn.com', st: 'done', progress: 100, open: true }));
+      await page.evaluate(() => { window.__old = window.__hist; });
+      await page.evaluate((rows) => {
+        window.__asked = [];
+        window.__hist = async (q) => { window.__asked.push([q.offset, q.limit]); return { total: rows.length, items: rows.slice(q.offset, q.offset + Math.min(q.limit, 200)), sites: [], counts: {} }; };
+      }, many);
+      await page.fill('#hsearch', '紀錄');
+      await page.waitForTimeout(400);
+      for (let i = 0; i < 10 && await page.isVisible('#hmore'); i++) { await page.click('#hmore'); await page.waitForTimeout(150); }
+      ok(await page.locator('#hlist .row').count() === 730 && !(await page.isVisible('#hmore')), '載入更多：730 筆都看得到，看完按鈕就收起來');
+      ok((await page.locator('#hlist .row').last().getAttribute('data-key')) === 'm729', '最後一筆是最舊的那筆、沒有重複或跳過');
+      ok((await page.evaluate(() => window.__asked.slice(1))).every(([off]) => off > 0), '載入更多是接著往後拿，不是整份重拿');
+      await page.evaluate(() => { window.__asked = []; });
+      extra.hist_ver = 2;
+      await page.waitForTimeout(1500);
+      ok(await page.locator('#hlist .row').count() === 730, '紀錄有變：重拿之後看到的筆數不變少');
+      delete extra.hist_ver;
+      await page.evaluate(() => { window.__hist = window.__old; });
+      await page.fill('#hsearch', '');
+      await page.waitForTimeout(1500);
       // ---- v1.38.0 設定、安裝擋廣告、通知跳頁 ----
       await page.click('#nav a[data-page="set"]');
       await page.waitForTimeout(400);
