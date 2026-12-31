@@ -33,7 +33,7 @@ def ok(cond, msg):
 ok(set(n for n in dir(webui.Api) if not n.startswith("_")) == {"state", "static", "act", "ready", "history", "thumbs", "nexus", "later"}, "網頁只拿得到 8 個函式")
 for name, arg in (("eval", "x"), ("add", ""), ("add", 5), ("add", "x" * 20001), ("cancel", None), ("answer", {"id": 1}),
                   ("old", "x" * 21), ("subtitles", "hab"), ("subtitles", []), ("subtitles", ["x" * 41]),
-                  ("delete_hist", ["a"] * 501), ("add_batch", {"text": "x", "quality": "999"}), ("enqueue_fmt", {"id": "a", "i": "1"}),
+                  ("delete_hist", ["a"] * 5001), ("add_batch", {"text": "x", "quality": "999"}), ("enqueue_fmt", {"id": "a", "i": "1"}),
                   ("enqueue_fmt", {"id": "a", "i": True}), ("set", {"key": "download_dir", "value": "C:/x"}),
                   ("set", {"key": "ai_key", "value": "x"}), ("set", {"key": "theme", "value": ["dark"]}), ("setup_step", "123")):
     try:

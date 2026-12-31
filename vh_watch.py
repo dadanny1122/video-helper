@@ -3,6 +3,7 @@
 手機只拿得到編號，換不回檔案位置；只有下載紀錄裡「完成」的影片有編號。
 紀錄也不能盡信（可以從備份檔匯入，也可能被別的程式改），所以每讀一塊都從頭檢查一次。
 """
+import functools
 import hashlib
 import hmac
 import logging
@@ -50,7 +51,12 @@ def inside(path, folder) -> bool:
 
 def path_ok(path, download_dir="") -> bool:
     """只看字，不碰檔案：網路路徑光是「看在不在」就會連過去，所以要先擋"""
-    if not isinstance(path, str) or "\0" in path or os.path.splitext(path)[1].lower() not in EXT or not os.path.isabs(path):
+    return isinstance(path, str) and isinstance(download_dir, str) and _path_ok(path, download_dir)
+
+
+@functools.lru_cache(maxsize=20000)          # 紀錄每變一次，全部路徑都要再看一遍
+def _path_ok(path, download_dir):
+    if "\0" in path or os.path.splitext(path)[1].lower() not in EXT or not os.path.isabs(path):
         return False
     if ":" in path[2:]:                                  # 藏在別的檔案後面的資料流
         return False
@@ -139,6 +145,7 @@ class Shelf:
         self.lock = threading.Lock()
         self.key = None
         self.index = (None, {})
+        self.ids = {}                                    # 檔案位置 → 影片編號（紀錄每變一次都要全部算）
         self.seen = Seen(os.path.join(folder, "seen.json"))
 
     def _secret(self):
@@ -162,7 +169,12 @@ class Shelf:
         return hmac.new(self._secret(), "|".join(map(str, parts)).encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
     def _id(self, path):
-        return self._mac("id", os.path.normcase(os.path.normpath(path)))[:32]
+        vid = self.ids.get(path)
+        if vid is None:
+            if len(self.ids) >= 20000:
+                self.ids.clear()
+            vid = self.ids[path] = self._mac("id", os.path.normcase(os.path.normpath(path)))[:32]
+        return vid
 
     def _ver(self, st):
         return self._mac("ver", st.st_size, st.st_mtime_ns)[:16]

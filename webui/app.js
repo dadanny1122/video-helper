@@ -258,10 +258,21 @@ function renderQueue(s) {
 // ---------- 下載管理：紀錄 ----------
 const SEL = new Set();
 const HQ = { text: '', status: '', site: '', limit: 100 };
-let H = { items: [], total: 0, sites: [] }, histVer = null;
-async function loadHist() {
+let H = { items: [], total: 0, sites: [] }, histVer = null, histSeq = 0;
+// 電腦版一次最多給 200 筆：接著往後拿到 HQ.limit 筆。more＝「載入更多」，紀錄沒變就只拿後面的
+async function loadHist(more) {
   if (!api || !api.history) return;
-  try { H = await api.history({ text: HQ.text, status: HQ.status, site: HQ.site, offset: 0, limit: HQ.limit }) || H; } catch (e) { return; }
+  const seq = ++histSeq, ver = histVer;
+  const items = more && H.ver === ver ? H.items.slice() : [];
+  let r;
+  try {
+    do {
+      r = await api.history({ text: HQ.text, status: HQ.status, site: HQ.site, offset: items.length, limit: Math.min(HQ.limit - items.length, 200) });
+      if (!r || seq !== histSeq) return;      // 中途換了搜尋條件：舊的不要蓋上去
+      items.push(...r.items);
+    } while (r.items.length && items.length < HQ.limit && items.length < r.total);
+  } catch (e) { return; }
+  H = { ...r, items, ver };
   const sel = $('#hsite'), cur = sel.value;
   sel.innerHTML = '<option value="">全部網站</option>' + H.sites.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
   sel.value = H.sites.includes(cur) ? cur : '';
@@ -709,7 +720,7 @@ function wire() {
     HQ.status = b.dataset.s; HQ.limit = 100; for (const x of $('#hchips').children) x.classList.toggle('on', x === b);
     loadHist();
   });
-  $('#hmore').addEventListener('click', () => { HQ.limit = Math.min(HQ.limit + 100, 500); loadHist(); });
+  $('#hmore').addEventListener('click', () => { HQ.limit += 100; loadHist(true); });
   $('#ball').addEventListener('click', () => { for (const t of H.items) SEL.add(t.key); renderHist(); });
   $('#bnone').addEventListener('click', () => { SEL.clear(); renderHist(); });
   $('#bsub').addEventListener('click', () => act('subtitles', [...SEL]));

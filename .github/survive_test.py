@@ -820,6 +820,44 @@ out(n=len(app.history.items), kept=kept, msg=shown[-1], told=full_notices(app))
     ok("1 筆新的下載紀錄" in r["msg"] and "最舊的 2 筆沒有留下" in r["msg"] and r["told"] == 1, f"要照實說：{r}")
 
 
+@test
+def failed_import_leaves_no_full_notice():
+    r = child(ROWS + r'''
+base_settings()
+put(HISTORY, rows(4999))
+r, app, host = open_app()
+from tkinter import messagebox
+said = []
+messagebox.showerror = lambda title, msg, **k: said.append(msg)
+p = os.path.join(home, "b.json")
+put(p, {"kind": a.BACKUP_KIND, "settings": {}, "history": [{"title": "新的", "url": page(9001), "status": a.DONE, "time": "2027-01-01 00:00"}]})
+real = VQ.write_json
+def no_room(path, obj, *x, **k):
+    if path == HISTORY and len(obj) > 4999:
+        raise OSError("滿了")
+    real(path, obj, *x, **k)
+VQ.write_json = no_room
+app.import_settings(p)
+out(failed=len(said), n=len(app.history.items), told=full_notices(app), flag=json.loads(read(SETTINGS)).get("history_full_told"))
+''')
+    ok(r["failed"] == 1 and r["n"] == 4999, f"匯入要失敗、還原：{r}")
+    ok(r["told"] == 0 and not r["flag"], f"沒匯入成功，不能說存滿了：{r}")
+
+
+@test
+def full_again_after_clear_is_told_again():
+    r = child(ROWS + r'''
+base_settings(history_full_told=True)
+put(HISTORY, rows(5000))
+r, app, host = open_app()
+app.history.clear()
+app.history.items = rows(4999)
+app.history.add(url=page(9001), title="新的", status=a.DONE, file=film, height=720, size=5)
+out(told=full_notices(app))
+''')
+    ok(r["told"] == 1, f"清空以後再存滿要再說一次：{r}")
+
+
 if __name__ == "__main__":
     for t in TESTS:
         if len(sys.argv) > 1 and not any(w in t.__name__ for w in sys.argv[1:]):

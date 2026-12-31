@@ -47,7 +47,7 @@ SETTING_KEYS = ("default_quality", "rate_limit", "skip_downloaded", "tray_always
                 "auto_download_update", "lock_idle_min", "sched_mode", "sched_start", "sched_end", "sched_day_mbps",
                 "organize", "notify_mode", "fb_theme", "beta_features",
                 "keep_awake", "keep_awake_battery")
-MAX_KEYS = 500
+MAX_KEYS = 5000
 QUALITIES = ("最高", "2160", "1440", "1080", "720", "480", "360")
 LOAD_TIMEOUT = 25            # 秒：網頁這麼久還沒說「好了」→ 改開舊介面
 
