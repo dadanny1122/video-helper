@@ -1889,6 +1889,14 @@
    "{a} new history records"
   ],
   [
+   "下載紀錄存滿 {a} 筆了：再下載的話，最舊的紀錄會拿掉（影片檔案不會刪）",
+   "Download history is full ({a} records): new downloads will push out the oldest ones (video files are not deleted)"
+  ],
+  [
+   "下載紀錄最多 {a} 筆，最舊的 {b} 筆沒有留下",
+   "Download history keeps at most {a} records; the {b} oldest were not kept"
+  ],
+  [
    "注意：\n{a}",
    "Note:\n{a}"
   ],

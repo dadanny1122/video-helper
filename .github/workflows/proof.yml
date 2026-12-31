@@ -1,0 +1,37 @@
+# 手機配對與簽章協定的形式化證明（Tamarin）：完整版要全部通過，拿掉任一道保護要找得到攻擊
+#   只在協定相關的檔案有改時跑。工具版本和 SHA-256 寫死在 .github/proof_check.py
+name: protocol-proof
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'vh_link.py'
+      - 'android/app/src/main/java/io/github/dadanny1122/videohelper/PcLink.kt'
+      - 'security/vhlink.spthy'
+      - '.github/proof_check.py'
+      - '.github/workflows/proof.yml'
+  pull_request:
+    paths:
+      - 'vh_link.py'
+      - 'android/app/src/main/java/io/github/dadanny1122/videohelper/PcLink.kt'
+      - 'security/vhlink.spthy'
+      - '.github/proof_check.py'
+      - '.github/workflows/proof.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tamarin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Prove the pairing protocol
+        run: python3 -I .github/proof_check.py

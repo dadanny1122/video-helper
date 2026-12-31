@@ -5,6 +5,7 @@ python .github/survive_test.py [只跑名字含這些字的題目…]
 ・設定／紀錄／佇列被別的程式鎖住：等一下；還是不行就結束，硬碟上的內容一個字都不改
 ・設定檔某一欄型別不對：那一欄用預設值，原檔留 .bad
 ・匯入備份：型別不對整個拒絕；要嘛全做、要嘛都不做
+・下載紀錄很多筆：第一部還認得、存滿只說一次、匯入超過上限照實說
 ・下載執行緒整個當掉：那一部等重試（次數用完才失敗）、半成品留著，後面排隊的照樣下載
 ・Windows 的網路錯誤：看錯誤代碼認（中文系統的訊息沒有英文關鍵字），斷線逾時重試 8 次
 
@@ -722,6 +723,101 @@ out(**res)
     ok(r["settings"] == ["error", True], f"設定存不進去：{r}")
     ok(r["history"] == ["error", True], f"紀錄存不進去，設定卻改了：{r}")
     ok(r["ok"] == ["info", "480", ["原本的", "新的"]], f"正常匯入：{r}")
+
+
+# ---------- 下載紀錄很多筆 ----------
+
+# rows(n)：n 筆下載完成、檔案還在的紀錄（新的在前，最後一筆是第 0 部）
+ROWS = r'''
+import vh_watch as VW
+film = os.path.join(good, "f.mp4")
+open(film, "wb").close()
+
+def rows(n):
+    return [{"title": f"第{i}部", "url": page(i), "file": film if i else os.path.join(good, "first.mp4"), "status": a.DONE,
+             "height": 720, "size": 5, "time": "2026-01-01 00:00", "error": ""} for i in range(n - 1, -1, -1)]
+open(os.path.join(good, "first.mp4"), "wb").close()
+
+def full_notices(app):
+    return sum("存滿" in n["text"] for n in app.notices)
+'''
+
+
+@test
+def first_download_is_still_known():
+    r = child(ROWS + r'''
+res = {}
+for n in (501, 5000):
+    put(HISTORY, rows(n - 1))
+    h = a.History(HISTORY)
+    h.add(url=page(n), title="新的", status=a.DONE, file=film, height=720, size=5)
+    h = a.History(HISTORY)
+    shelf = VW.Shelf(os.path.join(home, "link"), lambda: (1, h.items, True), lambda: good)
+    last = shelf.list(shelf.list(1)["pages"])["videos"]
+    res[str(n)] = [len(h.items), bool(a.find_downloaded(h.items, page(0))), "第0部" in [v["title"] for v in last]]
+out(**res)
+''')
+    ok(r["501"] == [501, True, True] and r["5000"] == [5000, True, True], f"重複偵測、手機清單要認得第一部：{r}")
+
+
+@test
+def big_history_in_the_app():
+    r = child(ROWS + r'''
+base_settings()
+put(HISTORY, rows(4999))
+r, app, host = open_app()
+told = [full_notices(app)]
+for i in (9001, 9002):
+    app.history.add(url=page(i), title="新的", status=a.DONE, file=film, height=720, size=5)
+    told.append(full_notices(app))
+host.hist, app._web_hver = None, None
+seen = []
+for _ in range(3):
+    app.web_publish()
+    seen.append([host.history({})["total"], host.state["hist_ver"]])
+oldest = host.history({"text": "第1部"})["total"]
+app.refresh_history()
+tree = [len(app.htree.get_children())]
+app.web_use_classic()
+tree.append(len(app.htree.get_children()))
+out(told=told, seen=seen, oldest=oldest, tree=tree, flag=json.loads(read(SETTINGS)).get("history_full_told"))
+''')
+    ok(r["told"] == [0, 1, 1] and r["flag"] is True, f"存滿要說一次、只說一次：{r}")
+    ok([x[0] for x in r["seen"]] == [500, 5000, 5000], f"剛打開先送最近的，下一輪補齊：{r}")
+    ok(r["seen"][0][1] != r["seen"][1][1] and r["seen"][1][1] == r["seen"][2][1], f"補齊時版本號要變，網頁才會重拿：{r}")
+    ok(r["oldest"] >= 1 and r["tree"] == [500, 5000], f"舊紀錄搜得到、舊視窗看得到全部：{r}")
+
+
+@test
+def full_history_is_not_told_again():
+    r = child(ROWS + r'''
+base_settings(history_full_told=True)
+put(HISTORY, rows(5000))
+r, app, host = open_app()
+app.history.add(url=page(9001), title="新的", status=a.DONE, file=film, height=720, size=5)
+out(told=full_notices(app), n=len(app.history.items))
+''')
+    ok(r["told"] == 0 and r["n"] == 5000, f"上次說過了：{r}")
+
+
+@test
+def import_keeps_up_to_the_limit():
+    r = child(ROWS + r'''
+base_settings()
+put(HISTORY, rows(4999))
+r, app, host = open_app()
+shown = []
+from tkinter import messagebox
+messagebox.showinfo = lambda title, msg, **k: shown.append(msg)
+p = os.path.join(home, "b.json")
+put(p, {"kind": a.BACKUP_KIND, "settings": {}, "history": [
+    {"title": f"舊{i}", "url": page(8000 + i), "status": a.DONE, "time": f"2025-01-0{i} 00:00"} for i in (1, 2, 3)]})
+app.import_settings(p)
+kept = [x["title"] for x in app.history.items if x["title"].startswith("舊")]
+out(n=len(app.history.items), kept=kept, msg=shown[-1], told=full_notices(app))
+''')
+    ok(r["n"] == 5000 and r["kept"] == ["舊3"], f"超過上限留新的：{r}")
+    ok("1 筆新的下載紀錄" in r["msg"] and "最舊的 2 筆沒有留下" in r["msg"] and r["told"] == 1, f"要照實說：{r}")
 
 
 if __name__ == "__main__":

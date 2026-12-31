@@ -178,6 +178,7 @@ DEFAULT_SETTINGS = {
     "smart_segments": "observe",      # 智慧分段：auto＝自動調整／observe＝只觀察（記錄建議、照舊 6 段）／off＝關閉
     "seg_state": {},                  # 每個網站的分段狀態：網站 → {"level", "stable", "hold"}
     "keep_history": True,
+    "history_full_told": False,       # 下載紀錄存滿了，說過一次就不再說
     "keep_stats": True,               # 記錄下載統計（只存數字和網站名稱）
     "filename_template": DEFAULT_TEMPLATE,
     "keep_awake": True,               # 下載、聽寫時不讓電腦睡著（vh_awake.py）
@@ -470,7 +471,7 @@ FOLDERS = FolderCheck()
 # ======================================================================
 
 class History:
-    MAX = 500
+    MAX = 5000              # 重複偵測、手機清單看的是全部；舊版讀到會只留前 500 筆
 
     def __init__(self, path=None):
         self.path = path or os.path.join(data_dir(), "history.json")
@@ -493,13 +494,15 @@ class History:
         self.save()
 
     def merge(self, items):
-        """匯入別的紀錄：重複的不加，依時間排（新的在前），回傳新增幾筆"""
+        """匯入別的紀錄：重複的不加，依時間排（新的在前），超過上限的最舊幾筆放在 self.dropped，回傳新增（有留下）幾筆"""
         key = lambda r: (r.get("time"), r.get("url"), r.get("height"), r.get("status"))
         have = {key(r) for r in self.items}
         new = [r for r in items if isinstance(r, dict) and key(r) not in have]
-        self.items = sorted(self.items + new, key=lambda r: r.get("time") or "", reverse=True)[:self.MAX]
+        both = sorted(self.items + new, key=lambda r: r.get("time") or "", reverse=True)
+        self.items, self.dropped = both[:self.MAX], len(both[self.MAX:])
         self.save()
-        return len(new)
+        kept = {id(r) for r in self.items}
+        return sum(id(r) in kept for r in new)
 
     def save(self):
         self.version = getattr(self, "version", 0) + 1     # v1.37.0 新介面看這個號碼決定要不要重送紀錄
@@ -614,7 +617,8 @@ class Stats:
 BACKUP_KIND = "VideoHelper-backup"
 # 不放進備份檔的：自動產生的值，以及配對密碼（不能跟著備份檔到處跑）
 NOT_EXPORTED = ("mbps", "last_version", "bridge_enabled", "bridge_tokens", "bridge_meta", "link_enabled", "link_phones", "ai_key", "ai_cache", "ai_usage",
-                "lock_pin", "notify_webhook")
+                "lock_pin", "notify_webhook",
+                "history_full_told")
 CLOSE_CHOICES = ["下載中才詢問", "一律縮到系統匣", "直接結束"]
 
 
@@ -4846,7 +4850,18 @@ class App:
                    and video_key(r.get("url", "")) == video_key(t["url"]) and os.path.isfile(r.get("file") or "")
                    for r in self.history.items)
 
+    def add_notice_history_full(self):
+        """紀錄第一次存滿時說一聲：之後最舊的會被拿掉"""
+        if self.settings["history_full_told"] or len(self.history.items) < self.history.MAX:
+            return
+        self.settings["history_full_told"] = True
+        self.settings.save()
+        msg = f"下載紀錄存滿 {self.history.MAX} 筆了：再下載的話，最舊的紀錄會拿掉（影片檔案不會刪）"
+        self.add_notice("⚠", msg, "dl")
+        self.notify(msg)
+
     def history_changed(self):
+        self.add_notice_history_full()
         self.link.shelf.tidy()
         old, self._hist_titles = self._hist_titles, {r.get("title") for r in self.history.items}
         if old - self._hist_titles:
@@ -5924,6 +5939,7 @@ class App:
     def web_use_classic(self):
         """馬上換回原本的視窗（網頁視窗藏起來，程式結束時一起關）"""
         self.web_fallback = True
+        self.refresh_history()                  # 舊視窗要看得到全部紀錄
         self.web.hide()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.on_show_window(None)
@@ -6038,11 +6054,14 @@ class App:
                 item["note"] = str(t["note"])[:90]
             tasks.append(item)
         ver = f'{getattr(self.history, "version", 0)}.{self.link.shelf.seen.version}'
-        if getattr(self, "_web_hver", None) != ver or self.web.hist is None:   # 紀錄有變才重做（最多 500 筆）
+        if getattr(self, "_web_hver", None) != ver or self.web.hist is None:   # 紀錄有變才重做（網頁一次只拿其中最近的一批）
+            recent = self.history.items
+            if self.web.hist is None and len(recent) > 500:     # 剛打開、剛解鎖：先整理最近的，打開才不會變慢；下一輪補齊
+                recent, ver = recent[:500], ver + "+"
             self._web_hver = ver
             marks = self.link.shelf.marks()
             hist, files, urls = [], {}, {}
-            for r in self.history.items:
+            for r in recent:
                 st = self.WEB_ST.get(r.get("status"), "done")
                 k = self._hist_key(r)
                 warn = st == "done" and bool(r.get("error"))
@@ -6084,7 +6103,7 @@ class App:
             "kpis": kpis, "tasks": tasks, "nexus": nx, "notices": list(self.notices),
             "update": dict(self.upd, tag=self.update_info[0], auto=self.upd_ok) if self.update_info else None,
             "ask": self._web_ask,
-            "hist_ver": ver, "analysis": self._web_an, "batch": self.batch_running,
+            "hist_ver": self._web_hver, "analysis": self._web_an, "batch": self.batch_running,
             "qualities": QUALITY_CHOICES, "default_quality": self.settings["default_quality"],
             "rate_limit": self.settings["rate_limit_mbps"] or 0,
             "settings": dict(self._web_settings(), **self._web_extras()), "setup": self._web_setup_state(),
@@ -7607,7 +7626,10 @@ class App:
     def refresh_history(self):
         self.htree.delete(*self.htree.get_children())
         icon = {"完成": "✅ 完成", "失敗": "❌ 失敗", "取消": "■ 取消"}
-        for i, r in enumerate(self.history.items):
+        rows = self.history.items
+        if self.web and not self.web_fallback:     # 新介面時這份清單看不到：只放最近的，打開才不會變慢
+            rows = rows[:500]
+        for i, r in enumerate(rows):
             title = ("🖧 " if r.get("node") else "") + r.get("title", "")          # V4：節點傳回來的標一下
             self.htree.insert("", "end", iid=str(i), tags=({"失敗": "bad"}.get(r.get("status"), ""), "odd" if i % 2 else "even"), values=(
                 r.get("time", ""), title, quality_label(r.get("height")),
@@ -8466,6 +8488,8 @@ class App:
         if ok and hist:
             added = self.history.merge(hist)
             ok = self.history.saved
+            if self.history.dropped:
+                warns.append(f"下載紀錄最多 {self.history.MAX} 筆，最舊的 {self.history.dropped} 筆沒有留下")
         if not ok:
             self.settings.data, self.history.items = old_data, old_items
             self.settings.save()
