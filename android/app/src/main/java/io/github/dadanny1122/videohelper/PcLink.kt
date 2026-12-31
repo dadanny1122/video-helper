@@ -300,7 +300,7 @@ object PcText {
             "retry" -> "等一下會自動重試$why" to bar
             "action" -> "需要處理$why" to null
             "failed" -> "沒有下載$why" to null
-            "done" -> "✅ 完成，存在電腦裡" to null
+            "done" -> (if (error.isBlank()) "✅ 完成，存在電腦裡" else "⚠ ${error.trim()}") to null      // 可能缺一段：電腦會說原因
             "cancelled" -> "已在電腦取消" to null
             else -> "電腦重開過，沒有這一筆的紀錄了" to null
         }

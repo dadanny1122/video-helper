@@ -5376,13 +5376,25 @@ class App:
 
     def remote_status(self, ticket):
         """連線服務的執行緒會呼叫這裡；只讀資料，不改畫面"""
+        st = self._remote_status(ticket)
+        if st and st["status"] == DONE:                 # 「可能缺一段」的警告只給手機；瀏覽器照舊只說完成
+            warn = str(st["error"] or "")
+            st["error"] = warn if warn.startswith(CHECK_WARNING) and self.from_phone(ticket) else ""
+        return st
+
+    def from_phone(self, ticket):
+        """手機送來的嗎（重開之後 self.remote 是空的，看收件匣）"""
+        x = self.inbox.get(ticket)
+        return x["src"] not in ("", VB.BROWSER) if x else bool((self.remote.get(ticket) or {}).get("phone"))
+
+    def _remote_status(self, ticket):
         rec = self.inbox_rec(ticket) or self.remote.get(ticket)
         if not rec:
             return None
         t = self.queue.get(rec.get("task_id")) if rec.get("task_id") else None
         if t:
             return {"status": t["status"], "progress": round(t["progress"]), "title": t["title"],
-                    "error": str(t.get("note") or "")[:200] if t["status"] in (NEEDS_ACTION, FAILED, RETRY_WAIT) else ""}
+                    "error": str(t.get("note") or "")[:200] if t["status"] in (NEEDS_ACTION, FAILED, RETRY_WAIT, DONE) else ""}
         return {k: rec.get(k) for k in ("status", "progress", "title", "error")}
 
     def inbox_rec(self, ticket):
@@ -5511,12 +5523,22 @@ class App:
             self.refresh_queue()
             self.pump()
             return
+        busy = self.queue.find_same(url, f["height"], RUNNING) if rec.get("phone") else None
+        if busy:                                        # 手機以為沒送到又送一次：跟著正在下載的那一部，不要說「沒有下載」
+            busy["tickets"] = [*(busy.get("tickets") or ()), ticket][-50:]
+            rec.update(task_id=busy["id"], title=title, status=RUNNING)
+            self.refresh_queue()
+            return
         if self.queue.is_duplicate(url, f["height"]):
             rec.update(status=FAILED, error="已經在佇列裡了", title=title)
             return
         old = find_downloaded(self.history.items, url) if self.settings["skip_downloaded"] else None
         if old:
-            rec.update(status=FAILED, error=f"已經下載過了：{os.path.basename(old['file'])}", title=title)
+            if rec.get("phone"):                        # 影片就在電腦裡：手機要看到「完成」
+                rec.update(status=DONE, progress=100, title=title)
+                self.inbox.finish(ticket, DONE, title)
+            else:
+                rec.update(status=FAILED, error=f"已經下載過了：{os.path.basename(old['file'])}", title=title)
             self.status.config(text=f"🔗 略過（已經下載過）：{title[:40]}")
             return
         t = self.enqueue({"url": url, "title": title, "fmt": f, "size": f["size"], "out": self.settings.download_dir, "tickets": [ticket]})

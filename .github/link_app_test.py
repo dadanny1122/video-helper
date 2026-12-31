@@ -43,6 +43,7 @@ host = webui.Host()
 host.window = FakeWindow()
 root = tk.Tk()
 app = a.App(root, web=host)
+host.loaded = True                                         # 假的網頁不會自己說「好了」：不設的話 25 秒後會跳提醒視窗卡住測試
 if a.I18N:
     a.I18N.set_lang("zh")                                  # 測試機可能是英文系統
 
@@ -288,7 +289,80 @@ del x
 ok(not gc.isenabled() and not Junk.who, "自動回收關著")
 drain(4, lambda: Junk.who)
 ok(Junk.who == [threading.get_ident()], "視窗自己每 2 秒回收一次，記憶體不會一直長")
+# ---- 手機看到的狀態要跟電腦一樣（放在取消配對之後：重新配對一支） ----
 gate.set()
+drain(3, lambda: not app.queue.running())
+a.I18N and a.I18N.set_lang("zh")
+app.queue.tasks.clear()
+app.history.clear()
+app.settings["skip_downloaded"] = True
+if app.phone_win.winfo_exists():
+    app.phone_win.destroy()
+app.phone_dialog()
+drain(0.3)
+press(app.phone_win, "配對手機") or (drain(0.8), press(app.phone_win, "配對手機"))
+drain(0.8)
+ph = P.Phone(app.link.port, "第二支手機")
+code = bg(ph.begin)[1]
+app.phone_code_var.set(code)
+app.phone_confirm()
+drain(0.7)
+ph.pin = ph.candidate
+started, go, says = [], threading.Event(), [None]
+
+
+def fake_download2(url, fmt, out_dir, **kw):
+    started.append(url)
+    go.wait(20)
+    path = os.path.join(HOME, f"完成{len(started)}.mp4")
+    with open(path, "wb") as f:
+        f.write(b"x")
+    return path, says[0]
+
+
+def push(url):
+    n = bg(lambda: ph.call("POST", "/v1/jobs", {"id": secrets.token_hex(16), "url": url, "height": 720, "title": "片"}))[1]["ticket"]
+    drain(3, lambda: app.remote[n]["status"] != "讀取中")
+    return n
+
+
+def row_of(n):
+    return next((j["status"], j["error"]) for j in bg(lambda: ph.call("GET", "/v1/jobs"))[1]["jobs"] if j["ticket"] == n)
+
+
+app.queue_paused = False
+app.download_fn = fake_download2
+one, two = page.replace("abc123", "one1"), page.replace("abc123", "two2")
+k1 = push(one)
+drain(5, lambda: started)
+k2 = push(one)
+ok(row_of(k1)[0] == "running" and row_of(k2) == ("running", ""), f"下載中又送一次：手機看到下載中，不是「沒有下載」 {row_of(k2)}")
+go.set()
+drain(6, lambda: not app.queue.running())
+ok(row_of(k1) == ("done", "") and row_of(k2) == ("done", "") and len(started) == 1, f"下載完兩筆都是完成，只下載一次 {row_of(k2)} {len(started)}")
+app.queue.tasks.clear()                                    # 電腦上清掉了，靠下載紀錄認得
+k3 = push(one)
+ok(row_of(k3) == ("done", "") and len(started) == 1, f"早就下載好的再送：手機看到完成 {row_of(k3)}")
+says[0] = a.CHECK_WARNING + "可能缺一段"
+k4 = push(two)
+drain(6, lambda: len(started) == 2 and not app.queue.running())
+ok(row_of(k4) == ("done", says[0]), f"電腦說可能缺一段：手機也看得到 {row_of(k4)}")
+k5 = "tk-browser"
+app.remote_register(k5, two, 720)
+drain(1)
+app.remote[k5].update(status=a.DONE, error=says[0])
+ok(app.remote_status(k5)["error"] == "", "瀏覽器腳本看到的照舊")
+app.queue.tasks.clear()
+app.save_queue()
+app.remote.clear()                                         # 跟重開一樣：只剩硬碟上的收件匣知道
+ok(row_of(k4) == ("done", says[0]) and row_of(k2) == ("done", ""), f"重開電腦版之後狀態不變 {row_of(k4)}")
+app.settings["keep_history"] = False                       # 不留紀錄的人，收件匣也是空的：靠佇列裡的任務回答
+k6 = push(page.replace("abc123", "six6"))
+drain(6, lambda: len(started) == 3 and not app.queue.running())
+ok(row_of(k6) == ("done", says[0]), f"關掉「保留下載紀錄」：警告一樣看得到 {row_of(k6)}")
+app.settings["keep_history"] = True
+app.phone_win.destroy()
+drain(1.2)
 # 從系統匣結束：視窗關掉之後，同一輪 poll 不能再去更新畫面（以前日誌會多一個 TclError）
 errors = []
 root.report_callback_exception = lambda t, e, tb: errors.append(f"{t.__name__}: {e}")
