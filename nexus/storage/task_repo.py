@@ -41,7 +41,9 @@ class TaskRepo:
         return cur.rowcount == 1
 
     def list_tasks(self, statuses=None, limit=500, c=None):
+        """limit=None＝全部（清查、算名額不能只看前面幾百筆）"""
         c = c or self.db.conn()
+        limit = -1 if limit is None else limit
         if statuses:
             q = ",".join("?" * len(statuses))
             rows = c.execute(f"SELECT * FROM tasks WHERE status IN ({q}) ORDER BY priority DESC, created_at, rowid LIMIT ?",
@@ -49,6 +51,29 @@ class TaskRepo:
         else:
             rows = c.execute("SELECT * FROM tasks ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]
+
+    def queued_ids(self, now: str, c=None) -> list[str]:
+        """可以排的任務（等自動重試、時間還沒到的不算），照優先權、先後順序。
+        retry_at 跟 now 是同一種 UTC 字串格式，可以直接比大小"""
+        c = c or self.db.conn()
+        rows = c.execute("SELECT task_id FROM tasks WHERE status='QUEUED' AND (retry_at IS NULL OR retry_at<=?)"
+                         " ORDER BY priority DESC, created_at, rowid", (now,))
+        return [r[0] for r in rows]
+
+    def queued_by_ids(self, ids: list[str], c=None) -> list[dict]:
+        """照 ids 的順序；這中間已經不是 QUEUED 的（被取消之類）不回傳"""
+        c = c or self.db.conn()
+        q = ",".join("?" * len(ids))
+        # 狀態不要寫進 WHERE：SQLite 會改走 status 索引，每一批都把全部排隊的掃一遍
+        rows = {r["task_id"]: dict(r) for r in c.execute(f"SELECT * FROM tasks WHERE task_id IN ({q})", tuple(ids))}
+        return [rows[i] for i in ids if i in rows and rows[i]["status"] == "QUEUED"]
+
+    def queued_never_started_expired(self, now: str, c=None) -> list[dict]:
+        """排隊期限到了、從來沒開始過的（看不懂的時間也回傳，讓呼叫的人判斷）"""
+        c = c or self.db.conn()
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM tasks WHERE status='QUEUED' AND attempt_count=0"
+            " AND COALESCE(datetime(expires_at)<=datetime(?), 1)", (now,))]
 
     def tasks_on_device(self, device_id: str, statuses, c=None):
         c = c or self.db.conn()
@@ -121,6 +146,9 @@ class TaskRepo:
                   " VALUES (?,?,?,?,?,?)",
                   (d["decision_id"], d["task_id"], d["decided_at"], d["weights_version"],
                    json.dumps(d["candidates"], ensure_ascii=False), d.get("chosen_device_id")))
+
+    def delete_unchosen_decisions(self, c, task_id: str):
+        c.execute("DELETE FROM schedule_decisions WHERE task_id=? AND chosen_device_id IS NULL", (task_id,))
 
     def decisions_of(self, task_id: str, c=None):
         c = c or self.db.conn()
