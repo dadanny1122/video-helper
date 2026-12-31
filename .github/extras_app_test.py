@@ -1,5 +1,6 @@
 """v1.48.0 五個新功能接到電腦版之後的測試（假的網頁視窗；Linux 用 xvfb-run）：python .github/extras_app_test.py"""
 # ruff: noqa: E501
+import hashlib
 import json
 import os
 import sys
@@ -73,7 +74,35 @@ for bad in ({"pin": 1234}, {"pin": "1" * 13}, "1234"):
 ok(call("lock_set", {"pin": "12a4", "old": ""})["ok"] is False, "密碼要數字")
 ok(call("lock_set", {"pin": "2468", "old": ""})["ok"], "設定密碼")
 saved = json.load(open(os.path.join(os.environ["VIDEO_HELPER_HOME"], "settings.json"), encoding="utf-8"))
-ok("2468" not in json.dumps(saved) and saved["lock_pin"]["hash"], "設定檔裡沒有原本的密碼")
+
+
+def pin_not_saved(cfg, pin):
+    """逐欄檢查：鹽和雜湊是亂數，裡面碰巧出現那幾個數字不算；其他欄位不能有密碼，雜湊要真的是用鹽算出來的"""
+    rec = cfg.get("lock_pin") or {}
+    salt, digest = str(rec.get("salt", "")), str(rec.get("hash", ""))
+    if pin in (salt, digest) or not salt or not digest:
+        return False
+    if hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), int(rec.get("iter", 0) or 1)).hex() != digest:
+        return False
+
+    def leaks(v):
+        if isinstance(v, dict):
+            return any(pin in str(k) or leaks(x) for k, x in v.items())
+        if isinstance(v, list):
+            return any(map(leaks, v))
+        return pin in v if isinstance(v, str) else v == int(pin)
+
+    rest = {**cfg, "lock_pin": {k: v for k, v in rec.items() if k not in ("salt", "hash")}}
+    return not leaks(rest)
+
+
+ok(pin_not_saved(saved, "2468"), "設定檔裡沒有原本的密碼")
+salt = "2468" * 8                                       # 鹽碰巧含有那幾個數字也要過
+lucky = {"v": 1, "iter": 1000, "salt": salt, "hash": hashlib.pbkdf2_hmac("sha256", b"2468", bytes.fromhex(salt), 1000).hex()}
+ok(pin_not_saved({**saved, "lock_pin": lucky}, "2468"), "鹽裡碰巧有那幾個數字不算存了密碼")
+leaked = [{**saved, "extra": "2468"}, {**saved, "extra": {"pin": 2468}}, {**saved, "lock_pin": {**lucky, "pin": "2468"}},
+          {**saved, "lock_pin": {**lucky, "hash": "2468"}}, {**saved, "lock_pin": {**lucky, "salt": "2468"}}]
+ok(not any(pin_not_saved(x, "2468") for x in leaked), "真的存了明碼要抓得到")
 ok(call("lock_set", {"pin": "1357", "old": "0000"})["ok"] is False, "改密碼要對的舊密碼")
 f = os.path.join(os.environ["VIDEO_HELPER_HOME"], "secret.mp4")
 open(f, "wb").write(b"x")
