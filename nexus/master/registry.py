@@ -265,24 +265,29 @@ class DeviceRegistry:
         if not protocol_compatible(protocol_version):
             raise NexusError("PROTOCOL_INCOMPATIBLE", details={"min_protocol": MIN_PEER_PROTOCOL})
         # V2：節點能力（不合格就丟掉這份＋稽核；心跳照算，只是這台暫時不會被派任務）
+        caps, bad = None, None
         if body is not None:
             from nexus.tasks import capabilities
             try:
                 caps = capabilities.normalize(body)
             except NexusError as e:
-                caps = None
-                self._audit(self.db.conn(), "capabilities.rejected", f"worker:{dev['device_id']}", dev["device_id"], "denied",
-                            str(e.details.get("field", "")), correlation_id)
-                self.tr.clear_capabilities(dev["device_id"])
-                self.beats.pop(dev["device_id"], None)          # 看不懂的心跳不能拿來證明「沒在跑」
-            if caps:
-                self.tr.upsert_capabilities(dev["device_id"], caps["resources"], caps["adapters"], caps["max_concurrency"],
-                                            caps["accepting"])
-                self.last_running[dev["device_id"]] = caps["running"]
-                self.beats.setdefault(dev["device_id"], deque(maxlen=2)).append(
-                    (dt.datetime.now(dt.timezone.utc), sequence, frozenset(caps["running"])))
+                bad = str(e.details.get("field", ""))
         was = dev["connection_state"]
-        self.repo.touch_seen(dev["device_id"], sequence, ConnectionState.CONNECTED.value)
+        # 能力和「最後看到」一次提交：節點一多，每次心跳少搶一次寫入鎖
+        with self.db.tx() as c:
+            if bad is not None:
+                self._audit(c, "capabilities.rejected", f"worker:{dev['device_id']}", dev["device_id"], "denied", bad, correlation_id)
+                self.tr.clear_capabilities(dev["device_id"], c=c)
+            elif caps:
+                self.tr.upsert_capabilities(dev["device_id"], caps["resources"], caps["adapters"], caps["max_concurrency"],
+                                            caps["accepting"], c=c)
+            self.repo.touch_seen(dev["device_id"], sequence, ConnectionState.CONNECTED.value, c=c)
+        if bad is not None:
+            self.beats.pop(dev["device_id"], None)                  # 看不懂的心跳不能拿來證明「沒在跑」
+        elif caps:                                                  # 寫進去了才記在記憶體
+            self.last_running[dev["device_id"]] = caps["running"]
+            self.beats.setdefault(dev["device_id"], deque(maxlen=2)).append(
+                (dt.datetime.now(dt.timezone.utc), sequence, frozenset(caps["running"])))
         if was != ConnectionState.CONNECTED.value:
             self._audit(self.db.conn(), "device.connected", f"worker:{dev['device_id']}", dev["device_id"], "ok", "",
                         previous=was, agent_version=agent_version)
