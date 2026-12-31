@@ -322,6 +322,7 @@ def test_queue_expired_has_own_error_code(master, monkeypatch):
     from nexus.tasks import dispatch
     t = master.tasks.create("test.echo", {"text": "沒人接"})
     monkeypatch.setattr(dispatch.manifest, "expired", lambda m: True)     # 過期判斷看 manifest 的 expires_at＋現在時間
+    master.tasks.db.conn().execute("UPDATE tasks SET expires_at='2000-01-01T00:00:00Z'")   # 清查先用欄位挑
     master.dispatcher.sweep()
     cur = master.tasks.get(t["task_id"])
     assert cur["status"] == "CANCELLED" and cur["error_code"] == "QUEUE_EXPIRED"
