@@ -1027,6 +1027,10 @@
    "Connection timed out: almost no data for {a} seconds"
   ],
   [
+   "下載程式意外中止（{a}）",
+   "The download stopped unexpectedly ({a})"
+  ],
+  [
    "完成，但影像和聲音的長度差了 {a} 秒，可能不完整",
    "Done, but video and audio lengths differ by {a} s, it may be incomplete"
   ],

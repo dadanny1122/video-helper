@@ -5,6 +5,7 @@ python .github/survive_test.py [只跑名字含這些字的題目…]
 ・設定／紀錄／佇列被別的程式鎖住：等一下；還是不行就結束，硬碟上的內容一個字都不改
 ・設定檔某一欄型別不對：那一欄用預設值，原檔留 .bad
 ・匯入備份：型別不對整個拒絕；要嘛全做、要嘛都不做
+・下載執行緒整個當掉：那一部等重試（次數用完才失敗）、半成品留著，後面排隊的照樣下載
 ・Windows 的網路錯誤：看錯誤代碼認（中文系統的訊息沒有英文關鍵字），斷線逾時重試 8 次
 
 每一題自己開一個子程式，資料夾、設定全在暫存目錄（HOME 也換掉，不會碰到真正的「下載」資料夾）。
@@ -248,6 +249,103 @@ out(said=len(said), kept=kept, head=head, files=sorted(os.listdir(good)))
 ''')
     ok(r["said"] == 1 and r["kept"] == 500 and "只記得前 500 部" in r["head"], f"超過 500 部要說：{r}")
     ok(r["files"] == ["Mr.Fox.mp4"], f"只能刪自己的半成品：{r}")
+
+
+# ---------- 下載執行緒整個當掉 ----------
+
+# Die 不是 Exception：一般的 except 接不到，跟「執行緒直接掛掉」一樣
+DIE = r'''
+class Die(BaseException):
+    pass
+threading.excepthook = lambda x: None
+base_settings()
+r, app, host = open_app()
+drain(r, .8)
+real = app.download_fn
+a.retry_wait_seconds = lambda *x, **k: 300       # 停在「等重試」看得到
+a.HOSTS.bad = lambda *x: 0                        # 網站冷卻是另一回事
+'''
+
+
+@test
+def dead_worker_next_one_still_downloads():
+    r = child(DIE + r'''
+part = os.path.join(good, "半成品.mp4.part")
+def dies(url, f, folder, **k):
+    if "abc1/" not in url:
+        return real(url, f, folder, **k)
+    open(part, "wb").write(b"123")
+    k["stats"].update(root=part[:-9], sig="s1")
+    raise Die()
+app.download_fn = dies
+t = task(app, 1, good); u = task(app, 2, good)
+drain(r, 20, lambda: u["status"] == a.DONE)
+out(status=[t["status"], u["status"]], tries=t.get("tries"), root=t.get("root") == part[:-9], sig=t.get("sig"),
+    part=os.path.isfile(part), note=t.get("note"))
+''')
+    ok(r["status"][1] == "完成", f"後面排隊的沒有開始下載：{r}")
+    ok(r["status"][0] == "等重試" and r["tries"] == 1, f"當掉的那一部要等重試：{r}")
+    ok(r["root"] and r["sig"] == "s1" and r["part"], f"半成品和接續資料要留著：{r}")
+
+
+@test
+def dead_worker_gives_up_and_keeps_partial():
+    r = child(DIE + r'''
+part = os.path.join(good, "半成品.mp4.part")
+calls = []
+def dies(url, f, folder, **k):
+    calls.append(1)
+    open(part, "wb").write(b"123")
+    k["stats"].update(root=part[:-9], sig="s1")
+    raise Die()
+app.download_fn = dies
+a.retry_wait_seconds = lambda *x, **k: 0
+t = task(app, 1, good)
+drain(r, 20, lambda: t["status"] == a.FAILED)
+out(status=t["status"], calls=len(calls), part=os.path.isfile(part), root=t.get("root") == part[:-9], running=app.queue.count(a.RUNNING))
+''')
+    ok(r["status"] == "失敗" and r["calls"] == 2 and not r["running"], f"重試一次還是當掉就標失敗：{r}")
+    ok(r["root"] and r["part"], f"失敗了半成品也要留著：{r}")
+
+
+@test
+def dead_worker_while_handling_an_error():
+    r = child(DIE + r'''
+def fails(url, f, folder, **k):
+    if "abc1/" not in url:
+        return real(url, f, folder, **k)
+    raise RuntimeError("Connection reset by peer")
+app.download_fn = fails
+ask = a.FOLDERS.ok
+def broken(path, *wait, **kw):            # 只有下載執行緒會帶 wait：處理錯誤的途中又出錯
+    if wait or kw:
+        raise ValueError("x")
+    return ask(path)
+a.FOLDERS.ok = broken
+t = task(app, 1, good); u = task(app, 2, good)
+drain(r, 20, lambda: u["status"] == a.DONE)
+out(status=[t["status"], u["status"]])
+''')
+    ok(r["status"] == ["等重試", "完成"], f"處理錯誤時又出錯，佇列一樣要繼續：{r}")
+
+
+@test
+def dead_worker_after_cancel_stays_cancelled():
+    r = child(DIE + r'''
+def dies(url, f, folder, cancel_event=None, **k):
+    if "abc1/" not in url:
+        return real(url, f, folder, **k)
+    cancel_event.wait(10)
+    raise Die()
+app.download_fn = dies
+a.messagebox.askyesno = lambda *x, **k: True
+t = task(app, 1, good); u = task(app, 2, good)
+drain(r, 5, lambda: t["status"] == a.RUNNING)
+app.cancel()
+drain(r, 20, lambda: u["status"] == a.DONE)
+out(status=[t["status"], u["status"]])
+''')
+    ok(r["status"] == ["取消", "完成"], f"按了取消才當掉，不能又跑去重試：{r}")
 
 
 # ---------- 下載資料夾不見了 ----------

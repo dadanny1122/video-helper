@@ -70,7 +70,7 @@ mode = ["ok"]
 
 
 class Die(BaseException):
-    """模擬下載執行緒整個掛掉：不會回任何訊息給視窗"""
+    """模擬下載執行緒整個掛掉（一般的 except 接不到）"""
 
 
 def fake_download(url, fmt, folder, cancel_event=None, keep_partials=None, **kw):
@@ -86,7 +86,6 @@ def fake_download(url, fmt, folder, cancel_event=None, keep_partials=None, **kw)
     return path, ""
 
 
-threading.excepthook = lambda args: None if args.exc_type is Die else sys.__excepthook__(args.exc_type, args.exc_value, args.exc_traceback)
 app.download_fn = fake_download
 a.messagebox.askyesno = lambda *x, **k: True
 
@@ -123,9 +122,10 @@ gate.set()
 ok(wait(lambda: t["status"] == a.NEEDS_ACTION and not held()), "失敗後放開")
 
 t = start("die")
-app.queue.add({"url": "https://example.com/next", "title": "u", "fmt": {"height": 720}, "out": out})   # 後面還有排隊的也一樣
+u = app.queue.add({"url": "https://example.com/next", "title": "u", "fmt": {"height": 720}, "out": out})   # 後面還有排隊的也一樣
+t["tries"] = u["tries"] = 1                # 重試次數用完：當掉就是失敗，不會停在「等重試」（那樣本來就該繼續擋著）
 gate.set()
-ok(wait(lambda: not held()), "下載執行緒當掉後放開")
+ok(wait(lambda: t["status"] == u["status"] == a.FAILED and not held()), "下載執行緒當掉後放開")
 
 # ---- 等重試、用電池、設定 ----
 t = start("Connection reset by peer")
