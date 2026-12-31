@@ -143,6 +143,8 @@ def download_result(raw: str, node: str, status: str = "SUCCEEDED") -> str:
         else:
             where = "還在傳回中，目前在" if status == "UPLOADING" else "存在"
             lines.append(f"・{f.get('name')}（{fmt_size(f.get('size'))}）{where}「{node}」：{f.get('path', '')}")
+    if r.get("warning"):
+        lines.append(f"⚠ {str(r['warning'])[:200]}")
     return "\n".join(lines)
 
 

@@ -594,6 +594,10 @@
   "影片檔缺了後面的部分": "The end of the video file is missing",
   "拿到的是網頁，不是影片": "Got a web page instead of a video",
   "檔案是空的": "The file is empty",
+  "副檔名是 MP4，內容卻不是影片": "Named .mp4, but the content is not a video",
+  "副檔名是 WebM／MKV，內容卻不是影片": "Named .webm/.mkv, but the content is not a video",
+  "副檔名是 M4A，內容卻不是聲音": "Named .m4a, but the content is not audio",
+  "完成，但檔案打不開，沒能檢查是不是完整": "Done, but the file could not be opened, so it was not checked",
   "影片可能缺一段，重新下載一次…": "The video may be missing a part, downloading it again…",
   "完成，但": "Done, but",
   "資料夾不見了": "Folder is missing",
@@ -1014,6 +1018,14 @@
   "（用快取）": " (cached)"
  },
  "patterns": [
+  [
+   "傳回的檔案不是完整的影片：{a}",
+   "The file sent back is not a complete video: {a}"
+  ],
+  [
+   "下載不完整：{a}",
+   "Incomplete download: {a}"
+  ],
   [
    "佇列超過 {a} 部：關掉程式後只會記得前 {b} 部，其他的要重新加入",
    "More than {a} videos in the queue: only the first {b} are remembered after closing, add the rest again"

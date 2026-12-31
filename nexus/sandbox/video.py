@@ -283,6 +283,7 @@ def run_video_download(params: dict, ws: dict, *, emit, error_cls, ydl_cls=None,
     emit("progress", progress=1.0)
     return {"title": str(info.get("title") or "")[:200], "id": str(info.get("id") or "")[:64],
             "site": sites.site_name(host) or host, "height": info.get("height"),
+            "duration": info.get("duration"),                      # 網頁寫的秒數：節點檢查檔案用
             "url_host": urllib.parse.urlsplit(url).hostname}
 
 

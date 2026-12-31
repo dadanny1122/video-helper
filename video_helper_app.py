@@ -7805,7 +7805,7 @@ class App:
         for f in r.get("files", []):
             title = r.get("title") or params.get("title") or os.path.splitext(f.get("name", ""))[0]
             self.history.add(title=title, url=params.get("url", ""), height=r.get("height"), status=DONE,
-                             file=f.get("path", ""), size=f.get("size") or 0, error="", node=node or "節點")
+                             file=f.get("path", ""), size=f.get("size") or 0, error=r.get("warning") or "", node=node or "節點")
             if self.web:
                 self.add_notice("🖧", f"節點傳回：{title[:60]}" + (f"（{node}）" if node else ""), "dl")
         self.refresh_history()
