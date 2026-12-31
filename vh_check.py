@@ -1,9 +1,10 @@
 """下載完、說「完成」以前先看一下影片有沒有缺一段（只讀 MP4 的索引 moov：不解碼、不開其他程式）
 
-inspect(路徑, 網頁寫的秒數) → None（看不出問題，或這種檔案看不懂）或 Problem：
+inspect(路徑, 網頁寫的秒數, 檔名=None) → None（看不出問題，或這種檔案看不懂）或 Problem：
   broken=True   拿到的根本不是一部完整的影片（網頁、沒有索引、長度 0、檔案斷掉）→ 這次下載算失敗
   broken=False  能播，但可能缺一段 → 檔案留著，只告訴使用者
 看不懂的（不是 MP4、分段式 MP4、索引太大、內容怪到讀不下去）一律回 None：寧可漏抓，不能冤枉好檔案。
+有給檔名（Nexus 節點下載、傳回的檔案）時多看一項：副檔名是 .mp4／.m4v，開頭卻不是任何一種影片 → broken。
 """
 import array
 import logging
@@ -57,7 +58,14 @@ def _child(b, start, end, *path):
     return start, end
 
 
-def _moov(path):
+def _other_video(head):
+    """開頭不是 ftyp，但還是能播的：沒有 ftyp 的舊 QuickTime、MPEG-TS（切片接起來沒換包裝）、MKV／WebM、FLV"""
+    return (head[4:8] in (b"moov", b"mdat", b"free", b"skip", b"wide", b"pnot")
+            or head[:4] == b"\x1a\x45\xdf\xa3" or head[:3] == b"FLV"
+            or (head[:1] == b"G" and head[188:189] == b"G" and head[376:377] in (b"G", b"")))
+
+
+def _moov(path, strict=False):
     """回傳 (moov 的內容, 是不是分段式) 或 Problem 或 None（看不懂）"""
     size = os.path.getsize(path)
     with open(path, "rb") as f:
@@ -67,6 +75,8 @@ def _moov(path):
         if head.lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith((b"<!doctype html", b"<html", b"<head")):
             return Problem(True, "拿到的是網頁，不是影片")
         if head[4:8] != b"ftyp":
+            if strict and not _other_video(head):
+                return Problem(True, "副檔名是 MP4，內容卻不是影片")
             return None
         pos, moov, fragmented = 0, None, False
         for _ in range(MAX_BOXES):
@@ -160,10 +170,10 @@ def _analyze(moov, fragmented, expected):
     return None
 
 
-def inspect(path, expected=0):
+def inspect(path, expected=0, name=None):
     """看檔案；檢查本身出錯（打不開、內容怪）→ 記日誌、當作沒問題"""
     try:
-        got = _moov(path)
+        got = _moov(path, bool(name) and os.path.splitext(name)[1].lower() in (".mp4", ".m4v"))
         if got is None or isinstance(got, Problem):
             return got
         return _analyze(*got, expected if isinstance(expected, (int, float)) else 0)

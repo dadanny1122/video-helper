@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - 'nexus/**'
+      - 'vh_check.py'
       - 'webui/i18n.py'
       - 'webui/en.json'
       - '.github/nexus_frozen_check.py'
@@ -19,6 +20,7 @@ on:
   pull_request:
     paths:
       - 'nexus/**'
+      - 'vh_check.py'
       - 'webui/i18n.py'
       - 'webui/en.json'
   workflow_dispatch:

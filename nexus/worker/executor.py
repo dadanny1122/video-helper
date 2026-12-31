@@ -113,7 +113,24 @@ def run_video_download(params, ctx):
     if not r.ok:
         raise AdapterFailure(r.code or "ADAPTER_ERROR", r.message)
     files = [{k: f[k] for k in ("name", "size", "sha256", "path")} for f in r.files]
-    return {"files": files, **{k: v for k, v in r.result.items() if k in ("title", "site", "id", "height")}}
+    warning = check_video_files(files, r.result.get("duration"))
+    return {"files": files, **{k: v for k, v in r.result.items() if k in ("title", "site", "id", "height")},
+            **({"warning": warning} if warning else {})}
+
+
+def check_video_files(files: list[dict], expected=None) -> str:
+    """下載完先看一下（vh_check）。根本不是完整影片 → 刪掉這次下載的檔案、算失敗（會重試）；可能缺一段 → 回傳警告"""
+    import vh_check
+    found = [p for f in files if (p := vh_check.inspect(f["path"], expected, name=f["name"]))]
+    bad = next((p for p in found if p.broken), None)
+    if bad:
+        for f in files:
+            try:
+                os.remove(f["path"])
+            except OSError as e:
+                log.warning("刪不掉壞掉的下載：%s", e)
+        raise AdapterFailure("ADAPTER_ERROR", f"下載不完整：{bad.text}")
+    return found[0].text if found else ""
 
 
 def run_sim_pvwatts(params, ctx):

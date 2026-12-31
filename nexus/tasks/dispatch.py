@@ -24,7 +24,7 @@ from nexus import OUTBOX_MIN_AGENT, version_tuple
 from nexus.core.config import mode_dir
 from nexus.core.errors import NexusError
 from nexus.core.models import parse_utc, utcnow
-from nexus.master.incoming import Incoming
+from nexus.master.incoming import BrokenVideo, Incoming
 from nexus.tasks import adapters, manifest
 from nexus.tasks.scheduler import PERMANENT_DECLINE, SWITCH_ERRORS, Scheduler
 from nexus.tasks.states import DONE, ON_WORKER, AttemptStatus, TaskStatus
@@ -396,7 +396,11 @@ class Dispatcher:
         for f, r in zip(node.get("files", []), rows, strict=False):
             files.append({"name": os.path.basename(r["master_path"]), "size": r["size"], "sha256": r["sha256"],
                           "path": r["master_path"], "node_path": f.get("path", "")})
-        result = {**{k: v for k, v in node.items() if k != "files"}, "files": files, "returned": True}
+        result = {**{k: v for k, v in node.items() if k not in ("files", "warning")}, "files": files, "returned": True}
+        # 警告：Master 自己看到的優先；節點說的只收 vh_check 那種格式的
+        warning = next((r["note"] for r in rows if r["note"].startswith("完成，但")), "") or str(node.get("warning") or "")
+        if warning.startswith("完成，但"):
+            result["warning"] = warning[:200]
         t = self.svc._transition(c, t, S.VERIFYING, actor)
         self.tr.update_attempt(c, a["attempt_id"], status=A.SUCCEEDED.value, ended_at=utcnow())
         return self.svc._transition(c, t, S.SUCCEEDED, "master", "檔案已傳回，大小和 SHA-256 都對",
@@ -445,11 +449,26 @@ class Dispatcher:
 
     def upload_complete(self, dev: dict, upload_id: str) -> dict:
         r, t = self._upload_row(dev, upload_id)
-        out = self.incoming.complete(r)
+        try:
+            out = self.incoming.complete(r)
+        except BrokenVideo as e:
+            self._reject_returned(t["task_id"], e)
+            raise
         rows = self.incoming.of_task(t["task_id"])
         out["all_done"] = all(x["status"] == "done" for x in rows)
         self.svc.on_change(t)
         return out
+
+    def _reject_returned(self, task_id: str, why: NexusError):
+        """Master 自己看過，傳回來的不是影片 → 任務失敗，半成品丟掉（節點那份留著）"""
+        with self.svc.db.tx() as c:
+            t = self.tr.get_task(task_id, c)
+            if t["status"] != S.UPLOADING.value:
+                return
+            self.tr.update_attempt(c, t["current_attempt_id"], status=A.FAILED.value, ended_at=utcnow(), error_code=why.code)
+            self.incoming.discard_task(task_id, c)
+            t = self.svc._transition(c, t, S.FAILED, "master", why.message, error_code=why.code, error_message=why.message)
+        self.svc.on_change(t)
 
     def retry_return(self, task_id: str, actor: str = "owner") -> dict:
         """「重新傳回」（D7）：檔案在節點上的失敗任務回到 UPLOADING，節點上線就會被提醒接著傳"""

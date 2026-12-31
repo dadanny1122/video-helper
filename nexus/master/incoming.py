@@ -7,6 +7,7 @@ V4 收檔（10-V4 §3、§5）：節點把下載好的影片一段一段傳回 M
   ・搬進去時檔名再清理一次、副檔名白名單、真實路徑一定在下載資料夾內、不覆蓋
   ・下載資料夾裡的正式檔名一定是完整的：同一顆磁碟直接改名；不同磁碟先複製成暫存檔（.vhpart）、
     確定寫進硬碟才改名，最後才刪半成品。中途當掉只會留下暫存檔，Master 下次啟動時清掉
+  ・video.download 的檔案搬進下載資料夾前，Master 自己再看一次是不是影片（vh_check），不信節點看過了
   ・空間不夠就先不收（MASTER_DISK_FULL＋Retry-After），不會把節點那份弄丟
 誠實標示：SHA-256 只保證「收到的跟節點送的一樣」，不保證影片本身安全。
 """
@@ -20,6 +21,7 @@ import threading
 import time
 import uuid
 
+import vh_check
 from nexus.core.errors import NexusError
 from nexus.core.models import utcnow
 from nexus.sandbox.workspace import ALLOWED_EXT, Workspace, WorkspaceError, is_inside, sanitize_filename
@@ -37,6 +39,12 @@ RENAME_WAIT = 0.25                    # 秒；第 i 次等 i 倍（加起來不�
 DELIVER_WAIT_SECONDS = 30             # 搬進下載資料夾失敗（不是空間不夠）→ 節點 30 秒後再試
 _DISK_FULL_ERRNO = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
 _DISK_FULL_WINERROR = {39, 112}       # ERROR_HANDLE_DISK_FULL、ERROR_DISK_FULL
+
+
+class BrokenVideo(NexusError):
+    """傳回來的根本不是一部完整的影片 → 派送層把任務記成失敗"""
+    def __init__(self, why: str):
+        super().__init__("OUTPUT_REJECTED", f"傳回的檔案不是完整的影片：{why}")
 
 
 def _is_disk_full(e: OSError) -> bool:
@@ -216,7 +224,7 @@ class Incoming:
                 raise NexusError("UPLOAD_NOT_ALLOWED")
             if self._already_delivered(row):    # 上次改完名、還沒記成完成就當掉了 → 不要再搬一份
                 self._discard_file(uid)
-                return self._finish(row, row["master_path"])
+                return self._finish(row, row["master_path"], self._check_video(row, row["master_path"]))
             if not os.path.isfile(p) or os.path.getsize(p) != row["size"]:
                 self._reset(uid, "半成品大小不對")
                 raise NexusError("SIZE_MISMATCH", message="收到的大小跟宣告的不一樣，請重傳")
@@ -234,15 +242,26 @@ class Incoming:
                     raise NexusError("HASH_MISMATCH", message="整個檔案的 SHA-256 連續不對，放棄傳回", details={"final": True})
                 self._reset(uid, "hash", hash_failures=fails)
                 raise NexusError("HASH_MISMATCH", message="整個檔案的 SHA-256 不對，請全部重傳一次", details={"final": False})
+            warning = self._check_video(row, p)
             try:
                 target = self._deliver(p, row)
             except OSError as e:
                 raise self._deliver_error(row, e) from e
-            return self._finish(row, target)
+            return self._finish(row, target, warning)
 
-    def _finish(self, row: dict, target: str) -> dict:
+    def _check_video(self, row: dict, path: str) -> str:
+        """回傳警告（空字串＝沒事）；根本不是影片 → BrokenVideo。別種任務（test.file 不是真影片）不看"""
+        t = self.db.conn().execute("SELECT type FROM tasks WHERE task_id=?", (row["task_id"],)).fetchone()
+        if not t or t[0] != "video.download":
+            return ""
+        problem = vh_check.inspect(path, name=sanitize_filename(row["name"]))
+        if problem and problem.broken:
+            raise BrokenVideo(problem.text)
+        return problem.text if problem else ""
+
+    def _finish(self, row: dict, target: str, warning: str = "") -> dict:
         with self.db.tx() as c:
-            self._update(c, row["upload_id"], status="done", master_path=target, note="")
+            self._update(c, row["upload_id"], status="done", master_path=target, note=warning)
         log.info("收到檔案 %s（%d bytes）", os.path.basename(target), row["size"])
         return {"ok": True, "master_path": target}
 
