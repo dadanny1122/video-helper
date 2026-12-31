@@ -68,9 +68,52 @@ def test_playable_files_pass(tmp_path, data):
     assert look(tmp_path, data) is None
 
 
-def test_extension_rule_needs_an_mp4_name(tmp_path):
-    for name in (None, "a.webm"):
+def test_name_rules_only_apply_when_a_name_is_given(tmp_path):
+    for name in (None, "a.bin"):
         assert look(tmp_path, b"\0" * 50, name) is None          # 電腦版自己下載的照舊
+
+
+NOT_MEDIA = {"Windows 程式": b"MZ" + b"\0" * 200, "JSON": b'{"error":"please login"}' * 20, "全零": b"\0" * 2000}
+
+
+@pytest.mark.parametrize("name", ["a.webm", "a.mkv", "a.m4a"])
+@pytest.mark.parametrize("what", NOT_MEDIA)
+def test_other_extensions_need_their_own_header(tmp_path, name, what):
+    assert look(tmp_path, NOT_MEDIA[what], name).broken
+
+
+def test_real_headers_of_other_extensions_pass(tmp_path):
+    for name in ("a.webm", "a.mkv"):
+        assert look(tmp_path, OTHER["mkv"], name) is None
+    assert look(tmp_path, GOOD, "a.m4a") is None
+
+
+PACKET = b"G" + b"\0" * 187
+TS_VARIANTS = {"ID3 開頭": b"ID3\x04\0\0\0\0\x01\x00" + b"x" * 128 + PACKET * 8,
+               "很大的 ID3": b"ID3\x04\0\0\0\x08\0\0" + b"x" * (8 << 14) + PACKET * 8,
+               "雜訊開頭": b"junk G junk" * 30 + PACKET * 8,
+               "M2TS 192": (b"\0\0\x12\x34" + PACKET) * 8}
+
+
+@pytest.mark.parametrize("what", TS_VARIANTS)
+def test_ts_variants_named_mp4_pass(tmp_path, what):
+    assert look(tmp_path, TS_VARIANTS[what]) is None
+
+
+@pytest.mark.parametrize("fails,warned", [(1, False), (2, True)])
+def test_locked_file_is_retried_then_warned(tmp_path, monkeypatch, fails, warned):
+    left = [fails]
+    real = open
+
+    def locked(*a, **k):
+        if left[0]:
+            left[0] -= 1
+            raise PermissionError("被占用")
+        return real(*a, **k)
+    monkeypatch.setattr(vh_check, "open", locked, raising=False)
+    monkeypatch.setattr(vh_check, "OPEN_WAIT", 0)
+    p = look(tmp_path, GOOD)
+    assert (p is not None and not p.broken and p.text.startswith("完成，但")) if warned else p is None
 
 
 # ---------- 節點：下載完 ----------
@@ -123,7 +166,7 @@ def master(tmp_path, monkeypatch):
     db.close()
 
 
-def deliver(m, data, typ="video.download", **extra):
+def deliver(m, data, typ="video.download", name="movie.mp4", more=(), **extra):
     """節點照規矩回報、傳完；回傳 (任務, Master 拒絕時的錯誤)"""
     params = {"url": "https://www.xvideos.com/video.abc/x"} if typ == "video.download" else {"size_mb": 1}
     tid = m.ts.create(typ, {**params, "return_to_master": True}, idempotency_key=str(uuid.uuid4()))["task_id"]
@@ -136,15 +179,17 @@ def deliver(m, data, typ="video.download", **extra):
     def event(kind, body=None):
         return m.d.event(m.dev(), tid, {"event_id": str(uuid.uuid4()), "attempt_id": aid, "seq": next(seq), "type": kind,
                                         "data": body or {}})
-    h = hashlib.sha256(data or b"").hexdigest()
-    event("UPLOADING", {"result": {"files": [{"name": "movie.mp4", "size": len(data), "sha256": h, "path": "C:/x/movie.mp4"}],
-                                   **extra}})
-    up = m.d.upload_open(m.dev(), tid, {"attempt_id": aid, "file_index": 0})
-    m.d.upload_chunk(m.dev(), up["upload_id"], 0, len(data), h, io.BytesIO(data))
-    try:
-        m.d.upload_complete(m.dev(), up["upload_id"])
-    except NexusError as e:
-        return m.ts.get(tid), e
+    files = [(name, data), *more]
+    digests = [hashlib.sha256(d).hexdigest() for _, d in files]
+    event("UPLOADING", {"result": {"files": [{"name": n, "size": len(d), "sha256": h, "path": "C:/x/" + n}
+                                             for (n, d), h in zip(files, digests, strict=True)], **extra}})
+    for i, ((_, d), h) in enumerate(zip(files, digests, strict=True)):
+        up = m.d.upload_open(m.dev(), tid, {"attempt_id": aid, "file_index": i})
+        m.d.upload_chunk(m.dev(), up["upload_id"], 0, len(d), h, io.BytesIO(d))
+        try:
+            m.d.upload_complete(m.dev(), up["upload_id"])
+        except NexusError as e:
+            return m.ts.get(tid), e
     event("SUCCEEDED")
     return m.ts.get(tid), None
 
@@ -179,3 +224,27 @@ def test_node_warning_is_only_taken_in_the_expected_form(master, said, kept):
 def test_test_file_task_is_not_checked(master):
     task, err = deliver(master, b"\0" * 1000, typ="test.file")
     assert err is None and task["status"] == "SUCCEEDED"
+
+
+@pytest.mark.parametrize("name", ["movie.webm", "movie.mkv", "movie.m4a"])
+@pytest.mark.parametrize("what", NOT_MEDIA)
+def test_master_refuses_wrong_content_under_other_extensions(master, name, what):
+    task, err = deliver(master, NOT_MEDIA[what], name=name)
+    assert (task["status"], err.code) == ("FAILED", "OUTPUT_REJECTED") and os.listdir(master.dl) == []
+
+
+def test_master_removes_first_file_when_second_is_broken(master):
+    task, err = deliver(master, GOOD, more=[("second.mp4", b"MZ" + b"\0" * 200)])
+    assert task["status"] == "FAILED" and err.code == "OUTPUT_REJECTED"
+    assert os.listdir(master.dl) == []
+
+
+def test_master_leaves_a_file_the_user_replaced(master, monkeypatch):
+    real = master.d.incoming.withdraw
+
+    def replaced_first(tid):
+        (master.dl / "movie.mp4").write_bytes(b"user's own file")
+        real(tid)
+    monkeypatch.setattr(master.d.incoming, "withdraw", replaced_first)
+    deliver(master, GOOD, more=[("second.mp4", b"MZ" + b"\0" * 200)])
+    assert (master.dl / "movie.mp4").read_bytes() == b"user's own file"

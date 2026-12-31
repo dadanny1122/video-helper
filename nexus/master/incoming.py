@@ -383,6 +383,20 @@ class Incoming:
                     self._update(cc, r["upload_id"], status=status, have=bytes(_bits(r["chunks_total"])))
         return ok
 
+    def withdraw(self, task_id: str):
+        """任務整個不收了（同一個任務的別個檔案不是影片）→ 已經搬進下載資料夾的也拿掉。
+        只刪內容跟當初收到的一模一樣的檔案：使用者改過、換掉的不動"""
+        for r in self.of_task(task_id):
+            if r["status"] != "done" or not self._already_delivered(r):
+                continue
+            try:
+                _locked_retry(os.remove, r["master_path"])
+            except OSError as e:
+                log.warning("拿不掉已經收下的檔案 %s：%s", os.path.basename(r["master_path"]), e)
+                continue
+            with self.db.tx() as c:
+                self._update(c, r["upload_id"], status="failed", master_path="", have=bytes(_bits(r["chunks_total"])), note="")
+
     def progress(self, task_id: str) -> dict | None:
         rows = self.of_task(task_id)
         if not rows:

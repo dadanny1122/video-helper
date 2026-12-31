@@ -468,6 +468,7 @@ class Dispatcher:
             self.tr.update_attempt(c, t["current_attempt_id"], status=A.FAILED.value, ended_at=utcnow(), error_code=why.code)
             self.incoming.discard_task(task_id, c)
             t = self.svc._transition(c, t, S.FAILED, "master", why.message, error_code=why.code, error_message=why.message)
+        self.incoming.withdraw(task_id)                       # 刪檔可能要等防毒軟體，不要放在交易裡
         self.svc.on_change(t)
 
     def retry_return(self, task_id: str, actor: str = "owner") -> dict:
