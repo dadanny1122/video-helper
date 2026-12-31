@@ -1,5 +1,6 @@
 """
-排程器（規格 §12、06-V2 §4）：先硬性篩選、再對合格節點評分；每次決定都存下來，GUI 要能說出「為什麼選這台、別台為什麼不行」。
+排程器（規格 §12、06-V2 §4）：先硬性篩選、再對合格節點評分；決定會存下來，
+「沒選到」每個任務只留最新一筆。GUI 要能說出「為什麼選這台、別台為什麼不行」。
   ・硬性條件不合格的節點，分數再高也不會被選（安全條件是篩選，不是加分）
   ・資源數字是 Worker 自己報的：只拿來挑，不拿來授權（規格 25.3）
   ・同分：執行中任務少的優先 → device_id 字典序（AT-017：結果可重現）
@@ -33,6 +34,7 @@ BUSY = (S.SCHEDULED, S.DISPATCHED, S.ACCEPTED, S.PREPARING, S.RUNNING, S.CANCELL
 AVOID_FIRST_SECONDS, AVOID_MAX_SECONDS = 30, 600     # 拒收／沒來拿／沒確認：避開多久（每次加倍）
 PERMANENT_DECLINE = "ADAPTER_UNSUPPORTED"           # 只有這種拒收是永久的
 PAUSE_AFTER_FAILURES, PAUSE_SECONDS = 3, 300         # 同一台連續失敗這麼多次 → 暫停派給它
+QUEUE_BATCH = 500                                    # 排隊的一批看幾個；還有節點有空位才往下一批看
 SWITCH_ERRORS = ("DISK_FULL", "SANDBOX_UNAVAILABLE")  # 原本不重試；有別台能做才換台重試（仍算次數）
 # 任務本身的問題（影片不見了、網站拒絕、內容不合格…）：換哪台都一樣，不算那台節點連續失敗
 TASK_ERRORS = ("INVALID_INPUT", "MANIFEST_INVALID", "ADAPTER_UNSUPPORTED", "NOT_FOUND", "SITE_REFUSED", "NET_BLOCKED",
@@ -213,53 +215,86 @@ class Scheduler:
     def _used_named(self) -> dict:
         """每台節點上正在跑的任務佔掉多少自訂資源：{device_id: {名字: 數量}}"""
         used = {}
-        for t in self.tr.list_tasks([s.value for s in BUSY]):
+        for t in self.tr.list_tasks([s.value for s in BUSY], limit=None):
             did = t.get("assigned_device_id")
             need = (json.loads(t["manifest_json"]).get("requirements") or {}).get("resources") if did else None
             for k, n in (need or {}).items():
                 used.setdefault(did, {})[k] = used.setdefault(did, {}).get(k, 0) + n
         return used
 
+    @staticmethod
+    def _has_room(inputs) -> bool:
+        """還有沒有任何一台可能接得下新任務（上線、接任務、名額沒滿）"""
+        devices, caps, busy = inputs[:3]
+        for d in devices:
+            cap = caps.get(d["device_id"])
+            if (cap and cap["accepting"] and d["status"] == "ACTIVE" and d.get("connection_state") == "CONNECTED"
+                    and busy.get(d["device_id"], 0) < cap["max_concurrency"]):
+                return True
+        return False
+
     def run_once(self) -> list[tuple[str, str | None]]:
         """把 QUEUED 的任務分給合格節點；回傳 [(task_id, 選中的 device_id 或 None)]"""
-        now = utcnow()
-        # 自動重試還沒到時間的先不排（retry_at 是同一種 UTC 字串格式，可以直接比大小）
-        queued = [t for t in self.tr.list_tasks([S.QUEUED.value]) if not t.get("retry_at") or t["retry_at"] <= now]
-        if not queued:
+        ids = self.tr.queued_ids(utcnow())
+        if not ids:
             return []
         inputs = self._inputs()
-        busy, used = inputs[2], inputs[4]
         paused = self._paused(inputs[0], dt.datetime.now(dt.timezone.utc))
         out = []
-        for t in queued:
-            m = json.loads(t["manifest_json"])
-            cands = self._candidates(t, m, inputs, paused)
-            chosen = cands[0]["device_id"] if cands and cands[0]["eligible"] else None
-            sig = json.dumps([(c["device_id"], c["reasons"]) for c in cands])
-            if chosen is None and self._last_sig.get(t["task_id"]) == sig:
-                out.append((t["task_id"], None))
-                continue
-            decision = {"decision_id": str(uuid.uuid4()), "task_id": t["task_id"], "decided_at": utcnow(),
-                        "weights_version": CURRENT_WEIGHTS, "candidates": cands, "chosen_device_id": chosen}
-            try:
-                with self.svc.db.tx() as c:
-                    self.tr.insert_decision(c, decision)
-                    if chosen:
-                        cur = self.tr.get_task(t["task_id"], c)
-                        if cur["status"] != S.QUEUED.value:
-                            continue                      # 剛被取消之類 → 這次不分（交易照樣提交決策紀錄）
-                        cur = self.svc._transition(c, cur, S.SCHEDULED, "scheduler",
-                                                   f"選 {cands[0]['name']}（{cands[0]['total']} 分）", assigned_device_id=chosen)
-            except NexusError as e:
-                log.info("排程 %s 跳過：%s", t["task_id"][:8], e.code)
-                continue
-            if chosen:
-                busy[chosen] = busy.get(chosen, 0) + 1          # 同一輪後面的任務要看到名額少了
-                for k, n in ((m.get("requirements") or {}).get("resources") or {}).items():
-                    used.setdefault(chosen, {})[k] = used.setdefault(chosen, {}).get(k, 0) + n
-                self._last_sig.pop(t["task_id"], None)
-                self.svc.on_change(self.tr.get_task(t["task_id"]))
-            else:
-                self._last_sig[t["task_id"]] = sig
-            out.append((t["task_id"], chosen))
+        for start in range(0, len(ids), QUEUE_BATCH):
+            # 第一批一定看完（畫面要說得出為什麼沒選到）；後面的只在還有空位時看
+            if start and not self._has_room(inputs):
+                break
+            unchosen = []
+            for t in self.tr.queued_by_ids(ids[start:start + QUEUE_BATCH]):
+                self._schedule(t, inputs, paused, out, unchosen)
+            self._save_unchosen(unchosen)
         return out
+
+    def _schedule(self, t: dict, inputs, paused: set, out: list, unchosen: list):
+        busy, used = inputs[2], inputs[4]
+        m = json.loads(t["manifest_json"])
+        cands = self._candidates(t, m, inputs, paused)
+        chosen = cands[0]["device_id"] if cands and cands[0]["eligible"] else None
+        sig = json.dumps([(c["device_id"], c["reasons"]) for c in cands])
+        if chosen is None and self._last_sig.get(t["task_id"]) == sig:
+            out.append((t["task_id"], None))
+            return
+        decision = {"decision_id": str(uuid.uuid4()), "task_id": t["task_id"], "decided_at": utcnow(),
+                    "weights_version": CURRENT_WEIGHTS, "candidates": cands, "chosen_device_id": chosen}
+        if chosen is None:
+            unchosen.append((decision, sig))                  # 一批一起寫
+            out.append((t["task_id"], None))
+            return
+        try:
+            with self.svc.db.tx() as c:
+                self.tr.insert_decision(c, decision)
+                cur = self.tr.get_task(t["task_id"], c)
+                if cur["status"] != S.QUEUED.value:
+                    return                                    # 剛被取消之類 → 這次不分（交易照樣提交決策紀錄）
+                self.svc._transition(c, cur, S.SCHEDULED, "scheduler",
+                                     f"選 {cands[0]['name']}（{cands[0]['total']} 分）", assigned_device_id=chosen)
+        except NexusError as e:
+            log.info("排程 %s 跳過：%s", t["task_id"][:8], e.code)
+            return
+        busy[chosen] = busy.get(chosen, 0) + 1                  # 同一輪後面的任務要看到名額少了
+        for k, n in ((m.get("requirements") or {}).get("resources") or {}).items():
+            used.setdefault(chosen, {})[k] = used.setdefault(chosen, {}).get(k, 0) + n
+        self._last_sig.pop(t["task_id"], None)
+        self.svc.on_change(self.tr.get_task(t["task_id"]))
+        out.append((t["task_id"], chosen))
+
+    def _save_unchosen(self, unchosen: list):
+        """「沒選到」的紀錄每個任務只留最新一筆（節點狀態常變，不然會一直長）；選到過的照舊保留"""
+        if not unchosen:
+            return
+        try:
+            with self.svc.db.tx() as c:
+                for d, _ in unchosen:
+                    self.tr.delete_unchosen_decisions(c, d["task_id"])
+                    self.tr.insert_decision(c, d)
+        except NexusError as e:
+            log.info("排程紀錄沒寫進去：%s", e.code)
+            return
+        for d, sig in unchosen:
+            self._last_sig[d["task_id"]] = sig

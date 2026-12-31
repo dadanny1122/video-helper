@@ -15,7 +15,7 @@ import sys
 import time
 from collections import namedtuple
 
-log = logging.getLogger("vh")
+log = logging.getLogger("video_helper")
 
 Problem = namedtuple("Problem", "broken text")
 

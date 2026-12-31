@@ -470,6 +470,11 @@ FOLDERS = FolderCheck()
 # 下載紀錄
 # ======================================================================
 
+@functools.lru_cache(maxsize=20000)
+def _short_hash(text):
+    return "h" + hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
+
+
 class History:
     MAX = 5000              # 重複偵測、手機清單看的是全部；舊版讀到會只留前 500 筆
 
@@ -508,7 +513,7 @@ class History:
         self.version = getattr(self, "version", 0) + 1     # v1.37.0 新介面看這個號碼決定要不要重送紀錄
         ok = True
         try:
-            VQ.write_json(self.path, self.items)
+            VQ.write_json(self.path, self.items, indent=None)     # 不縮排：5,000 筆每下載完一部都要寫一次
         except Exception:
             ok = False
             log.exception("儲存下載紀錄失敗")
@@ -527,7 +532,12 @@ class History:
 # ======================================================================
 
 def site_of(url):
-    h = (urllib.parse.urlparse(url or "").hostname or "").lower()
+    return _site_of(str(url or ""))
+
+
+@functools.lru_cache(maxsize=20000)          # 新介面每次整理紀錄都要算全部
+def _site_of(url):
+    h = (urllib.parse.urlparse(url).hostname or "").lower()
     return ".".join(h.split(".")[-2:]) if h else "?"
 
 
@@ -764,10 +774,15 @@ VIDEO_ID_RULES = (
 
 def video_key(url):
     """網址 → 「網站:影片編號」；認不出來就用「網域＋路徑」"""
+    return _video_key(str(url))
+
+
+@functools.lru_cache(maxsize=20000)          # 紀錄 5,000 筆，每次查重複都要全部算一遍 → 記住（上限要比紀錄多）
+def _video_key(url):
     try:
-        u = urllib.parse.urlparse(str(url).strip())
+        u = urllib.parse.urlparse(url.strip())
     except Exception:
-        return str(url)
+        return url
     host = (u.hostname or "").lower()
     for dom, rx in VIDEO_ID_RULES:
         if host == dom or host.endswith("." + dom):
@@ -4851,7 +4866,12 @@ class App:
                    for r in self.history.items)
 
     def add_notice_history_full(self):
-        """紀錄第一次存滿時說一聲：之後最舊的會被拿掉"""
+        """紀錄存滿時說一聲：之後最舊的會被拿掉。清空以後再存滿會再說一次"""
+        if not self.history.saved:              # 沒存進去（匯入會整個還原）：不算數
+            return
+        if not self.history.items and self.settings["history_full_told"]:
+            self.settings["history_full_told"] = False
+            self.settings.save()
         if self.settings["history_full_told"] or len(self.history.items) < self.history.MAX:
             return
         self.settings["history_full_told"] = True
@@ -5977,7 +5997,7 @@ class App:
 
     @staticmethod
     def _hist_key(r):
-        return "h" + hashlib.sha1(f"{r.get('time')}|{r.get('url')}|{r.get('file')}".encode("utf-8", "replace")).hexdigest()[:12]
+        return _short_hash(f"{r.get('time')}|{r.get('url')}|{r.get('file')}")
 
     def _hist_find(self, key):
         return next((r for r in self.history.items if self._hist_key(r) == key), None)

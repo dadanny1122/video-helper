@@ -29,12 +29,12 @@ class Locked(OSError):
         self.path = path
 
 
-def write_json(path, obj):
+def write_json(path, obj, indent=1):
     """先寫 .tmp、確定進硬碟，再換掉：寫到一半停電，原本的檔案還在。
     errors="replace"：片名裡壞掉的字元（半個表情符號）變成 ?，不會害整份檔案都存不了"""
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", errors="replace") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
+        f.write(json.dumps(obj, ensure_ascii=False, indent=indent))     # dumps 比 dump 快很多（C 寫的編碼器）
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
