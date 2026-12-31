@@ -45,9 +45,9 @@ class Repo:
                         (*fields.values(), device_id, expected_version))
         return cur.rowcount == 1
 
-    def touch_seen(self, device_id: str, sequence: int, state: str):
+    def touch_seen(self, device_id: str, sequence: int, state: str, c=None):
         """心跳：只更新最後看到的時間／序號／連線狀態，不動 version（避免跟管理操作搶鎖）"""
-        self.db.conn().execute(
+        (c or self.db.conn()).execute(
             "UPDATE devices SET last_seen_at=?, last_sequence=?, connection_state=? WHERE device_id=?",
             (utcnow(), sequence, state, device_id))
 

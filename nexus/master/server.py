@@ -99,6 +99,11 @@ class BindPolicy:
 
 
 class _Server(ThreadingHTTPServer):
+    def __init__(self, address, handler, backlog: int):
+        # 一定要在建立前設好：建立時就 listen 了，之後再改沒有作用（會停在預設的 5）
+        self.request_queue_size = backlog
+        super().__init__(address, handler)
+
     def handle_error(self, request, client_address):
         """握手失敗、對方斷線：記在 debug 就好（預設會把整串錯誤印到 stderr，別人亂連就洗版）"""
         log.debug("%s 連線結束：%s", client_address[0], type(sys.exc_info()[1]).__name__)
@@ -140,6 +145,8 @@ class MasterServer:
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
             timeout = 60                              # keep-alive 閒置 60 秒就斷
+            # 回應分兩次寫（標頭、內容）：開著 Nagle 的話第二次要等對方回 ACK，每個請求多幾十毫秒
+            disable_nagle_algorithm = True
             server_version = "VideoHelperNexus"
             sys_version = ""
 
@@ -213,9 +220,9 @@ class MasterServer:
                     log.exception("內部錯誤 %s", mask(str(e)))
                     self._fail(NexusError("INTERNAL_ERROR"), corr, close=method == "PUT")
 
-        self.httpd = _Server((host, port), Handler)
+        # max_connections 名字容易誤會：它不限制同時連線數，只是「還沒 accept 的連線最多排幾個」（listen 佇列）
+        self.httpd = _Server((host, port), Handler, int(self.cfg["max_connections"]))
         self.httpd.daemon_threads = True
-        self.httpd.request_queue_size = int(self.cfg["max_connections"])
         self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True, do_handshake_on_connect=False)
         self.max_payload = max_payload
         self.thread = threading.Thread(target=self.httpd.serve_forever, name="nexus-master", daemon=True)
