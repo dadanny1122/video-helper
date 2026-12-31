@@ -2,3 +2,4 @@
 # 改這個檔之後：pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements-dev.txt requirements-dev.in
 pytest
 ruff
+hypothesis
