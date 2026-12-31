@@ -8,6 +8,11 @@ on:
       - 'video_helper_app.py'
       - 'webui/**'
       - 'requirements.txt'
+      - 'nexus/**'                       # 新介面的測試會匯入它
+      - '.github/webui_host_test.py'
+      - '.github/extras_test.py'
+      - '.github/extras_app_test.py'
+      - '.github/net_test.py'
       - '.github/link_test.py'
       - '.github/link_app_test.py'
       - '.github/inbox_test.py'
@@ -75,3 +80,36 @@ jobs:
       - name: Inbox durability test
         timeout-minutes: 20
         run: python .github/inbox_test.py
+
+  # build.yml 有跑、上面沒跑的四支。另開一個工作平行跑，整體時間不拉長
+  windows-more:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install packages (pinned + hash-checked)
+        run: pip install --require-hashes --no-deps -r requirements.txt
+      - name: New UI test (WebView2)
+        shell: bash                      # 不能用預設的 pwsh：它只看最後一行有沒有成功（規則 R7）
+        timeout-minutes: 5
+        run: |
+          python .github/webui_host_test.py
+          python .github/webui_host_test.py --real
+      - name: New features test (lock, later, schedule, organize, notify)
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          python -I .github/extras_test.py
+          python .github/extras_app_test.py
+      # 會真的連外：檢查更新、廣告清單、下載 AI 字幕程式和 tiny 模型
+      - name: Network allowlist test
+        timeout-minutes: 15
+        run: python .github/net_test.py
