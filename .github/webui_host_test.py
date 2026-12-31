@@ -31,6 +31,7 @@ def ok(cond, msg):
 
 # ---- 1. 不用視窗的部分 ----
 ok(set(n for n in dir(webui.Api) if not n.startswith("_")) == {"state", "static", "act", "ready", "history", "thumbs", "nexus", "later"}, "網頁只拿得到 8 個函式")
+ok(len(webui.check_action("delete_hist", ["a"] * 5000)) == 5000, "紀錄全部勾起來刪除（5,000 筆）收得下")
 for name, arg in (("eval", "x"), ("add", ""), ("add", 5), ("add", "x" * 20001), ("cancel", None), ("answer", {"id": 1}),
                   ("old", "x" * 21), ("subtitles", "hab"), ("subtitles", []), ("subtitles", ["x" * 41]),
                   ("delete_hist", ["a"] * 5001), ("add_batch", {"text": "x", "quality": "999"}), ("enqueue_fmt", {"id": "a", "i": "1"}),
