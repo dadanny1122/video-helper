@@ -28,6 +28,7 @@ import logging
 import os
 import random
 import shutil
+import struct
 import tempfile
 import threading
 import types
@@ -787,7 +788,18 @@ class World:
     # ---- 檔案（內容由 attempt 決定，節點重開也算得出來） ----
     @staticmethod
     def file_bytes(attempt_id):
-        return ("檔案 " + attempt_id).encode()
+        """最小但讀得懂的 MP4（60 秒影像）：傳回時 Master 會檢查是不是影片"""
+        def box(kind, *body):
+            b = b"".join(body)
+            return struct.pack(">I4s", len(b) + 8, kind) + b
+
+        def full(kind, *body):
+            return box(kind, bytes(4), *body)
+        head = full(b"mdhd", struct.pack(">IIII", 0, 0, 1000, 0), bytes(4))
+        stbl = box(b"stbl", full(b"stts", struct.pack(">III", 1, 600, 100)))
+        trak = box(b"trak", box(b"mdia", head, full(b"hdlr", bytes(4), b"vide", bytes(13)), box(b"minf", stbl)))
+        moov = box(b"moov", full(b"mvhd", struct.pack(">IIII", 0, 0, 1000, 0), bytes(80)), trak)
+        return box(b"ftyp", b"isom", bytes(3), b"isomavc1") + moov + box(b"mdat", ("檔案 " + attempt_id).encode())
 
     def make_file(self, node, attempt_id):
         p = os.path.join(node.dl, f"{attempt_id}.mp4")
