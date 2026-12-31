@@ -545,7 +545,7 @@ class Dispatcher:
             self.booted_at = now.replace(microsecond=0)
         self._swept_at = now
         # 1) 派出去沒 ACK、lease 過期 → 收回（確定沒開始）
-        for t in self.tr.list_tasks([S.DISPATCHED.value]):
+        for t in self.tr.list_tasks([S.DISPATCHED.value], limit=None):
             a = self.tr.get_attempt(t["current_attempt_id"]) if t["current_attempt_id"] else None
             if a and a["status"] == A.OFFERED.value and parse_utc(a["lease_expires_at"]) <= now:
                 done = self._guard(lambda c, t=t, a=a: (
@@ -556,7 +556,7 @@ class Dispatcher:
                     self.scheduler.avoid(t["task_id"], a["device_id"])
                 changed += done
         # 2) 指派了但節點一直沒來拿 → 重新排程
-        for t in self.tr.list_tasks([S.SCHEDULED.value]):
+        for t in self.tr.list_tasks([S.SCHEDULED.value], limit=None):
             if (now - parse_utc(t["updated_at"])).total_seconds() > SCHEDULED_STALE_SECONDS:
                 done = self._guard(lambda c, t=t: self.svc._transition(
                     c, self.tr.get_task(t["task_id"], c), S.QUEUED, "dispatcher", "節點一直沒來拿，重新排程", assigned_device_id=None))
@@ -564,7 +564,7 @@ class Dispatcher:
                     self.scheduler.avoid(t["task_id"], t["assigned_device_id"])
                 changed += done
         # 3) 逾時：超過上限＋寬限 → TIMED_OUT → FAILED，並叫節點停
-        for t in self.tr.list_tasks([S.ACCEPTED.value, S.PREPARING.value, S.RUNNING.value]):
+        for t in self.tr.list_tasks([S.ACCEPTED.value, S.PREPARING.value, S.RUNNING.value], limit=None):
             a = self.tr.get_attempt(t["current_attempt_id"]) if t["current_attempt_id"] else None
             if not a or not a["accepted_at"]:
                 continue
@@ -575,8 +575,8 @@ class Dispatcher:
                 self.timeout_cancels.setdefault(a["device_id"], {})[t["task_id"]] = a["attempt_id"]
                 changed += self._guard(lambda c, t=t, a=a: self._timeout(c, t, a))
         # 4) 排隊過期的 → 取消（只管從來沒開始過的；開始過、等重試的不看期限）
-        for t in self.tr.list_tasks([S.QUEUED.value]):
-            if not t["attempt_count"] and manifest.expired(json.loads(t["manifest_json"])):
+        for t in self.tr.queued_never_started_expired(utcnow()):
+            if manifest.expired(json.loads(t["manifest_json"])):
                 changed += self._guard(lambda c, t=t: self.svc._transition(
                     c, self.tr.get_task(t["task_id"], c), S.CANCELLED, "dispatcher", "任務已過期（expires_at）",
                     error_code="QUEUE_EXPIRED", error_message="排隊太久，一直沒有節點接（超過任務的有效時間）"))
@@ -588,7 +588,7 @@ class Dispatcher:
         # 5b) M1 自動核對：節點在線上，卻連續兩次心跳都沒有這個任務 → 真的不見了
         changed += self._reconcile()
         # 6) V4：傳回 24 小時沒進展 → 失敗（檔案留在節點，可以「重新傳回」）
-        for t in self.tr.list_tasks([S.UPLOADING.value]):
+        for t in self.tr.list_tasks([S.UPLOADING.value], limit=None):
             prog = self.incoming.progress(t["task_id"])
             last = parse_utc(t["updated_at"])
             if prog:
@@ -609,7 +609,7 @@ class Dispatcher:
     # ---------- M1 自動核對 ----------
     def _reconcile(self) -> list:
         out = []
-        tasks = self.tr.list_tasks([s.value for s in (S.ACCEPTED, S.PREPARING, S.RUNNING, S.CANCELLING, S.UNKNOWN)])
+        tasks = self.tr.list_tasks([s.value for s in (S.ACCEPTED, S.PREPARING, S.RUNNING, S.CANCELLING, S.UNKNOWN)], limit=None)
         for t in tasks:
             beats = self._idle_beats(t)
             if beats:

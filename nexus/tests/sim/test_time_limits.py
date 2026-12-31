@@ -73,6 +73,8 @@ def test_queued_time_limit_is_a_day_and_only_for_never_started(monkeypatch):
         with w.db.tx() as c:
             c.execute("UPDATE tasks SET attempt_count=1 WHERE task_id=?", (started,))
         monkeypatch.setattr(dispatch.manifest, "expired", lambda m: True)
+        with w.db.tx() as c:                                      # 清查先用 expires_at 欄位挑
+            c.execute("UPDATE tasks SET expires_at='2000-01-01T00:00:00Z'")
         w.dispatcher.sweep()
         assert (w.tasks.get(never)["status"], w.tasks.get(never)["error_code"]) == ("CANCELLED", "QUEUE_EXPIRED")
         assert w.tasks.get(started)["status"] == "QUEUED"
