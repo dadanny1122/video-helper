@@ -28,6 +28,7 @@ log = logging.getLogger("video_helper")
 NEW, QUEUED = "讀取中", "排隊"
 DONE, CANCELLED, FAILED, NEEDS_ACTION = "完成", "取消", "失敗", "需要處理"      # 跟任務的狀態同樣的字
 OVER = (DONE, CANCELLED, FAILED, NEEDS_ACTION)
+WARNING = "完成，但"            # 影片可能不完整的警告（vh_check）都用這幾個字開頭；手機也要看得到
 MAX_EACH = 200                  # 每支手機、瀏覽器各記幾筆（跟 vh_link.MAX_JOBS 一樣）
 MAX_URL = 10_000                # 跟 Bridge 一次最多收的大小一樣
 MAX_NEW = 500                   # 還沒讀取的最多幾部；滿了就先不收，不能為了收新的把答應過的丟掉
@@ -165,7 +166,7 @@ class Inbox:
             return
         self.items[ticket] = {"ticket": ticket, "src": x["src"], "id": x["id"], "at": x["at"], "status": status,
                               "site": x.get("site") or _site(x.get("url") or ""), "title": _plain(title),
-                              "error": "" if status in (DONE, CANCELLED) else _plain(error)}
+                              "error": _plain(error) if status not in (DONE, CANCELLED) or status == DONE and str(error or "").startswith(WARNING) else ""}
 
     def finish(self, ticket, status, title="", error=""):
         """沒有變成任務就結束的（讀取失敗、已經下載過）"""

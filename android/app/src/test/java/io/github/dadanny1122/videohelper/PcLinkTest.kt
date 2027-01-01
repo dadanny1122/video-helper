@@ -64,6 +64,7 @@ class PcLinkTest {
         assertEquals("下載中 42%" to 425, PcText.row("running", 42.5, ""))
         assertEquals("需要處理：影片位址過期了" to null, PcText.row("action", 10.0, " 影片位址過期了 "))
         assertEquals("✅ 完成，存在電腦裡" to null, PcText.row("done", 100.0, ""))
+        assertEquals("⚠ 完成，但可能缺一段" to null, PcText.row("done", 100.0, " 完成，但可能缺一段 "))
         assertNull(PcText.row("以後才有的狀態", 0.0, "").second)
         assertEquals(1000, PcText.row("running", 999.0, "").second)
         assertEquals(0, PcText.row("running", Double.NaN, "").second)
