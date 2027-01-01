@@ -44,6 +44,8 @@ class HlsTest {
             assertEquals(name, e.str("init"), got.init?.url)
             assertEquals(name, e.getBoolean("encrypted"), got.encrypted)
             assertEquals(name, e.getBoolean("byterange"), got.byterange)
+            // ended＝有沒有 #EXT-X-ENDLIST。原生端沒有這個欄位：沒加密的清單，「沒結束」要回 HLS_LIVE
+            if (!e.getBoolean("encrypted")) assertEquals(name, !e.getBoolean("ended"), got.problem == "HLS_LIVE")
         }
         assertTrue(n >= 6)
     }

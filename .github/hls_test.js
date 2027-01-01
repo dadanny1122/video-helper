@@ -43,7 +43,7 @@ for (const c of cases) {
       assert.deepStrictEqual(got.sort((a, b) => a.height - b.height), c.expect);
     } else {
       const got = plain(ctx.parseMedia(c.text, c.base));
-      assert.deepStrictEqual({ segs: got.segs, dur: got.dur, init: got.init, encrypted: got.encrypted, byterange: !!got.byterange }, c.expect);
+      assert.deepStrictEqual({ segs: got.segs, dur: got.dur, init: got.init, encrypted: got.encrypted, byterange: !!got.byterange, ended: got.ended }, c.expect);
     }
     console.log('✔', c.name);
   } catch (e) {
@@ -100,7 +100,7 @@ for (const c of cases) {
     ctx.setTimeout = (f, ms) => setTimeout(f, ms / 200);
     ctx.tsToMp4 = () => null; ctx.saveBlob = p => { st.saved = p; };
     ctx.getData = async u => { st.n++; await new Promise(r => setTimeout(r, 2)); return get(+/(\d+)\.ts/.exec(u)[1], u, st); };
-    st.src = (q = '') => ({ segs: Array.from({ length: n }, (_, i) => `https://cdn.example.com/${i}.ts${q}`) });
+    st.src = (q = '') => ({ ended: true, segs: Array.from({ length: n }, (_, i) => `https://cdn.example.com/${i}.ts${q}`) });
     st.go = s => ctx.downloadHls(s, 'x', d => st.prog.push(d), () => {});
     return st;
   };
@@ -131,7 +131,7 @@ for (const c of cases) {
       const s = { media: st.src() };
       await assert.rejects(st.go(s));
       broken = false; st.n = 0;
-      s.media = { segs: Array.from({ length: 20 }, (_, i) => `https://cdn.example.com/other/${i}.ts`) };
+      s.media = { ended: true, segs: Array.from({ length: 20 }, (_, i) => `https://cdn.example.com/other/${i}.ts`) };
       await st.go(s);
       assert.strictEqual(st.n, 20);
     }],
@@ -153,10 +153,29 @@ for (const c of cases) {
     }],
     ['每一段網址只差在參數（認不出來）→ 照樣能下載，但不接續', async () => {
       const st = run(10, (i, u) => seg(+/n=(\d+)/.exec(u)[1]));
-      const s = { media: { segs: Array.from({ length: 10 }, (_, i) => `https://cdn.example.com/0.ts?n=${i}`) } };
+      const s = { media: { ended: true, segs: Array.from({ length: 10 }, (_, i) => `https://cdn.example.com/0.ts?n=${i}`) } };
       await st.go(s);
       whole(st, 10);
     }],
+  );
+  // 沒有結束標記（直播或清單還沒完整）：一律先停下來問；使用者選「仍要下載」才抓
+  const open2 = '#EXTM3U\n#EXTINF:4,\n0.ts\n#EXTINF:4,\n1.ts\n';
+  const noEnd = (name, playlist, src, anyway, want) => [name, async () => {
+    const st = run(2, i => seg(i));
+    const get = ctx.getData;
+    ctx.getData = async (u, k) => k === 'text' ? playlist : get(u, k);
+    const go = ctx.downloadHls({ url: M, ...src }, 'x', () => {}, () => {}, anyway);
+    if (want) { await go; whole(st, want); } else {
+      await assert.rejects(go, e => e.noEnd === true && /直播，或清單還沒完整/.test(e.message));
+      assert.strictEqual(st.n, 0, '不應該抓任何片段');
+      assert.strictEqual(st.saved, null);
+    }
+  }];
+  checks.push(
+    noEnd('沒有結束標記 → 先問，不抓片段', open2, {}, undefined, 0),
+    noEnd('沒有結束標記（清單是估大小時先讀好的）→ 一樣先問', open2, { media: { ended: false, segs: ['https://cdn.example.com/0.ts'] } }, undefined, 0),
+    noEnd('選了「仍要下載」→ 照清單裡有的下載', open2, {}, true, 2),
+    noEnd('有結束標記 → 不問，照舊下載', open2 + '#EXT-X-ENDLIST\n', {}, undefined, 2),
   );
   for (const [name, fn] of checks) {
     try { await Promise.race([fn(), new Promise((_, no) => setTimeout(() => no(new Error('超過 2 秒沒結束（可能無限繞圈）')), 2000))]); console.log('✔', name); } catch (e) { bad++; console.log(`::error title=HLS 解析::${name}：${e.message}`); }
